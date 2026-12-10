@@ -230,3 +230,18 @@ device's own traffic during an initial learning period (and keep updating it), f
 deviations from *that* — making Tier 3 adaptive per home. Planned for Phase 1c.
 Caveat: 140 flows from one cloud host is a small, unrepresentative sample; home-network
 measurements (Raspberry Pi / laptop agent) are needed for a real false-positive rate.
+
+## Per-device baseline vs global anomaly model on real traffic (2026-12-11)
+
+`python -m app.baseline_eval --split 0.7` on the live AWS console for the EC2 agent
+(ordinary benign activity incl. 75 min of browsing ~20 popular sites, apt updates, DNS lookups).
+Time-ordered split of 6,764 eligible flows: train on the first 4,734, test on the last 2,030.
+
+| Tier-3 model | Held-out benign flows flagged |
+|---|---|
+| Global IsolationForest (CIC-IDS2017, threshold −0.6166) | **6.6%** (134 / 2,030) |
+| Per-device IsolationForest (threshold = own 1% quantile, −0.7007) | **2.4%** (49 / 2,030) |
+
+Per-device learning cuts anomaly false alarms ~2.7× on unseen real traffic. It remains above the
+1% design target because traffic drifts between the training and test periods (training-set
+flag rate 0.84%), which motivates daily retraining and is a target for further work.

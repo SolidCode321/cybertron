@@ -1,0 +1,49 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# --- Node / frontend ---
+node_modules/
+frontend/dist/
+npm-debug.log*
+
+# --- Secrets / env ---
+.env
+.env.*
+!.env.example
+deploy/.env
+
+# --- ML data & artifacts ---
+ml/data/
+*.joblib
+*.pkl
+ml/models/
+ml/artifacts/
+
+# --- Agent local state ---
+.dev-agent/
+*.db
+*.db-wal
+*.db-shm
+buffer.db*
+
+# --- Benchmark outputs ---
+benchmark/results/*
+!benchmark/results/.gitkeep
+
+# --- OS / editor ---
+.DS_Store
+.idea/
+.vscode/
+*.swp

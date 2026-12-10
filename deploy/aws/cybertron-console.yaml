@@ -1,0 +1,176 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  CyberTron console - single EC2 host (Ubuntu 24.04, Docker Compose: Postgres, Redis,
+  FastAPI, worker, Caddy auto-HTTPS) in the default VPC. No SSH: shell access via
+  SSM Session Manager. First boot takes ~5-8 minutes.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: Server }
+        Parameters: [InstanceType, VolumeSizeGiB, ImageId]
+      - Label: { default: Address }
+        Parameters: [DomainName]
+      - Label: { default: Source code }
+        Parameters: [GitHubRepo, Branch]
+
+Parameters:
+  InstanceType:
+    Type: String
+    Default: t3.small
+    AllowedValues: [t3.small, t3.medium, t3.large]
+    Description: x86_64 instance size. t3.small (2 GiB RAM + 2 GiB swap) is enough for a demo.
+  DomainName:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$"
+    Description: >-
+      Optional custom domain (e.g. console.example.com). Leave empty to use
+      <elastic-ip-with-dashes>.sslip.io. With a custom domain, point an A record at the
+      PublicIp output.
+  GitHubRepo:
+    Type: String
+    Default: SolidCode321/cybertron
+    AllowedPattern: "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+    Description: GitHub owner/repo to deploy (must be public).
+  Branch:
+    Type: String
+    Default: main
+    Description: Git branch to deploy.
+  ImageId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^ami-[0-9a-f]+$"
+    Description: >-
+      Pinned AMI id (deploy.sh fills this with the current Ubuntu 24.04 AMI on first deploy).
+      Leave empty to use the latest Ubuntu 24.04 AMI - but then a later stack update can pick
+      up a newer AMI and REPLACE the server (losing its data). Prefer deploy.sh or set this.
+  VolumeSizeGiB:
+    Type: Number
+    Default: 30
+    MinValue: 16
+    MaxValue: 500
+    Description: Encrypted gp3 root volume size.
+
+Conditions:
+  HasDomain: !Not [!Equals [!Ref DomainName, ""]]
+  HasImageId: !Not [!Equals [!Ref ImageId, ""]]
+
+Resources:
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: CyberTron console - HTTP/HTTPS only (no SSH; use SSM)
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0, Description: HTTP (ACME + redirect) }
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS }
+        - { IpProtocol: udp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTP/3 }
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-sg" }
+
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+
+  ElasticIp:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-eip" }
+
+  # The launch template only carries settings that never change (IMDSv2, which
+  # AWS::EC2::Instance cannot set directly). Everything that may change lives on the instance,
+  # where InstanceType/UserData updates mean a stop/start - not a replacement of the server.
+  LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        MetadataOptions:
+          HttpTokens: required
+          HttpEndpoint: enabled
+          HttpPutResponseHopLimit: 2
+        TagSpecifications:
+          - ResourceType: volume
+            Tags:
+              - { Key: Name, Value: !Sub "${AWS::StackName}-console" }
+
+  Instance:
+    Type: AWS::EC2::Instance
+    Properties:
+      LaunchTemplate:
+        LaunchTemplateId: !Ref LaunchTemplate
+        Version: !GetAtt LaunchTemplate.LatestVersionNumber
+      ImageId: !If
+        - HasImageId
+        - !Ref ImageId
+        - "{{resolve:ssm:/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id}}"
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref InstanceProfile
+      SecurityGroupIds: [!GetAtt SecurityGroup.GroupId]
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: !Ref VolumeSizeGiB
+            Encrypted: true
+            DeleteOnTermination: true
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-console" }
+      UserData:
+        Fn::Base64: !Sub
+          - |
+            #!/bin/bash
+            set -euxo pipefail
+            # CyberTron console bootstrap (see deploy/bootstrap.sh in the repo). Runs on first boot only.
+            curl -fsSL "https://raw.githubusercontent.com/${GitHubRepo}/${Branch}/deploy/bootstrap.sh" -o /root/cybertron-bootstrap.sh
+            bash /root/cybertron-bootstrap.sh \
+              --domain "${SiteDomain}" \
+              --repo "https://github.com/${GitHubRepo}.git" \
+              --branch "${Branch}"
+          - SiteDomain: !If
+              - HasDomain
+              - !Ref DomainName
+              - !Join ["", [!Join ["-", !Split [".", !Ref ElasticIp]], ".sslip.io"]]
+
+  ElasticIpAssociation:
+    Type: AWS::EC2::EIPAssociation
+    Properties:
+      AllocationId: !GetAtt ElasticIp.AllocationId
+      InstanceId: !Ref Instance
+
+Outputs:
+  ConsoleUrl:
+    Description: Open this in a browser (allow ~5-8 min after stack creation for first boot).
+    Value: !If
+      - HasDomain
+      - !Sub "https://${DomainName}"
+      - !Join ["", ["https://", !Join ["-", !Split [".", !Ref ElasticIp]], ".sslip.io"]]
+  PublicIp:
+    Description: Elastic IP of the console host.
+    Value: !Ref ElasticIp
+  InstanceId:
+    Description: EC2 instance id.
+    Value: !Ref Instance
+  SsmConnectCommand:
+    Description: Open a root-capable shell on the host (no SSH keys needed).
+    Value: !Sub "aws ssm start-session --region ${AWS::Region} --target ${Instance}"
+  DnsHint:
+    Description: DNS setup needed for a custom domain.
+    Value: !If
+      - HasDomain
+      - !Sub "Create a DNS A record: ${DomainName} -> ${ElasticIp} (HTTPS is issued once it resolves)"
+      - "No DNS needed: sslip.io resolves the hostname to the Elastic IP automatically."

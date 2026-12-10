@@ -1,0 +1,34 @@
+[Unit]
+Description=CyberTron endpoint agent (flow capture + shipping, detection-only)
+Documentation=https://github.com/SolidCode321/cybertron
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=cybertron
+Group=cybertron
+ExecStart=/opt/cybertron/venv/bin/cybertron-agent run --config /etc/cybertron/agent.json
+Restart=always
+RestartSec=5
+# Packet capture needs raw sockets; promiscuous mode needs NET_ADMIN.
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ReadOnlyPaths=/etc/cybertron
+ReadWritePaths=/var/lib/cybertron
+Environment=PYTHONUNBUFFERED=1
+# Give the agent time to flush its buffer on stop.
+TimeoutStopSec=30
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=multi-user.target

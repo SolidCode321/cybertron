@@ -1,0 +1,140 @@
+# cybertron-agent
+
+The CyberTron endpoint agent is a **detection-only sensor**. It captures flow *metadata*
+(no payloads) with [nfstream](https://www.nfstream.org/), buffers flow records locally in
+SQLite, and ships them in batches over HTTPS to the CyberTron console. The console runs
+all detection. The agent never makes its own verdicts and never blocks traffic.
+
+```
+nfstream (libpcap) -> FlowRecord -> SQLite buffer (/var/lib/cybertron/buffer.db)
+                                       -> shipper -> POST {console}/api/v1/ingest/batch
+```
+
+The wire format (FlowRecord), the endpoints and the on-device layout are defined in
+[`docs/CONTRACT.md`](../docs/CONTRACT.md).
+
+## Supported platforms
+
+| Platform | Status |
+|---|---|
+| Ubuntu 22.04/24.04, Debian 12, Raspberry Pi OS **64-bit** (x86_64, arm64) | supported (systemd service) |
+| Fedora / RHEL / Rocky / Alma / Amazon Linux | best effort (dnf) |
+| Any Linux with Docker | `--docker` mode |
+| macOS | development only (manual venv, run in the foreground) |
+
+**Why Linux first?** The agent is meant to run on an always-on box at home (a mini-PC, a
+NAS, a Raspberry Pi, later the CyberTron appliance). Those boxes run Linux. Linux also gives
+us libpcap with promiscuous mode, systemd supervision with fine-grained capabilities
+(`CAP_NET_RAW`/`CAP_NET_ADMIN` instead of root), journald logging, and prebuilt nfstream
+wheels for x86_64 and aarch64. 32-bit Raspberry Pi OS (armv7) has no nfstream wheel. Use the
+64-bit image.
+
+## Install (one line)
+
+In the console, generate an enrollment token. It shows a command like this one; run it on
+the device:
+
+```bash
+curl -fsSL https://CONSOLE/install.sh | sudo bash -s -- --console https://CONSOLE --token cte_XXXX
+```
+
+Options: `--name NAME` (default: hostname), `--interface IFACE` (default: the interface that
+holds the default route), `--insecure` (self-signed test consoles only), `--docker`.
+
+What the installer does:
+1. Installs `curl ca-certificates tar libpcap` with apt or dnf.
+2. Installs [uv](https://docs.astral.sh/uv/) to `/opt/cybertron/bin`, a uv-managed CPython
+   3.12 to `/opt/cybertron/python`, and a venv to `/opt/cybertron/venv`.
+3. Downloads `CONSOLE/downloads/cybertron-agent.tar.gz` to `/opt/cybertron/src/agent` and
+   installs it with the `capture` extra (nfstream).
+4. Creates the system user `cybertron` and the directories `/etc/cybertron`
+   (root:cybertron 0750) and `/var/lib/cybertron` (cybertron 0750).
+5. Runs `cybertron-agent enroll`, which exchanges the single-use token for a long-lived agent
+   API key. The key is stored in `/etc/cybertron/agent.json` (root:cybertron 0640) and is
+   never printed.
+6. Installs `cybertron-agent.service`, then enables and starts it.
+
+**Upgrade:** run the same command again without `--token`. The existing enrollment is kept;
+the code is refreshed and the service restarted. To re-enroll, pass a new `--token`.
+
+**Uninstall:**
+```bash
+curl -fsSL https://CONSOLE/install.sh | sudo bash -s -- --uninstall
+```
+This removes the service, the container and image, `/opt/cybertron`, `/etc/cybertron`,
+`/var/lib/cybertron` and the `cybertron` user. Also revoke the agent in the console.
+
+## Docker
+
+```bash
+curl -fsSL https://CONSOLE/install.sh | sudo bash -s -- --console https://CONSOLE --token cte_XXXX --docker
+```
+or by hand, from this directory:
+```bash
+docker build -t cybertron-agent .
+sudo mkdir -p /etc/cybertron /var/lib/cybertron
+docker run --rm --network host -v /etc/cybertron:/etc/cybertron cybertron-agent \
+  enroll --console https://CONSOLE --token cte_XXXX --config /etc/cybertron/agent.json
+docker run -d --name cybertron-agent --network host --cap-add NET_RAW --cap-add NET_ADMIN \
+  --restart unless-stopped -v /etc/cybertron:/etc/cybertron -v /var/lib/cybertron:/var/lib/cybertron \
+  cybertron-agent
+```
+`--network host` is required so the agent sees the host's real interfaces. Inside the
+container the process runs as root, because packet capture needs raw sockets. Only
+`NET_RAW` and `NET_ADMIN` are granted; it is **not** `--privileged`. Docker Desktop on
+macOS/Windows cannot see the host LAN, so use a Linux host.
+
+## CLI
+
+```
+cybertron-agent enroll --console URL --token cte_... [--name N] [--interface I] [--config PATH] [--insecure]
+cybertron-agent run    [--config PATH] [--synthetic [--rate N] [--seed S]] [--interface I]
+cybertron-agent status [--config PATH]
+cybertron-agent --version          # -v/--verbose for debug logs
+```
+The config path resolves in this order: `--config`, then `$CYBERTRON_CONFIG`, then
+`/etc/cybertron/agent.json`.
+
+Config keys (JSON): `console_url, api_key, agent_id, interface (null = auto), verify_tls,
+batch_size (500, max 2000), flush_interval_s (5), buffer_path, max_buffer_rows (200000)`.
+
+### Shipping and retry behaviour
+* The agent sends a batch every `flush_interval_s` seconds, or sooner once `batch_size` flows
+  are buffered.
+* `2xx`: the batch is deleted from the buffer. `422`: the batch is logged and dropped as
+  poison. `401/403`: "agent key rejected (revoked?)"; the data is kept and the agent retries
+  after 5 min. `5xx`, `429` and network errors: exponential backoff from 1 s up to 300 s,
+  with jitter.
+* The buffer persists across restarts. When it reaches `max_buffer_rows`, the oldest flows
+  are dropped and a warning is logged.
+* On SIGTERM/SIGINT the agent makes a final flush attempt; anything left stays buffered.
+
+## Development (macOS or Linux, no root needed)
+
+```bash
+cd agent
+uv venv --python 3.12 .venv
+uv pip install --python .venv -e ".[dev]"          # add ,capture for nfstream
+.venv/bin/ruff check . && .venv/bin/pytest -q
+
+# Synthetic flows (benign DNS/HTTPS plus a 30-port scan burst every 60 s) against a local console
+cat > /tmp/agent.json <<'JSON'
+{"console_url": "http://127.0.0.1:8000", "api_key": "ctk_...", "agent_id": "...",
+ "buffer_path": "/tmp/cybertron-buffer.db"}
+JSON
+.venv/bin/cybertron-agent -v run --synthetic --config /tmp/agent.json
+```
+Live capture on macOS needs root (`sudo .venv/bin/cybertron-agent run --interface en0 ...`).
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `journalctl -u cybertron-agent -f` shows `agent key rejected (revoked?)` | The agent was revoked or deleted in the console. Re-enroll: rerun the installer with a fresh `--token`. |
+| `enrollment token rejected` | Tokens are single-use and short-lived. Generate a new one. |
+| `nfstream is not installed` | `sudo /opt/cybertron/bin/uv pip install --python /opt/cybertron/venv/bin/python '/opt/cybertron/src/agent[capture]'` |
+| `capture failed to start: ... permission` | Run via the systemd unit (it grants CAP_NET_RAW/CAP_NET_ADMIN) or as root. |
+| No flows from the expected interface | Set `"interface": "eth0"` in `/etc/cybertron/agent.json`, then `systemctl restart cybertron-agent`. |
+| `ingest failed (connection error ...)` | Check that the console is reachable: `cybertron-agent status --config /etc/cybertron/agent.json`. Flows stay buffered until it is. |
+| Self-signed console certificate | Install with `--insecure` (testing only), or give the console a real certificate (Caddy does this automatically). |
+| Only seeing your own traffic | This is expected on a switched LAN. Run the agent on the gateway, or use a mirror/SPAN port, to see other devices. |

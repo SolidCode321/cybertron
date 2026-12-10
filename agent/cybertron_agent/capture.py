@@ -1,0 +1,97 @@
+"""Live flow capture via nfstream (imported lazily so the rest of the agent works without it)."""
+
+from __future__ import annotations
+
+import logging
+import platform
+import subprocess
+from collections.abc import Iterator
+from pathlib import Path
+
+from cybertron_agent.schema import flow_to_record
+
+log = logging.getLogger(__name__)
+
+
+class CaptureUnavailable(RuntimeError):
+    """nfstream (or libpcap) is not installed."""
+
+
+def _linux_default_interface(route_file: str = "/proc/net/route") -> str | None:
+    try:
+        lines = Path(route_file).read_text().splitlines()[1:]
+    except OSError:
+        return None
+    best: tuple[int, str] | None = None
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 8:
+            continue
+        iface, dest, flags, metric = parts[0], parts[1], parts[3], parts[6]
+        try:
+            up = int(flags, 16) & 0x1
+            m = int(metric)
+        except ValueError:
+            continue
+        if dest == "00000000" and up and (best is None or m < best[0]):
+            best = (m, iface)
+    return best[1] if best else None
+
+
+def _macos_default_interface() -> str | None:
+    try:
+        out = subprocess.run(
+            ["route", "-n", "get", "default"], capture_output=True, text=True, timeout=5
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for line in out.splitlines():
+        line = line.strip()
+        if line.startswith("interface:"):
+            return line.split(":", 1)[1].strip() or None
+    return None
+
+
+def default_interface() -> str | None:
+    """Best-effort detection of the interface holding the default route."""
+    system = platform.system()
+    if system == "Linux":
+        return _linux_default_interface()
+    if system == "Darwin":
+        return _macos_default_interface()
+    return None
+
+
+def _import_streamer():
+    try:
+        from nfstream import NFStreamer  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise CaptureUnavailable(
+            "nfstream is not installed. Install the capture extra: "
+            "pip install 'cybertron-agent[capture]' (needs libpcap), "
+            "or use 'cybertron-agent run --synthetic' for testing."
+        ) from exc
+    return NFStreamer
+
+
+def capture_flows(interface: str | None) -> Iterator[dict]:
+    """Yield FlowRecord dicts from live traffic on ``interface`` (auto-detected if None)."""
+    iface = interface or default_interface()
+    if not iface:
+        raise CaptureUnavailable(
+            "could not determine a capture interface; pass --interface or set 'interface' "
+            "in the config"
+        )
+    NFStreamer = _import_streamer()
+    log.info("starting nfstream capture on %s", iface)
+    streamer = NFStreamer(
+        source=iface,
+        statistical_analysis=True,
+        idle_timeout=15,
+        active_timeout=120,
+        promiscuous_mode=True,
+    )
+    for flow in streamer:
+        rec = flow_to_record(flow)
+        if rec is not None:
+            yield rec

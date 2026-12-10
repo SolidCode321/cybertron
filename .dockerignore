@@ -1,0 +1,16 @@
+.git
+.github
+**/node_modules
+**/.venv
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.ruff_cache
+**/*.egg-info
+**/.DS_Store
+frontend/dist
+ml/data
+deploy/.env
+.env
+.dev-agent
+benchmark/results

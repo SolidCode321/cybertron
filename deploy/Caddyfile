@@ -1,0 +1,30 @@
+# CyberTron public entry point.
+# SITE_ADDRESS examples:
+#   :80                      local / plain HTTP (default)
+#   1-2-3-4.sslip.io         public IP without a domain (Let's Encrypt via sslip.io)
+#   console.example.com      your own domain (A record -> server IP)
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	@backend path /api/* /install.sh /downloads/*
+	handle @backend {
+		request_body {
+			max_size 10MB
+		}
+		reverse_proxy api:8000
+	}
+
+	handle {
+		root * /srv/www
+		try_files {path} /index.html
+		file_server
+	}
+}

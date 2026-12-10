@@ -1,0 +1,5 @@
+# CyberTron console — dev/test dependencies (exact pins)
+pytest==9.2.0
+httpx2==2.18.1  # starlette>=1.x TestClient backend (successor of httpx)
+fakeredis==2.41.0
+ruff==0.17.6

@@ -77,15 +77,20 @@ docs/  .github/workflows/  Makefile  README.md
 - Defaults locked: React dashboard · no MLflow in Phase 1 · Postgres+Redis · nfstream (not Zeek).
 
 ## Current status
-**Phase 1a built and verified (2026-12-10).** Repo: github.com/SolidCode321/cybertron (public).
-- Console (`console/`), agent (`agent/`), minimal dashboard (`frontend/`), deploy (`deploy/`), CI.
-- Verified: console 25 tests, agent 34 tests, `scripts/e2e.sh` (enrol → synthetic flows →
-  port-scan alert → tenant isolation) against the full compose stack; real `install.sh` +
-  live nfstream capture on Ubuntu 24.04 (arm64 container) → real flows in console.
-- Not yet verified: an actual AWS deploy; shellcheck (runs in CI only); systemd on real host.
-- API contract: `docs/CONTRACT.md` (change it first, then code).
-- **Next: Phase 1b** (feature pipeline matching agent `features` keys, `ml/train.py`,
-  Tier 2/3 loading from `MODEL_DIR`, benchmark metrics).
+**Phase 1b done (2026-12-10).** Repo: github.com/SolidCode321/cybertron (public). CI green.
+- Live console: https://3-106-46-241.sslip.io (EC2 t3.medium, **ap-southeast-2**), model
+  `2026.12.10-1` loaded; agent device `aws-agent-1` (EC2 t3.small, agent 0.2.0, systemd).
+- ML: `ml/` package `cybertron_ml` — shared 42-feature space (`features.py`, single source of
+  truth for training + console), RandomForest (Tier 2) + IsolationForest (Tier 3), report in
+  `ml/reports/REPORT.md` (incl. live validation). Model shipped as GitHub Release asset
+  `cybertron-model.tar.gz`; consoles fetch it via `deploy/fetch-model.sh` (bootstrap runs it).
+- Console: cascade rules → ML → anomaly, batch scoring, alert aggregation (anomaly alerts low,
+  1 per source per 15 min), rules API + promote-alert-to-rule (feedback loop), `GET /model`.
+- Key finding: classifier 0% FP on live traffic; anomaly tier 11.4% FP (domain shift).
+- API contract: `docs/CONTRACT.md`. ML pins must match between ml/ and console/.
+- **Next: Phase 1c** — per-device adaptive anomaly baseline, `benchmark/run_scenarios.sh`
+  (nmap/hydra/hping3/beaconing, attack_log.csv auto-scoring), dashboard design pass (use the
+  installed UI/UX skills; ask the user design questions), optional Friday-PCAP nfstream model.
 
 ## Decisions made during 1a
 - **Agent OS:** Linux first — Ubuntu 24.04 LTS / Debian 12 / Raspberry Pi OS (x86_64+arm64);

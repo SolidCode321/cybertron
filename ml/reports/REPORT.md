@@ -200,3 +200,33 @@ seed 42 · total wall time 574 s · trained_at 2026-12-10T18:30:05+00:00 · plat
 - **Novel set is tiny.** Only 47 held-out flows (11 Heartbleed + 36 Infiltration); the novel-detection rate has a very wide confidence interval and Infiltration flows largely look like ordinary benign traffic at the flow level.
 - **Benign base rate.** A 1% anomaly FPR is small in a table but large in practice: a home network producing 10k flows/day would raise ~100 suspicious flows/day from Tier 3 alone before alert de-duplication; the console's alert aggregation and the allow-rule feedback loop are meant to absorb this.
 - **Lab traffic.** The benign traffic is synthetic office traffic from 2017 (B-Profile agents), not modern home/IoT traffic.
+
+## Live validation on real traffic (2026-12-10)
+
+Model `2026.12.10-1` deployed on the AWS console; agent 0.2.0 (nfstream, `accounting_mode=3`)
+on an Ubuntu 24.04 EC2 instance generating ordinary benign activity (HTTPS browsing to ten
+popular sites, `apt-get update`, DNS lookups, NTP). 140 flows scored after the model loaded:
+
+| Tier | Benign flows flagged (live) | Same metric on CIC-IDS2017 test |
+|---|---|---|
+| Tier 2 classifier | **0 / 140 (0.0%)** | 0.09% |
+| Tier 3 anomaly (IsolationForest) | **16 / 140 (11.4%)** | 1.0% |
+| Alerts raised after aggregation | 2 (severity `low`) | — |
+
+**Findings.**
+- The supervised tier transfers cleanly to live nfstream features: no false positives on
+  real benign traffic, which supports the feature-alignment choices (payload-byte accounting,
+  unit conversion, derived features recomputed identically in both domains).
+- The anomaly tier exhibits the expected **domain shift**: every flagged flow is a fast bulk
+  HTTPS download from a CDN (0.5–1.9 MB in 40–400 ms, i.e. datacenter bandwidth) or an idle
+  SSH session — traffic shapes absent from the 2017 office LAN that defined "normal".
+  Anomaly scores sat just past the threshold (−0.62 to −0.66 vs −0.617).
+- Alert aggregation (anomaly alerts: low severity, one per source device per 15 min) kept
+  this to 2 alerts instead of 16, so the shift degrades signal quality but does not flood.
+
+**Implication / next step.** A global "normal" learned from a public dataset does not fit an
+individual network. The anomaly tier should instead learn a **per-device baseline** from the
+device's own traffic during an initial learning period (and keep updating it), flagging
+deviations from *that* — making Tier 3 adaptive per home. Planned for Phase 1c.
+Caveat: 140 flows from one cloud host is a small, unrepresentative sample; home-network
+measurements (Raspberry Pi / laptop agent) are needed for a real false-positive rate.

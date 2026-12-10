@@ -12,6 +12,10 @@
 {
 set -euo pipefail
 
+ORIG_ARGS=("$@")
+# Fingerprint of the script bash is running now (empty when piped from curl), taken before
+# the checkout update can overwrite the file on disk.
+SELF_SUM="$(sha256sum "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null | cut -d" " -f1 || true)"
 REPO_URL="https://github.com/SolidCode321/cybertron.git"
 BRANCH="main"
 DOMAIN=""
@@ -38,7 +42,10 @@ if [[ "$(id -u)" -ne 0 ]]; then
 fi
 
 touch "$LOG_FILE" && chmod 600 "$LOG_FILE"
-exec > >(tee -a "$LOG_FILE") 2>&1
+# On a re-exec stdout already goes through tee; adding another would log every line twice.
+if [[ -z "${CYBERTRON_BOOTSTRAP_REEXEC:-}" ]]; then
+  exec > >(tee -a "$LOG_FILE") 2>&1
+fi
 
 log() { printf '[cybertron-bootstrap %s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 log "starting (repo=$REPO_URL branch=$BRANCH dir=$INSTALL_DIR domain=${DOMAIN:-<auto>})"
@@ -85,6 +92,15 @@ else
   log "cloning $REPO_URL ($BRANCH) into $INSTALL_DIR"
   mkdir -p "$(dirname "$INSTALL_DIR")"
   git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$INSTALL_DIR"
+fi
+
+# bash already parsed this (old) script; if the checkout brought a newer bootstrap.sh, run
+# that instead - once - so new steps (e.g. model download) apply on this very update.
+NEW_SELF="$INSTALL_DIR/deploy/bootstrap.sh"
+NEW_SUM="$(sha256sum "$NEW_SELF" 2>/dev/null | cut -d" " -f1 || true)"
+if [[ -z "${CYBERTRON_BOOTSTRAP_REEXEC:-}" && -n "$NEW_SUM" && "$NEW_SUM" != "$SELF_SUM" ]]; then
+  log "bootstrap.sh was updated; re-running the new version"
+  CYBERTRON_BOOTSTRAP_REEXEC=1 exec bash "$NEW_SELF" "${ORIG_ARGS[@]}"
 fi
 
 # --- 4. public address -------------------------------------------------------------------

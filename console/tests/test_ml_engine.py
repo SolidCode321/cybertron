@@ -357,9 +357,14 @@ def test_anomaly_alerts_grouped_per_source_and_low_severity():
     from app.detection.engine import AlertAggregator, Verdict
 
     agg = AlertAggregator(window_s=300, anomaly_window_s=900)
-    v = Verdict(verdict="suspicious", confidence=0.6, reason="Anomaly", tier="anomaly")
-    v.key = "anomaly"
-    v.alert = True
+    v = Verdict(
+        verdict="suspicious",
+        confidence=0.6,
+        reason="Anomaly",
+        tier="anomaly",
+        alert=True,
+        key="anomaly",
+    )
     base = {"src_ip": "10.0.0.5", "flow_start_ms": 1_000_000}
     # Many destinations from one source within 15 min -> one alert.
     admitted = [

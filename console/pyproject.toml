@@ -19,6 +19,9 @@ ignore = ["B008", "S101", "S104"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+# ../ml lets tests import cybertron_ml even when an editable install is skipped (macOS can
+# hide .pth files in .venv, which makes Python ignore them).
+pythonpath = [".", "../ml"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["app"]

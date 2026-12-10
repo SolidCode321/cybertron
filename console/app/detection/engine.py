@@ -3,7 +3,8 @@
 Tier 1  rules    - (a) user + global allow/deny ``Rule`` rows (final verdicts),
                    (b) port-scan heuristics over an in-memory sliding window per agent.
 Tier 2  ml       - supervised family classifier (``classifier.joblib``).
-Tier 3  anomaly  - novelty detector trained on benign traffic (``anomaly.joblib``).
+Tier 3  anomaly  - the device's own baseline once it has one (``device_baselines``,
+                   Phase 1c-c), otherwise the global novelty detector (``anomaly.joblib``).
 
 Cascade (docs/CONTRACT.md, Phase 1b): Tier-1 verdicts are final. Flows Tier 1 does not
 decide are scored by Tier 2 then Tier 3 *in one vectorised call per batch*; if nothing fires
@@ -26,6 +27,7 @@ from typing import Any, Literal
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.detection.baselines import ActiveBaseline, BaselineCache
 from app.detection.models import BENIGN, ModelBundle, load_models
 from app.models import Rule
 
@@ -349,6 +351,16 @@ class ModelTiers:
             log.exception("Tier 2 classifier failed on a batch of %d flows", X.shape[0])
             return None
 
+    def _baseline_scores(self, baseline: ActiveBaseline, X):  # noqa: N803
+        try:
+            scores = baseline.model.score_samples(X)
+            if len(scores) != X.shape[0]:
+                raise ValueError(f"score_samples returned {len(scores)} scores for {X.shape[0]}")
+            return scores
+        except Exception:  # noqa: BLE001 - fall back to the global model
+            log.exception("device baseline of agent %s failed on a batch", baseline.agent_id)
+            return None
+
     def _anomaly_scores(self, X):  # noqa: N803
         if self.bundle.anomaly is None:
             return None
@@ -361,12 +373,18 @@ class ModelTiers:
             log.exception("Tier 3 anomaly model failed on a batch of %d flows", X.shape[0])
             return None
 
-    def predict(self, flows: Sequence[dict[str, Any]]) -> list[Verdict]:
-        """One verdict per flow (``UNKNOWN`` where no model produced anything)."""
+    def predict(
+        self, flows: Sequence[dict[str, Any]], baseline: ActiveBaseline | None = None
+    ) -> list[Verdict]:
+        """One verdict per flow (``UNKNOWN`` where no model produced anything).
+
+        ``baseline`` (the flows' device baseline, all flows of one agent) replaces the global
+        anomaly model for Tier 3 when given.
+        """
         n = len(flows)
         if n == 0:
             return []
-        if not self.enabled:
+        if not self.enabled and baseline is None:
             return [UNKNOWN] * n
         try:
             X = self._matrix(flows)  # noqa: N806
@@ -375,10 +393,18 @@ class ModelTiers:
             return [UNKNOWN] * n
         b = self.bundle
         proba = self._proba(X)
-        scores = self._anomaly_scores(X)
+        scores = self._baseline_scores(baseline, X) if baseline is not None else None
+        if scores is not None:
+            assert baseline is not None
+            t_anom: float | None = baseline.threshold
+            unusual, usual = "Unusual for this device", "Normal for this device"
+        else:
+            scores = self._anomaly_scores(X)
+            t_anom = b.thresholds.get("anomaly_score")
+            unusual = "Anomaly: unlike normal traffic"
+            usual = "Anomaly: consistent with normal traffic"
         t_mal = b.thresholds.get("malicious", 1.0)
         t_sus = b.thresholds.get("suspicious", 1.0)
-        t_anom = b.thresholds.get("anomaly_score")
 
         out: list[Verdict] = []
         for i in range(n):
@@ -415,7 +441,7 @@ class ModelTiers:
                         Verdict(
                             "suspicious",
                             round(conf, 4),
-                            f"Anomaly: unlike normal traffic (score={score:.2f})",
+                            f"{unusual} (score={score:.2f})",
                             "anomaly",
                             key="anomaly",
                             kind=KIND_ANOMALY,
@@ -427,7 +453,7 @@ class ModelTiers:
                         Verdict(
                             "benign",
                             0.5,
-                            f"Anomaly: consistent with normal traffic (score={score:.2f})",
+                            f"{usual} (score={score:.2f})",
                             "anomaly",
                         )
                     )
@@ -501,8 +527,10 @@ class DetectionEngine:
         scan_detector: PortScanDetector | None = None,
         models: ModelBundle | None = None,
         alert_window_s: float = 300.0,
+        baselines: BaselineCache | None = None,
     ) -> None:
         self.rules = RuleTier(ttl=rule_ttl)
+        self.baselines = baselines if baselines is not None else BaselineCache()
         self.scans = scan_detector or PortScanDetector()
         self.models = models if models is not None else load_models(model_dir)
         self.model_tiers = ModelTiers(self.models)
@@ -532,9 +560,10 @@ class DetectionEngine:
             else:
                 verdicts[i] = v
         if pending:
-            for i, v in zip(
-                pending, self.model_tiers.predict([flows[i] for i in pending]), strict=True
-            ):
+            # All flows of a batch belong to one agent: one vectorised call with its baseline.
+            baseline = self.baselines.get(session, agent_id)
+            predicted = self.model_tiers.predict([flows[i] for i in pending], baseline)
+            for i, v in zip(pending, predicted, strict=True):
                 verdicts[i] = v
 
         out: list[Verdict] = []

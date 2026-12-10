@@ -107,6 +107,17 @@ class EnrollResponse(BaseModel):
     ingest_url: str
 
 
+class BaselineOut(BaseModel):
+    """Per-device anomaly baseline status (docs/CONTRACT.md, Phase 1c-c)."""
+
+    status: Literal["learning", "active"] = "learning"
+    eligible_flows: int = 0
+    min_flows: int = 0
+    progress: float = Field(default=0.0, ge=0.0, le=1.0)
+    trained_at: UTCDateTime | None = None
+    version: int = 0
+
+
 class AgentOut(BaseModel):
     id: uuid.UUID
     name: str
@@ -119,6 +130,7 @@ class AgentOut(BaseModel):
     revoked_at: UTCDateTime | None
     online: bool
     ips: list[str] = Field(default_factory=list)
+    baseline: BaselineOut = Field(default_factory=BaselineOut)
 
 
 MAX_HEARTBEAT_IPS = 32

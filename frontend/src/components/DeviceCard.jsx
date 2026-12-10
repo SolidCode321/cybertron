@@ -23,6 +23,64 @@ function Presence({ agent }) {
   );
 }
 
+/** Per-device normal-behaviour baseline (docs/CONTRACT.md, Phase 1c-c). */
+function baselineInfo(agent) {
+  const b = agent.baseline;
+  if (!b) return null;
+  const active = b.status === 'active';
+  const pct = Math.max(0, Math.min(100, Math.floor((b.progress || 0) * 100)));
+  return { active, pct, b };
+}
+
+function BaselineStatus({ agent }) {
+  const info = baselineInfo(agent);
+  if (!info) return null;
+  if (info.active) {
+    return (
+      <span className="baseline baseline-active small">
+        <Icon name="check" size={14} />
+        {D.baseline.active}
+      </span>
+    );
+  }
+  return (
+    <span className="baseline small">
+      <span className="muted">{D.baseline.learning(info.pct)}</span>
+      <span
+        className="baseline-bar"
+        role="progressbar"
+        aria-label={D.baseline.progressLabel}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={info.pct}
+      >
+        <span className="baseline-bar-fill" style={{ width: `${info.pct}%` }} />
+      </span>
+    </span>
+  );
+}
+
+function BaselineDetail({ agent }) {
+  const info = baselineInfo(agent);
+  if (!info) return null;
+  const { b } = info;
+  const n = (v) => Number(v || 0).toLocaleString();
+  return (
+    <div>
+      <dt>{D.baseline.label}</dt>
+      <dd>
+        {info.active ? (
+          <span title={b.trained_at ? formatTime(b.trained_at) : undefined}>
+            {D.baseline.activeDetail(b.trained_at ? relativeTime(b.trained_at) : copy.common.unknown)}
+          </span>
+        ) : (
+          D.baseline.learningDetail(n(Math.min(b.eligible_flows, b.min_flows)), n(b.min_flows))
+        )}
+      </dd>
+    </div>
+  );
+}
+
 /** Compact card for Home (links to Devices). */
 export function DeviceTile({ agent }) {
   return (
@@ -72,6 +130,7 @@ export function DeviceCard({ agent, onRemove }) {
               {D.lastSeen(relativeTime(agent.last_seen_at))}
             </span>
           )}
+          {!revoked && <BaselineStatus agent={agent} />}
         </div>
       </div>
       <button
@@ -87,6 +146,7 @@ export function DeviceCard({ agent, onRemove }) {
       {open && (
         <div id={detailsId} className="device-details">
           <dl className="kv">
+            {!revoked && <BaselineDetail agent={agent} />}
             <div>
               <dt>{D.details.addresses}</dt>
               <dd className="mono">{ips.length ? ips.join(', ') : <span className="muted">{D.details.noAddresses}</span>}</dd>

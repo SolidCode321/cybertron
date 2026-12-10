@@ -39,6 +39,15 @@ class Settings(BaseSettings):
     token_retention_days: int = 7  # used/expired enrollment tokens and invites
     cleanup_interval_s: int = 3600
 
+    # Per-device adaptive anomaly baseline (docs/CONTRACT.md, Phase 1c-c)
+    baseline_interval_min: float = 15
+    baseline_window_days: int = 7
+    baseline_min_flows: int = 500
+    baseline_retrain_hours: float = 24
+    baseline_max_flows: int = 20_000
+    baseline_fpr: float = 0.01
+    baseline_cache_ttl_s: float = 60
+
     # Ingest stream (contract: XADD cybertron:flows MAXLEN ~200000, group "scorers")
     flow_stream: str = "cybertron:flows"
     flow_stream_maxlen: int = 200_000

@@ -262,3 +262,47 @@ Clarifications (implemented):
 - `DELETE /auth/me` with a wrong password → 403 `{"detail":"invalid_password"}` (not 401, so the
   dashboard doesn't treat it as an expired session).
 - Used/expired enrollment tokens and invites are deleted 7 days after creation.
+
+---
+
+# Phase 1c-c additions — per-device adaptive anomaly baseline
+
+## Idea
+Tier 3 learns **each device's own normal traffic** instead of relying only on the global
+IsolationForest trained on CIC-IDS2017 (which flagged 11.4% of real benign cloud traffic).
+
+## Storage
+Table `device_baselines` (migration `0004_device_baselines`):
+`agent_id` (PK, FK agents ON DELETE CASCADE), `user_id` (FK users CASCADE), `status`
+(`learning` | `active`), `eligible_flows` int, `n_train` int, `threshold` float nullable,
+`model` LargeBinary nullable (joblib bytes of an sklearn Pipeline exposing `score_samples`),
+`feature_version` str, `trained_at` timestamptz nullable, `version` int (increments per retrain).
+
+## Training (worker, every `BASELINE_INTERVAL_MIN`=15)
+- Eligible flows for an agent: received in the last `BASELINE_WINDOW_DAYS`=7 and **not** flagged
+  by Tier 1 or Tier 2 (i.e. verdict benign/unknown, or tier `anomaly` — anomaly-only flags are
+  kept because they are exactly what the baseline must learn to accept).
+- If eligible ≥ `BASELINE_MIN_FLOWS`=500 and (no model, or `trained_at` older than
+  `BASELINE_RETRAIN_HOURS`=24): train `Pipeline(FunctionTransformer(np.arcsinh), IsolationForest(n_estimators=100, random_state=42))`
+  on the most recent ≤ `BASELINE_MAX_FLOWS`=20000 eligible flows, features via
+  `cybertron_ml.features.from_flow_records` (flows must therefore persist enough of the
+  FlowRecord to rebuild the vector — see below). `threshold` = the `BASELINE_FPR`=0.01 quantile
+  of the training scores. `status` → `active`.
+- Flows must persist the full FlowRecord numeric fields needed by `from_flow_records`
+  (directional packet/byte counts, duration, protocol, and the `features` dict). If the current
+  `flows` storage loses any of them, store them (e.g. merge into `flows.features`) going forward.
+
+## Scoring
+Tier 3 uses the device baseline when `status=active` (reason `"Unusual for this device (score=-0.71)"`),
+otherwise the global anomaly model as before (reason unchanged). Alert kind stays `unusual_activity`.
+Baselines are cached in the worker and reloaded when `version` changes.
+
+## API / dashboard
+`GET /agents` rows add `baseline: {status, eligible_flows, min_flows, progress (0..1), trained_at, version}`
+(`status: "learning"` with progress = min(1, eligible/min) when no model yet).
+Dashboard device card: "Learning what's normal for this device · 60%" → "Knows this device's normal behaviour".
+
+## Evaluation
+`console/app/baseline_eval.py` (CLI `python -m app.baseline_eval --agent <id> [--split 0.7]`): time-ordered split
+of an agent's eligible flows; train a baseline on the first part; report the flag rate on the held-out
+part for (a) the global anomaly model and (b) the device baseline. Prints a JSON + text summary.

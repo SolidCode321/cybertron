@@ -7,15 +7,17 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_agent, get_current_user
+from app.baseline import baseline_view
 from app.core import ratelimit
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.security import AGENT_KEY_PREFIX, ENROLL_PREFIX, hash_secret, new_secret
 from app.ingest.stream import get_redis
-from app.models import Agent, EnrollmentToken, User
+from app.models import Agent, DeviceBaseline, EnrollmentToken, User
 from app.models.base import as_utc
 from app.schemas import (
     AgentOut,
+    BaselineOut,
     EnrollmentTokenOut,
     EnrollRequest,
     EnrollResponse,
@@ -36,7 +38,9 @@ def install_command(public_base: str, token: str) -> str:
     )
 
 
-def agent_out(agent: Agent, now: datetime | None = None) -> AgentOut:
+def agent_out(
+    agent: Agent, now: datetime | None = None, baseline: BaselineOut | None = None
+) -> AgentOut:
     now = now or datetime.now(UTC)
     last_seen = as_utc(agent.last_seen_at)
     online = agent.revoked_at is None and last_seen is not None and now - last_seen <= ONLINE_WINDOW
@@ -52,6 +56,7 @@ def agent_out(agent: Agent, now: datetime | None = None) -> AgentOut:
         revoked_at=agent.revoked_at,
         online=online,
         ips=list(agent.ips or []),
+        baseline=baseline or BaselineOut(**baseline_view(None, get_settings().baseline_min_flows)),
     )
 
 
@@ -155,8 +160,24 @@ def list_agents(
     agents = db.scalars(
         select(Agent).where(Agent.user_id == user.id).order_by(Agent.created_at.desc())
     ).all()
+    min_flows = get_settings().baseline_min_flows
+    baselines = {
+        row.agent_id: row
+        for row in db.execute(
+            select(
+                DeviceBaseline.agent_id,
+                DeviceBaseline.status,
+                DeviceBaseline.eligible_flows,
+                DeviceBaseline.trained_at,
+                DeviceBaseline.version,
+            ).where(DeviceBaseline.user_id == user.id)
+        ).all()
+    }
     now = datetime.now(UTC)
-    return [agent_out(a, now) for a in agents]
+    return [
+        agent_out(a, now, BaselineOut(**baseline_view(baselines.get(a.id), min_flows)))
+        for a in agents
+    ]
 
 
 @router.delete("/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)

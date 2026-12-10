@@ -9,7 +9,9 @@ Rules are cached per user for 30 s in this process, so rule changes made through
 (including promoted alerts) take effect in the worker within ~30 s.
 
 A background thread runs the data-retention cleanup (app.retention) at start and then every
-``CLEANUP_INTERVAL_S`` (default 1 h).
+``CLEANUP_INTERVAL_S`` (default 1 h). Another one (re)trains the per-device anomaly baselines
+(app.baseline) at start and then every ``BASELINE_INTERVAL_MIN`` (default 15 min); training
+runs outside any database transaction, so scoring is never blocked by it.
 """
 
 from __future__ import annotations
@@ -29,8 +31,10 @@ import redis
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.baseline import run_baseline_cycle
 from app.core.config import get_settings
 from app.core.db import get_sessionmaker
+from app.detection.baselines import BaselineCache
 from app.detection.engine import DetectionEngine
 from app.ingest.stream import get_redis
 from app.models import Agent, Alert, Flow
@@ -247,6 +251,23 @@ def cleanup_loop(stop: threading.Event, interval_s: float) -> None:
         stop.wait(interval_s)
 
 
+def baseline_loop(stop: threading.Event, interval_s: float) -> None:
+    """(Re)train due device baselines now and then every ``interval_s`` until ``stop``."""
+    sessions = get_sessionmaker()
+    while not stop.is_set():
+        started = time.monotonic()
+        try:
+            results = run_baseline_cycle(sessions)
+            log.info(
+                "baseline cycle: %d device baseline(s) trained in %.1fs",
+                len(results),
+                time.monotonic() - started,
+            )
+        except Exception:
+            log.exception("baseline cycle failed; will retry next interval")
+        stop.wait(interval_s)
+
+
 def main() -> None:
     logging.basicConfig(
         level=os.environ.get("LOG_LEVEL", "INFO"),
@@ -254,7 +275,10 @@ def main() -> None:
     )
     settings = get_settings()
     consumer = os.environ.get("WORKER_CONSUMER") or f"{socket.gethostname()}-{os.getpid()}"
-    engine = DetectionEngine(model_dir=settings.model_dir)
+    engine = DetectionEngine(
+        model_dir=settings.model_dir,
+        baselines=BaselineCache(ttl=float(settings.baseline_cache_ttl_s)),
+    )
     if not engine.models.loaded:
         log.warning("no ML models loaded from %s: running rules-only", settings.model_dir)
     worker = Worker(get_redis(), engine, consumer)
@@ -268,6 +292,12 @@ def main() -> None:
         target=cleanup_loop,
         args=(stop_cleanup, float(settings.cleanup_interval_s)),
         name="retention",
+        daemon=True,
+    ).start()
+    threading.Thread(
+        target=baseline_loop,
+        args=(stop_cleanup, float(settings.baseline_interval_min) * 60.0),
+        name="baselines",
         daemon=True,
     ).start()
 

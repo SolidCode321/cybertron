@@ -150,7 +150,7 @@ export const copy = {
       {
         icon: 'activity',
         title: 'Watching for unusual behaviour',
-        text: 'Spots traffic that looks unlike anything normal, to catch new kinds of attacks.',
+        text: 'Learns what’s normal for each of your devices, then tells you when one starts doing something out of character — to catch new kinds of attacks.',
       },
     ],
     modelOn: 'AI protection is on',
@@ -190,6 +190,15 @@ export const copy = {
       'CyberTron will stop watching this device straight away and it will disappear from your list. To protect it again later, you’ll need to add it as a new device.',
     removeConfirm: 'Stop protecting',
     removedDevices: (n) => `Removed devices (${n})`,
+    baseline: {
+      learning: (pct) => `Learning what’s normal for this device · ${pct}%`,
+      active: 'Knows this device’s normal behaviour',
+      progressLabel: 'Learning what’s normal for this device',
+      label: 'Normal behaviour',
+      learningDetail: (seen, needed) =>
+        `Still learning: ${seen} of ${needed} everyday connections seen so far. Until then, CyberTron compares it with typical home traffic.`,
+      activeDetail: (ago) => `Learned from this device’s own everyday traffic, updated ${ago}. It is refreshed every day.`,
+    },
     enroll: {
       title: 'Add a device',
       lead: 'It takes about a minute. You’ll need the computer you want to protect.',

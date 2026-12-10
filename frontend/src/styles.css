@@ -1151,6 +1151,43 @@ h2.device-name {
   gap: var(--s-2);
   padding: var(--s-5);
 }
+.baseline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  margin-top: var(--s-1);
+}
+.baseline-active {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--s-1);
+  color: var(--text-2);
+}
+.baseline-active svg {
+  color: var(--ok);
+  flex: none;
+}
+.baseline-bar {
+  display: block;
+  width: 100%;
+  max-width: 220px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--muted-soft);
+  overflow: hidden;
+}
+.baseline-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--brand);
+  transition: width 0.4s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .baseline-bar-fill {
+    transition: none;
+  }
+}
 .device-card.is-revoked {
   opacity: 0.7;
 }

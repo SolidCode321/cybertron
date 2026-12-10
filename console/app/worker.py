@@ -7,6 +7,9 @@ XACKs only after the database commit (at-least-once processing).
 
 Rules are cached per user for 30 s in this process, so rule changes made through the API
 (including promoted alerts) take effect in the worker within ~30 s.
+
+A background thread runs the data-retention cleanup (app.retention) at start and then every
+``CLEANUP_INTERVAL_S`` (default 1 h).
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ import logging
 import os
 import signal
 import socket
+import threading
 import time
 import uuid
 from datetime import UTC, datetime
@@ -30,6 +34,7 @@ from app.core.db import get_sessionmaker
 from app.detection.engine import DetectionEngine
 from app.ingest.stream import get_redis
 from app.models import Agent, Alert, Flow
+from app.retention import run_cleanup
 
 log = logging.getLogger("cybertron.worker")
 
@@ -224,6 +229,24 @@ class Worker:
         log.info("worker stopped")
 
 
+def cleanup_loop(stop: threading.Event, interval_s: float) -> None:
+    """Run the retention cleanup now and then every ``interval_s`` until ``stop`` is set."""
+    sessions = get_sessionmaker()
+    while not stop.is_set():
+        started = time.monotonic()
+        try:
+            with sessions() as session:
+                counts = run_cleanup(session)
+            log.info(
+                "retention cleanup deleted %s in %.1fs",
+                ", ".join(f"{n} {table}" for table, n in counts.items()),
+                time.monotonic() - started,
+            )
+        except Exception:
+            log.exception("retention cleanup failed; will retry next interval")
+        stop.wait(interval_s)
+
+
 def main() -> None:
     logging.basicConfig(
         level=os.environ.get("LOG_LEVEL", "INFO"),
@@ -240,6 +263,14 @@ def main() -> None:
         log.info("signal %s received, finishing current batch", signum)
         worker.stopping = True
 
+    stop_cleanup = threading.Event()
+    threading.Thread(
+        target=cleanup_loop,
+        args=(stop_cleanup, float(settings.cleanup_interval_s)),
+        name="retention",
+        daemon=True,
+    ).start()
+
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
     log.info(
@@ -254,6 +285,7 @@ def main() -> None:
         except redis.ConnectionError:
             log.warning("redis unavailable; retrying in 3s")
             time.sleep(3)
+    stop_cleanup.set()
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
-from app.models.base import BigIntPK, created_at_col
+from app.models.base import BigIntPK, utcnow
 
 
 class Flow(Base):
@@ -35,7 +35,9 @@ class Flow(Base):
     agent_id: Mapped[uuid.UUID] = mapped_column(
         Uuid, ForeignKey("agents.id", ondelete="CASCADE"), nullable=False
     )
-    received_at: Mapped[datetime] = created_at_col()
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, index=True
+    )  # indexed for retention cleanup
     flow_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     flow_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     src_ip: Mapped[str] = mapped_column(String(45), nullable=False)

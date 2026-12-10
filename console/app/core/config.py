@@ -23,6 +23,22 @@ class Settings(BaseSettings):
     agent_dist_dir: str = "/srv/agent-dist"
     model_dir: str = "/srv/models"
 
+    # Invites (contract: single-use, 7-day TTL)
+    invite_ttl_days: int = 7
+
+    # Rate limits (Redis fixed windows; contract defaults). Fail open if Redis is down.
+    rate_limit_login_per_minute: int = 10  # per client IP
+    rate_limit_login_failures: int = 5  # failed logins per email ...
+    rate_limit_login_failure_window_s: int = 900  # ... per 15 minutes
+    rate_limit_register_per_hour: int = 5  # per client IP
+    rate_limit_enroll_per_hour: int = 20  # per client IP
+
+    # Data retention (worker cleanup)
+    flow_retention_days: int = 30
+    alert_retention_days: int = 365
+    token_retention_days: int = 7  # used/expired enrollment tokens and invites
+    cleanup_interval_s: int = 3600
+
     # Ingest stream (contract: XADD cybertron:flows MAXLEN ~200000, group "scorers")
     flow_stream: str = "cybertron:flows"
     flow_stream_maxlen: int = 200_000
@@ -42,6 +58,10 @@ class Settings(BaseSettings):
     @property
     def public_base(self) -> str:
         return self.public_url.rstrip("/")
+
+    @property
+    def cookie_secure(self) -> bool:
+        return self.public_url.lower().startswith("https://")
 
 
 @lru_cache

@@ -3,6 +3,8 @@ import Icon from '../icons.jsx';
 import Logo from './Logo.jsx';
 import { copy } from '../copy.js';
 import { logout } from '../api.js';
+import InviteDialog from './InviteDialog.jsx';
+import DeleteAccountDialog from './DeleteAccountDialog.jsx';
 
 export const NAV = [
   { key: 'home', label: copy.nav.home, icon: 'home' },
@@ -36,6 +38,7 @@ function NavLinks({ view, newCount, className }) {
 
 function AccountMenu({ email }) {
   const [open, setOpen] = useState(false);
+  const [dialog, setDialog] = useState(null); // 'invite' | 'delete' | null
   const wrap = useRef(null);
   const button = useRef(null);
   const first = useRef(null);
@@ -91,12 +94,38 @@ function AccountMenu({ email }) {
             <span className="small muted">{copy.nav.signedInAs}</span>
             <span className="account-email">{email || '—'}</span>
           </div>
-          <button ref={first} type="button" className="menu-item" onClick={logout}>
+          <button
+            ref={first}
+            type="button"
+            className="menu-item"
+            onClick={() => {
+              setOpen(false);
+              setDialog('invite');
+            }}
+          >
+            <Icon name="user" />
+            {copy.nav.invite}
+          </button>
+          <button type="button" className="menu-item" onClick={logout}>
             <Icon name="log-out" />
             {copy.nav.signOut}
           </button>
+          <div className="menu-sep" role="separator" />
+          <button
+            type="button"
+            className="menu-item menu-item-danger"
+            onClick={() => {
+              setOpen(false);
+              setDialog('delete');
+            }}
+          >
+            <Icon name="trash" />
+            {copy.nav.deleteAccount}
+          </button>
         </div>
       )}
+      {dialog === 'invite' && <InviteDialog onClose={() => setDialog(null)} />}
+      {dialog === 'delete' && <DeleteAccountDialog onClose={() => setDialog(null)} />}
     </div>
   );
 }

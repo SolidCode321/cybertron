@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, getToken, LOGOUT_EVENT } from './api.js';
+import { api, LOGOUT_EVENT } from './api.js';
 import { DataProvider, useData } from './data.jsx';
 import Nav from './components/Nav.jsx';
 import Login from './views/Login.jsx';
@@ -21,14 +21,30 @@ function viewFromHash() {
 }
 
 export default function App() {
-  const [authed, setAuthed] = useState(() => Boolean(getToken()));
+  // null = still asking the server whether our session cookie is valid.
+  const [authed, setAuthed] = useState(null);
 
   useEffect(() => {
+    let alive = true;
+    api
+      .me()
+      .then(() => alive && setAuthed(true))
+      .catch(() => alive && setAuthed(false));
     const onLogout = () => setAuthed(false);
     window.addEventListener(LOGOUT_EVENT, onLogout);
-    return () => window.removeEventListener(LOGOUT_EVENT, onLogout);
+    return () => {
+      alive = false;
+      window.removeEventListener(LOGOUT_EVENT, onLogout);
+    };
   }, []);
 
+  if (authed === null) {
+    return (
+      <main className="auth" aria-busy="true">
+        <span className="sr-only">{copy.common.loading}</span>
+      </main>
+    );
+  }
   if (!authed) return <Login onLoggedIn={() => setAuthed(true)} />;
   return (
     <DataProvider>

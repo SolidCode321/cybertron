@@ -40,7 +40,10 @@ export function relativeTime(iso, now = Date.now()) {
 export function relativeFuture(iso, now = Date.now()) {
   const t = new Date(iso).getTime();
   if (Number.isNaN(t)) return '';
-  return copy.time.inMinutes(Math.max(1, Math.round((t - now) / 60000)));
+  const minutes = Math.max(1, Math.round((t - now) / 60000));
+  if (minutes < 120) return copy.time.inMinutes(minutes);
+  if (minutes < 48 * 60) return copy.time.inHours(Math.round(minutes / 60));
+  return copy.time.inDays(Math.round(minutes / 1440));
 }
 
 export function endpoint(ip, port) {

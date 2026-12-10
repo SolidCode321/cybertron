@@ -5,6 +5,9 @@
 #   deploy/gen-env.sh --domain example.com     # server: https://example.com, ENV=prod
 #   deploy/gen-env.sh --prod                   # ENV=prod without a domain
 #
+# ENV=prod also makes the console invite-only (ALLOW_REGISTRATION=false); dev keeps it open
+# and relaxes the sign-up rate limit so `make e2e` can run repeatedly.
+#
 # Never overwrites an existing deploy/.env.
 set -euo pipefail
 
@@ -15,7 +18,7 @@ TARGET="${CYBERTRON_ENV_FILE:-$DEPLOY_DIR/.env}"
 DOMAIN=""
 PROD=0
 
-usage() { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -60,6 +63,13 @@ if [[ -n "$DOMAIN" ]]; then
 fi
 [[ "$PROD" -eq 1 ]] && ENV_VALUE="prod"
 
+ALLOW_REGISTRATION="true"
+REGISTER_LIMIT="50"
+if [[ "$ENV_VALUE" == "prod" ]]; then
+  ALLOW_REGISTRATION="false"
+  REGISTER_LIMIT="5"
+fi
+
 umask 077
 tmp="$(mktemp "${TARGET}.XXXXXX")"
 trap 'rm -f -- "$tmp"' EXIT
@@ -70,6 +80,8 @@ while IFS= read -r line || [[ -n "$line" ]]; do
     PUBLIC_URL=*) echo "PUBLIC_URL=$PUBLIC_URL" ;;
     SECRET_KEY=*) echo "SECRET_KEY=$SECRET_KEY" ;;
     POSTGRES_PASSWORD=*) echo "POSTGRES_PASSWORD=$POSTGRES_PASSWORD" ;;
+    ALLOW_REGISTRATION=*) echo "ALLOW_REGISTRATION=$ALLOW_REGISTRATION" ;;
+    RATE_LIMIT_REGISTER_PER_HOUR=*) echo "RATE_LIMIT_REGISTER_PER_HOUR=$REGISTER_LIMIT" ;;
     *) printf '%s\n' "$line" ;;
   esac
 done < "$EXAMPLE" > "$tmp"
@@ -77,4 +89,4 @@ mv "$tmp" "$TARGET"
 trap - EXIT
 chmod 600 "$TARGET"
 
-echo "gen-env: wrote $TARGET (ENV=$ENV_VALUE, SITE_ADDRESS=$SITE_ADDRESS, PUBLIC_URL=$PUBLIC_URL)"
+echo "gen-env: wrote $TARGET (ENV=$ENV_VALUE, SITE_ADDRESS=$SITE_ADDRESS, PUBLIC_URL=$PUBLIC_URL, ALLOW_REGISTRATION=$ALLOW_REGISTRATION)"

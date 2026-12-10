@@ -1,0 +1,12 @@
+# Runs cybertron-backup.service every day at 03:00 server time; Persistent=true catches up on
+# a missed run after the server was off. Check with: systemctl list-timers cybertron-backup.timer
+[Unit]
+Description=Daily CyberTron database backup
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

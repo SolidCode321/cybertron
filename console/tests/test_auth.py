@@ -47,11 +47,13 @@ def test_me_requires_valid_token(client):
 
 
 def test_registration_disabled_403(client, settings, monkeypatch):
+    register_and_login(client, "first@example.com")  # the first account is always allowed
     monkeypatch.setattr(settings, "allow_registration", False)
     r = client.post(
         "/api/v1/auth/register", json={"email": "z@example.com", "password": "pw123456"}
     )
     assert r.status_code == 403
+    assert r.json() == {"detail": "invite_required"}
 
 
 def test_prod_rejects_default_secret(monkeypatch):

@@ -6,13 +6,19 @@
 {$SITE_ADDRESS::80} {
 	encode zstd gzip
 
+	# Security headers on every response (docs/CONTRACT.md "Security headers"). The dashboard
+	# is a Vite build with no inline scripts and a self-hosted font, so a strict CSP fits.
 	header {
+		Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
 		Referrer-Policy "no-referrer"
-		Strict-Transport-Security "max-age=31536000"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
 		-Server
 	}
+	# HSTS only over HTTPS (browsers ignore it on plain HTTP; never pin a local :80 console).
+	@https protocol https
+	header @https Strict-Transport-Security "max-age=31536000"
 
 	@backend path /api/* /install.sh /downloads/*
 	handle @backend {

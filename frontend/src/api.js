@@ -4,32 +4,30 @@
 import { copy } from './copy.js';
 
 const BASE = '/api/v1';
-const TOKEN_KEY = 'cybertron.jwt';
 
-export function getToken() {
-  try {
-    return localStorage.getItem(TOKEN_KEY);
-  } catch {
-    return null;
-  }
-}
+// Session: an HttpOnly `ct_session` cookie set by POST /auth/login. The JWT is never stored
+// by the dashboard (no localStorage), so injected scripts cannot steal it. Every request
+// sends the CSRF header the API requires for cookie-authenticated state changes.
+const CSRF_HEADER = 'X-CyberTron-CSRF';
 
-export function setToken(token) {
-  try {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
-  } catch {
-    /* storage unavailable: session lasts until reload */
-  }
-}
-
-// Fired when the server rejects our JWT; App listens and returns to login.
+// Fired when the server rejects our session; App listens and returns to login.
 export const LOGOUT_EVENT = 'cybertron:logout';
 
-export function logout() {
-  setToken(null);
+export function signedOut() {
   window.dispatchEvent(new Event(LOGOUT_EVENT));
 }
+
+export async function logout() {
+  try {
+    await request('POST', '/auth/logout');
+  } catch {
+    /* cookie expires by itself; still leave the dashboard */
+  }
+  signedOut();
+}
+
+// A 401 from these means "wrong password" / "no account", not "session expired".
+const NO_AUTO_LOGOUT = new Set(['/auth/login', '/auth/register', '/auth/me']);
 
 function plainMessage(status) {
   const E = copy.errors;
@@ -50,9 +48,7 @@ export class ApiError extends Error {
 }
 
 export async function request(method, path, body) {
-  const headers = { Accept: 'application/json' };
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
+  const headers = { Accept: 'application/json', [CSRF_HEADER]: '1' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 
   let res;
@@ -60,14 +56,15 @@ export async function request(method, path, body) {
     res = await fetch(BASE + path, {
       method,
       headers,
+      credentials: 'same-origin',
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {
     throw new ApiError(plainMessage(0), 0);
   }
 
-  if (res.status === 401 && token) {
-    logout();
+  if (res.status === 401 && !NO_AUTO_LOGOUT.has(path)) {
+    signedOut();
     throw new ApiError(plainMessage(401), 401);
   }
   if (res.status === 204) return null;
@@ -88,9 +85,14 @@ export async function request(method, path, body) {
 }
 
 export const api = {
-  register: (email, password) => request('POST', '/auth/register', { email, password }),
-  login: (email, password) => request('POST', '/auth/login', { email, password }),
+  register: (email, password, inviteCode) =>
+    request('POST', '/auth/register', inviteCode ? { email, password, invite_code: inviteCode } : { email, password }),
+  // The response also carries access_token (for scripts); the dashboard relies on the cookie.
+  login: (email, password) => request('POST', '/auth/login', { email, password }).then(() => null),
   me: () => request('GET', '/auth/me'),
+  registration: () => request('GET', '/auth/registration'),
+  createInvite: () => request('POST', '/auth/invites'),
+  deleteAccount: (password) => request('DELETE', '/auth/me', { password }),
   stats: () => request('GET', '/stats'),
   agents: () => request('GET', '/agents'),
   revokeAgent: (id) => request('DELETE', `/agents/${encodeURIComponent(id)}`),

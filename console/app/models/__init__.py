@@ -5,7 +5,7 @@ from app.models.agent import Agent
 from app.models.alert import ALERT_STATUSES, Alert
 from app.models.flow import Flow
 from app.models.rule import RULE_ACTIONS, RULE_FIELDS, RULE_SOURCES, Rule
-from app.models.user import EnrollmentToken, User
+from app.models.user import EnrollmentToken, Invite, User
 
 __all__ = [
     "ALERT_STATUSES",
@@ -17,6 +17,7 @@ __all__ = [
     "Base",
     "EnrollmentToken",
     "Flow",
+    "Invite",
     "Rule",
     "User",
 ]

@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { api, setToken } from '../api.js';
+import { useEffect, useState } from 'react';
+import { api } from '../api.js';
 import { ErrorMessage } from '../components/Status.jsx';
 import Logo from '../components/Logo.jsx';
 import Icon from '../icons.jsx';
@@ -7,22 +7,43 @@ import { copy } from '../copy.js';
 
 const A = copy.auth;
 
-function authError(err, isRegister) {
+function authError(err, isRegister, hadInvite) {
   if (err.status === 401) return A.badCredentials;
   if (err.status === 409) return A.emailTaken;
-  if (err.status === 403) return A.registrationClosed;
+  if (err.status === 403) return hadInvite ? A.inviteInvalid : A.inviteOnly;
   if (err.status === 422 && isRegister) return A.weakPassword;
+  if (err.status === 429) return copy.errors.tooMany;
   return err.message;
 }
 
+// #/register?invite=cti_... (the link from "Invite someone") opens the sign-up form prefilled.
+function inviteFromHash() {
+  const m = window.location.hash.match(/^#\/?register(?:\?(.*))?$/);
+  if (!m) return null;
+  return new URLSearchParams(m[1] || '').get('invite') || '';
+}
+
 export default function Login({ onLoggedIn }) {
-  const [mode, setMode] = useState('login');
+  const [initialInvite] = useState(inviteFromHash);
+  const [mode, setMode] = useState(initialInvite !== null ? 'register' : 'login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [invite, setInvite] = useState(initialInvite || '');
+  // null = unknown yet; false = invite-only (show the invite code field)
+  const [regOpen, setRegOpen] = useState(null);
   const [show, setShow] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const isRegister = mode === 'register';
+  const needsInvite = isRegister && regOpen === false;
+
+  useEffect(() => {
+    if (!isRegister || regOpen !== null) return;
+    api
+      .registration()
+      .then((r) => setRegOpen(Boolean(r?.open)))
+      .catch(() => setRegOpen(!initialInvite)); // unknown: show the field if a code came with the link
+  }, [isRegister, regOpen, initialInvite]);
 
   async function submit(e) {
     e.preventDefault();
@@ -33,13 +54,13 @@ export default function Login({ onLoggedIn }) {
     }
     setBusy(true);
     try {
-      if (isRegister) await api.register(email.trim(), password);
-      const { access_token } = await api.login(email.trim(), password);
-      setToken(access_token);
+      if (isRegister) await api.register(email.trim(), password, needsInvite ? invite.trim() : undefined);
+      await api.login(email.trim(), password); // sets the HttpOnly session cookie
       if (!/^#\/?(home)?$/.test(window.location.hash)) window.location.hash = '#/home';
       onLoggedIn();
     } catch (err) {
-      setError(authError(err, isRegister));
+      if (err.status === 403 && isRegister) setRegOpen(false);
+      setError(authError(err, isRegister, needsInvite && Boolean(invite.trim())));
       setBusy(false);
     }
   }
@@ -53,6 +74,14 @@ export default function Login({ onLoggedIn }) {
         </div>
         <h1 className="auth-title">{isRegister ? A.registerTitle : A.signInTitle}</h1>
         <p className="auth-lead">{copy.tagline}</p>
+        {needsInvite && (
+          <div className="callout">
+            <Icon name="info" />
+            <div>
+              <p>{A.inviteOnly}</p>
+            </div>
+          </div>
+        )}
 
         <label className="field">
           <span className="field-label">{A.email}</span>
@@ -93,9 +122,32 @@ export default function Login({ onLoggedIn }) {
           )}
         </label>
 
+        {needsInvite && (
+          <label className="field">
+            <span className="field-label">{A.inviteCode}</span>
+            <input
+              type="text"
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              required
+              value={invite}
+              onChange={(e) => setInvite(e.target.value)}
+              aria-describedby="invite-hint"
+            />
+            <span id="invite-hint" className="field-hint">
+              {A.inviteCodeHint}
+            </span>
+          </label>
+        )}
+
         <ErrorMessage message={error} />
 
-        <button type="submit" className="btn btn-primary btn-block btn-lg" disabled={busy || !email || !password}>
+        <button
+          type="submit"
+          className="btn btn-primary btn-block btn-lg"
+          disabled={busy || !email || !password || (needsInvite && !invite.trim())}
+        >
           {busy ? copy.common.pleaseWait : isRegister ? A.register : A.signIn}
         </button>
         <button

@@ -25,7 +25,7 @@ class Alert(Base):
         Uuid, ForeignKey("agents.id", ondelete="CASCADE"), nullable=False, index=True
     )
     flow_id: Mapped[int | None] = mapped_column(
-        BigIntPK, ForeignKey("flows.id", ondelete="SET NULL"), nullable=True
+        BigIntPK, ForeignKey("flows.id", ondelete="SET NULL"), nullable=True, index=True
     )
     created_at: Mapped[datetime] = created_at_col()
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

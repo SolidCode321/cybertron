@@ -153,7 +153,17 @@ if [[ "$(cksum < "$card" 2>/dev/null || true)" != "$card_before" ]]; then
 fi
 docker image prune -f >/dev/null 2>&1 || true
 
-# --- 7. wait for health ------------------------------------------------------------------
+# --- 7. daily database backups (systemd timer) -------------------------------------------
+log "installing cybertron-backup.timer (daily 03:00, dumps in /var/backups/cybertron)"
+chmod +x "$INSTALL_DIR/deploy/backup.sh" "$INSTALL_DIR/deploy/restore.sh"
+sed "s|@INSTALL_DIR@|$INSTALL_DIR|g" "$INSTALL_DIR/deploy/systemd/cybertron-backup.service" \
+  > /etc/systemd/system/cybertron-backup.service
+install -m 644 "$INSTALL_DIR/deploy/systemd/cybertron-backup.timer" \
+  /etc/systemd/system/cybertron-backup.timer
+systemctl daemon-reload
+systemctl enable --now cybertron-backup.timer
+
+# --- 8. wait for health ------------------------------------------------------------------
 log "waiting for the API to become healthy"
 api_id="$(docker compose ps -q api)"
 healthy=0
@@ -174,5 +184,10 @@ log "API healthy."
 log "CyberTron console: $public_url"
 log "(HTTPS certificate is issued on first request; allow up to a minute.)"
 log "Update later with: sudo $INSTALL_DIR/deploy/bootstrap.sh"
+log "Backups: daily 03:00 to /var/backups/cybertron (run now: sudo $INSTALL_DIR/deploy/backup.sh)"
+if grep -q '^ALLOW_REGISTRATION=true' "$ENV_FILE"; then
+  log "NOTE: ALLOW_REGISTRATION=true - anyone can sign up. For invite-only, set it to false in"
+  log "      $ENV_FILE and run: cd $INSTALL_DIR/deploy && docker compose up -d"
+fi
 exit 0
 }

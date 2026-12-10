@@ -197,3 +197,68 @@ Used by the dashboard to say "this is your CyberTron server" and warn before fla
 ## Wording contract (dashboard)
 "Block" is NOT used anywhere in Phase 1 (detection-only). Deny rule = "Always warn me";
 allow rule = "This is fine — stop warning me".
+
+---
+
+# Phase 1c-b additions — security hardening, retention, backups
+
+## Accounts: invite-only after the first user
+- Registration is allowed iff (a) there are **zero users** (bootstrap the first account), or
+  (b) `ALLOW_REGISTRATION=true`, or (c) a valid **invite code** is supplied.
+  Prod default (`gen-env.sh --prod`): `ALLOW_REGISTRATION=false`. Dev/CI default: `true`.
+- `POST /auth/register` body adds optional `invite_code`. 403 `{"detail":"invite_required"}` when
+  closed and no/invalid code.
+- `POST /auth/invites` (user) → 201 `{code, expires_at, invite_url}`; code `cti_` + urlsafe(16),
+  stored hashed, single-use, 7-day TTL; `invite_url = {PUBLIC_URL}/#/register?invite=<code>`.
+  `GET /auth/invites` → own unused, unexpired invites `[{id, expires_at, created_at}]`.
+- `GET /auth/registration` (no auth) → `{"open": bool}` so the sign-up form knows to ask for a code.
+
+## Sessions: httpOnly cookie (no token in browser storage)
+- `POST /auth/login` also sets cookie `ct_session` = the JWT: `HttpOnly; SameSite=Strict; Path=/;
+  Max-Age=JWT_EXPIRE_MINUTES*60`, plus `Secure` when `PUBLIC_URL` starts with `https://`.
+  The JSON response still returns `access_token` (for scripts/tests), but the dashboard ignores it.
+- `POST /auth/logout` → 204 and clears the cookie.
+- Auth accepts **either** `Authorization: Bearer <jwt>` **or** the cookie.
+- **CSRF**: for cookie-authenticated requests with a state-changing method (POST/PUT/PATCH/DELETE)
+  the header `X-CyberTron-CSRF: 1` is required, else 403 `{"detail":"csrf"}`. (Custom headers
+  cannot be sent cross-site without CORS; the API sends no CORS headers.) Bearer requests are exempt.
+- Dashboard: every request uses `credentials: "same-origin"` and sends `X-CyberTron-CSRF: 1`.
+
+## Rate limiting (Redis, fixed windows)
+| Endpoint | Limit | On exceed |
+|---|---|---|
+| `POST /auth/login` | 10/min per client IP **and** 5 failed attempts / 15 min per email | 429 `{"detail":"rate_limited"}` + `Retry-After` |
+| `POST /auth/register` | 5 / hour per client IP | 429 |
+| `POST /agents/enroll` | 20 / hour per client IP | 429 |
+Client IP = the left-most `X-Forwarded-For` entry set by Caddy (uvicorn runs with proxy headers).
+If Redis is unavailable, limits fail **open** (log a warning) — never lock everyone out.
+
+## Account deletion (GDPR)
+`DELETE /auth/me` (user, requires body `{"password": "..."}`) → 204; deletes the user and, via
+cascades, all their agents, flows, alerts, rules, invites; clears the cookie.
+
+## Security headers (Caddy, all responses)
+`Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline';
+font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
+`Strict-Transport-Security: max-age=31536000` (https only), `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: no-referrer`, `Permissions-Policy: camera=(), microphone=(), geolocation=()`.
+
+## Data retention
+Worker runs a cleanup every hour (batched deletes, ≤ 10k rows per statement):
+`FLOW_RETENTION_DAYS` (default 30) for flows; `ALERT_RETENTION_DAYS` (default 365) for alerts;
+expired/used enrollment tokens and invites older than 7 days. Alerts keep working when their flow
+is deleted (`flow_id` → NULL). `GET /stats` unchanged.
+
+## Backups
+`deploy/backup.sh`: `pg_dump -Fc` via the postgres container → `/var/backups/cybertron/cybertron-YYYYmmdd-HHMMSS.dump`
+(mode 600), keeps the newest `BACKUP_KEEP` (default 14). `deploy/restore.sh <file>` restores
+(with confirmation prompt, `--yes` to skip). `bootstrap.sh` installs a systemd timer
+`cybertron-backup.timer` (daily 03:00 server time, Persistent=true).
+
+Clarifications (implemented):
+- Rate limits are configurable: `RATE_LIMIT_LOGIN_PER_MIN`, `RATE_LIMIT_LOGIN_FAILS`,
+  `RATE_LIMIT_LOGIN_FAIL_WINDOW_MIN`, `RATE_LIMIT_REGISTER_PER_HOUR`, `RATE_LIMIT_ENROLL_PER_HOUR`
+  (contract values are the defaults; dev sets register to 50/h for e2e re-runs).
+- `DELETE /auth/me` with a wrong password → 403 `{"detail":"invalid_password"}` (not 401, so the
+  dashboard doesn't treat it as an expired session).
+- Used/expired enrollment tokens and invites are deleted 7 days after creation.

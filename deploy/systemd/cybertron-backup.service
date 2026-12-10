@@ -1,0 +1,12 @@
+# Daily CyberTron database backup (pg_dump). Installed by deploy/bootstrap.sh, which replaces
+# @INSTALL_DIR@ with the checkout directory (default /opt/cybertron-console).
+[Unit]
+Description=CyberTron database backup
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=@INSTALL_DIR@/deploy/backup.sh
+Nice=10
+IOSchedulingClass=idle

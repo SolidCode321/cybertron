@@ -5,7 +5,10 @@
 #
 # register -> login -> enrollment token -> install agent (temp venv) -> enroll ->
 # synthetic flows for ~25 s -> assert flows + alerts visible to the owner, invisible to
-# another tenant; agent downloads served. Needs: curl, python3, and uv (or python3 >= 3.10 venv).
+# another tenant; agent downloads served; security: HttpOnly session cookie, CSRF header
+# required for cookie auth, security headers, login rate limit (429).
+# Needs: curl, python3, and uv (or python3 >= 3.10 venv). The console must allow registration
+# (dev default ALLOW_REGISTRATION=true).
 set -euo pipefail
 
 BASE="${1:-${CYBERTRON_URL:-http://localhost}}"
@@ -172,5 +175,54 @@ req GET "$API/flows" >/dev/null
 HTTP_STATUS="$(cat "$WORK/status")"
 [[ "$HTTP_STATUS" == "401" || "$HTTP_STATUS" == "403" ]] || fail "GET /flows without auth returned $HTTP_STATUS"
 ok "GET /flows without token -> $HTTP_STATUS"
+
+step "security headers"
+curl -sS -D "$WORK/root.h" -o /dev/null "$BASE/" || fail "GET / failed"
+for h in content-security-policy x-content-type-options referrer-policy permissions-policy; do
+  grep -qi "^$h:" "$WORK/root.h" || fail "GET / is missing the $h header"
+done
+grep -qi "^content-security-policy:.*frame-ancestors 'none'" "$WORK/root.h" \
+  || fail "CSP does not forbid framing"
+ok "CSP, nosniff, Referrer-Policy, Permissions-Policy present"
+
+step "cookie session + CSRF"
+curl -sS -D "$WORK/login.h" -o /dev/null -X POST "$API/auth/login" -H 'Content-Type: application/json' \
+  --data "{\"email\":\"$EMAIL_A\",\"password\":\"$PASSWORD\"}" || fail "cookie login failed"
+SET_COOKIE="$(grep -i '^set-cookie: ct_session=' "$WORK/login.h" | tr -d '\r' || true)"
+[[ -n "$SET_COOKIE" ]] || fail "login did not set the ct_session cookie"
+grep -qi 'httponly' <<<"$SET_COOKIE" || fail "ct_session cookie is not HttpOnly: $SET_COOKIE"
+grep -qi 'samesite=strict' <<<"$SET_COOKIE" || fail "ct_session cookie is not SameSite=Strict"
+SESSION="$(sed -E 's/^[^:]*: ct_session=([^;]*).*/\1/' <<<"$SET_COOKIE")"
+ok "login sets an HttpOnly, SameSite=Strict ct_session cookie"
+cookie_post() { # <path> [extra curl args...] -> prints HTTP status
+  local path="$1"; shift
+  curl -sS -o "$WORK/resp" -w '%{http_code}' -X POST "$API$path" -H "Cookie: ct_session=$SESSION" \
+    -H 'Content-Type: application/json' --data '{}' "$@"
+}
+code="$(cookie_post /agents/enrollment-tokens)"
+[[ "$code" == "403" ]] || fail "cookie POST without CSRF header returned $code (expected 403)"
+grep -q '"csrf"' "$WORK/resp" || fail "403 body is not {\"detail\":\"csrf\"}: $(cat "$WORK/resp")"
+ok "cookie POST without X-CyberTron-CSRF -> 403 csrf"
+code="$(cookie_post /auth/invites -H 'X-CyberTron-CSRF: 1')"
+[[ "$code" == "201" ]] || fail "cookie POST with CSRF header returned $code (expected 201)"
+ok "cookie POST with X-CyberTron-CSRF: 1 -> 201 (invite created)"
+code="$(curl -sS -o /dev/null -w '%{http_code}' "$API/auth/me" -H "Cookie: ct_session=$SESSION")"
+[[ "$code" == "200" ]] || fail "GET /auth/me with the cookie returned $code"
+curl -sS -D "$WORK/logout.h" -o /dev/null -X POST "$API/auth/logout" || fail "logout failed"
+grep -qi '^set-cookie: ct_session=.*max-age=0' "$WORK/logout.h" || fail "logout did not clear the cookie"
+ok "GET /auth/me with cookie -> 200; logout clears the cookie"
+
+# Last: this trips the per-IP login limit for up to a minute.
+step "login rate limit (11 rapid bad logins)"
+BAD_EMAIL="e2e-rl-$RAND@example.com"
+got429=0
+for i in $(seq 1 11); do
+  code="$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$API/auth/login" \
+    -H 'Content-Type: application/json' --data "{\"email\":\"$BAD_EMAIL\",\"password\":\"wrong-$i\"}")"
+  if [[ "$code" == "429" ]]; then got429=$i; break; fi
+  [[ "$code" == "401" ]] || fail "bad login #$i returned $code (expected 401 or 429)"
+done
+[[ "$got429" -gt 0 ]] || fail "11 bad logins never returned 429 (is Redis up?)"
+ok "bad login #$got429 -> 429 rate_limited"
 
 printf '\nE2E PASSED against %s\n' "$BASE"

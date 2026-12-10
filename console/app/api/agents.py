@@ -1,14 +1,17 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+import redis
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_agent, get_current_user
+from app.core import ratelimit
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.security import AGENT_KEY_PREFIX, ENROLL_PREFIX, hash_secret, new_secret
+from app.ingest.stream import get_redis
 from app.models import Agent, EnrollmentToken, User
 from app.models.base import as_utc
 from app.schemas import (
@@ -71,7 +74,19 @@ def create_enrollment_token(
 
 
 @router.post("/enroll", response_model=EnrollResponse, status_code=status.HTTP_201_CREATED)
-def enroll(body: EnrollRequest, db: Session = Depends(get_db)) -> EnrollResponse:
+def enroll(
+    body: EnrollRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    rds: redis.Redis = Depends(get_redis),
+) -> EnrollResponse:
+    ratelimit.hit(
+        rds,
+        "enroll",
+        ratelimit.client_ip(request),
+        get_settings().rate_limit_enroll_per_hour,
+        3600,
+    )
     now = datetime.now(UTC)
     token_hash = hash_secret(body.token)
     # Atomic single-use claim: only one concurrent request can flip used_at from NULL.

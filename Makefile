@@ -9,7 +9,7 @@ DEV_AGENT_DIR ?= .dev-agent
 AWS_ARGS ?=
 
 .PHONY: help env up down logs ps migrate seed test test-console test-agent lint \
-        dev-agent e2e aws-deploy aws-destroy model-fetch model-train model-install-local
+        dev-agent e2e backup restore aws-deploy aws-destroy model-fetch model-train model-install-local
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -70,6 +70,13 @@ dev-agent: ## Enroll + run a synthetic agent against the local console: make dev
 
 e2e: ## End-to-end test against the running stack (make up first; uses PUBLIC_URL from deploy/.env)
 	./scripts/e2e.sh "$$(sed -n 's/^PUBLIC_URL=//p' deploy/.env 2>/dev/null | head -n1 | grep . || echo http://localhost)"
+
+backup: ## Dump the database (BACKUP_DIR, default /var/backups/cybertron; e.g. make backup BACKUP_DIR=./backups)
+	./deploy/backup.sh $(if $(BACKUP_DIR),--dir $(BACKUP_DIR),)
+
+restore: ## Restore a dump into the live database: make restore FILE=path.dump [DB=scratch_db_name]
+	@if [ -z "$(FILE)" ]; then echo "Usage: make restore FILE=/var/backups/cybertron/cybertron-....dump [DB=name]"; exit 1; fi
+	./deploy/restore.sh "$(FILE)" $(if $(DB),--db $(DB),)
 
 aws-deploy: ## Deploy the console to AWS (CloudFormation); pass AWS_ARGS="--region eu-west-3 --domain ..."
 	./deploy/aws/deploy.sh $(AWS_ARGS)

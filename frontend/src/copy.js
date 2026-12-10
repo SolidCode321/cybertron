@@ -36,7 +36,36 @@ export const copy = {
     account: 'Account',
     signedInAs: 'Signed in as',
     signOut: 'Sign out',
+    invite: 'Invite someone',
+    deleteAccount: 'Delete my account',
     newWarnings: (n) => `${n} new ${n === 1 ? 'warning' : 'warnings'}`,
+  },
+
+  account: {
+    inviteTitle: 'Invite someone',
+    inviteLead:
+      'Send this link to the person you want to invite, for example by text message or email. They can use it to create their own CyberTron account.',
+    invitePreparing: 'Creating your invite link…',
+    copyLink: 'Copy link',
+    inviteOnce: 'The link works for one person only.',
+    inviteExpires: (when) => `It expires ${when}.`,
+    inviteSeparate:
+      'They get their own separate account: they won’t see your devices or warnings, and you won’t see theirs.',
+    done: 'Done',
+    deleteTitle: 'Delete your account?',
+    deleteLead: 'This permanently deletes your CyberTron account and everything in it:',
+    deleteItems: [
+      'all your devices — they will stop being protected straight away',
+      'all warnings and recorded activity',
+      'your rules and any invite links you created',
+    ],
+    deleteFinal: 'This can’t be undone. To protect your devices again later, you’d need a new account.',
+    deleteAgents:
+      'The CyberTron program stays installed on your devices, but it can no longer send anything. You can remove it from each device whenever you like.',
+    passwordLabel: 'Type your password to confirm',
+    wrongPassword: 'That password isn’t right. Please try again.',
+    deleteConfirm: 'Delete my account',
+    deleting: 'Deleting…',
   },
 
   errors: {
@@ -45,7 +74,7 @@ export const copy = {
     generic: 'Something went wrong on our side. Please try again in a moment.',
     notFound: 'We couldn’t find that. It may have been removed already.',
     invalid: 'That doesn’t look quite right. Please check what you typed.',
-    tooMany: 'Too many attempts. Please wait a minute and try again.',
+    tooMany: 'Too many attempts. Please wait a few minutes and try again.',
     loadFailed: 'We couldn’t load this just now. We’ll keep trying.',
   },
 
@@ -56,6 +85,8 @@ export const copy = {
     hoursAgo: (n) => (n === 1 ? '1 hour ago' : `${n} hours ago`),
     daysAgo: (n) => (n === 1 ? 'yesterday' : `${n} days ago`),
     inMinutes: (n) => (n <= 1 ? 'in about a minute' : `in ${n} minutes`),
+    inHours: (n) => (n === 1 ? 'in about an hour' : `in ${n} hours`),
+    inDays: (n) => (n === 1 ? 'tomorrow' : `in ${n} days`),
   },
 
   auth: {
@@ -73,6 +104,10 @@ export const copy = {
     badCredentials: 'That email and password don’t match. Please try again.',
     emailTaken: 'There’s already an account with this email. Try signing in instead.',
     registrationClosed: 'New accounts can’t be created on this server right now.',
+    inviteOnly: 'CyberTron is invite-only. Ask the person who set it up for an invite link.',
+    inviteCode: 'Invite code',
+    inviteCodeHint: 'It’s filled in for you when you open the invite link.',
+    inviteInvalid: 'That invite code doesn’t work. It may have been used already or expired. Ask for a new invite link.',
     weakPassword: 'Please choose a password with at least 8 characters.',
     privacy: 'CyberTron looks at how your devices connect, never at what you type or read.',
   },

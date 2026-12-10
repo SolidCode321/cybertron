@@ -77,8 +77,9 @@ services:
     logging: *default-logging
 
   worker:
-    # Same image as api (built by the api service).
+    # Same image as api (built by the api service) - never try to pull it from a registry.
     image: cybertron-console:local
+    pull_policy: never
     restart: unless-stopped
     command: ["python", "-m", "app.worker"]
     environment: *console-env

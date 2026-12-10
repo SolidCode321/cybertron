@@ -33,6 +33,8 @@ class Alert(Base):
     verdict: Mapped[str] = mapped_column(String(16), nullable=False)
     confidence: Mapped[float] = mapped_column(Float, nullable=False)
     tier: Mapped[str] = mapped_column(String(16), nullable=False)
+    # Machine-readable category (port_scan, dos, flagged_by_rule, ...); NULL for old rows.
+    kind: Mapped[str | None] = mapped_column(String(32), nullable=True)
     reason: Mapped[str] = mapped_column(String(512), nullable=False)
     src_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
     dst_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)

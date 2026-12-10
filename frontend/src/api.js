@@ -1,4 +1,8 @@
 // Minimal fetch wrapper for the CyberTron console API (see docs/CONTRACT.md).
+// Error messages are plain words from copy.js; the raw server `detail` is kept on
+// ApiError.detail for debugging but never shown to the user.
+import { copy } from './copy.js';
+
 const BASE = '/api/v1';
 const TOKEN_KEY = 'cybertron.jwt';
 
@@ -27,25 +31,21 @@ export function logout() {
   window.dispatchEvent(new Event(LOGOUT_EVENT));
 }
 
-function formatDetail(detail, fallback) {
-  if (!detail) return fallback;
-  if (typeof detail === 'string') return detail;
-  if (Array.isArray(detail)) {
-    // FastAPI validation errors: [{loc, msg, type}, ...]
-    return detail
-      .map((d) => {
-        const field = Array.isArray(d.loc) ? d.loc.filter((p) => p !== 'body').join('.') : '';
-        return field ? `${field}: ${d.msg}` : d.msg;
-      })
-      .join('; ');
-  }
-  return fallback;
+function plainMessage(status) {
+  const E = copy.errors;
+  if (status === 0) return E.offline;
+  if (status === 401) return E.sessionExpired;
+  if (status === 404) return E.notFound;
+  if (status === 422 || status === 400) return E.invalid;
+  if (status === 429) return E.tooMany;
+  return E.generic;
 }
 
 export class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, detail) {
     super(message);
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -63,12 +63,12 @@ export async function request(method, path, body) {
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {
-    throw new ApiError('Cannot reach the console. Check your connection.', 0);
+    throw new ApiError(plainMessage(0), 0);
   }
 
   if (res.status === 401 && token) {
     logout();
-    throw new ApiError('Your session has expired. Please sign in again.', 401);
+    throw new ApiError(plainMessage(401), 401);
   }
   if (res.status === 204) return null;
 
@@ -82,7 +82,7 @@ export async function request(method, path, body) {
     }
   }
   if (!res.ok) {
-    throw new ApiError(formatDetail(data?.detail, `Request failed (${res.status})`), res.status);
+    throw new ApiError(plainMessage(res.status), res.status, data?.detail);
   }
   return data;
 }
@@ -98,12 +98,17 @@ export const api = {
   flows: (limit = 100) => request('GET', `/flows?limit=${limit}`),
   alerts: (limit = 100) => request('GET', `/alerts?limit=${limit}`),
   setAlertStatus: (id, status) => request('PATCH', `/alerts/${encodeURIComponent(id)}`, { status }),
-  // Phase 1b — feedback loop & model (docs/CONTRACT.md "Phase 1b additions")
-  promoteAlert: (id, action, field) =>
-    request('POST', `/alerts/${encodeURIComponent(id)}/promote`, field ? { action, field } : { action }),
+  // Feedback loop (Phase 1b + 1c-a): {action: deny|allow, field?, scope?: device|all}
+  promoteAlert: (id, body) => request('POST', `/alerts/${encodeURIComponent(id)}/promote`, body),
   rules: () => request('GET', '/rules'),
   createRule: (rule) => request('POST', '/rules', rule),
   setRuleEnabled: (id, enabled) => request('PATCH', `/rules/${encodeURIComponent(id)}`, { enabled }),
   deleteRule: (id) => request('DELETE', `/rules/${encodeURIComponent(id)}`),
   model: () => request('GET', '/model'),
+  // Phase 1c-a. Older consoles 404 -> treat as "unknown" (null) instead of an error.
+  consoleInfo: () =>
+    request('GET', '/console-info').catch((e) => {
+      if (e.status === 404) return null;
+      throw e;
+    }),
 };

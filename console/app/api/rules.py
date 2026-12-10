@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
 from app.core.db import get_db
 from app.detection.engine import invalidate_rule_caches
-from app.models import Alert, Flow, Rule, User
+from app.models import Agent, Alert, Flow, Rule, User
 from app.schemas import (
     AlertOut,
     PromoteOut,
@@ -40,6 +40,7 @@ def rule_out(rule: Rule) -> RuleOut:
         enabled=rule.enabled,
         created_at=rule.created_at,
         is_global=rule.user_id is None,
+        agent_id=rule.agent_id,
     )
 
 
@@ -48,6 +49,13 @@ def _own_rule(db: Session, user: User, rule_id: uuid.UUID) -> Rule:
     if rule is None:  # also for global rules: read-only for tenants
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Rule not found")
     return rule
+
+
+def _own_agent_id(db: Session, user: User, agent_id: uuid.UUID) -> uuid.UUID:
+    found = db.scalar(select(Agent.id).where(Agent.id == agent_id, Agent.user_id == user.id))
+    if found is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Agent not found")
+    return found
 
 
 @router.get("", response_model=list[RuleOut])
@@ -64,8 +72,10 @@ def list_rules(user: User = Depends(get_current_user), db: Session = Depends(get
 def create_rule(
     body: RuleCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):
+    agent_id = _own_agent_id(db, user, body.agent_id) if body.agent_id is not None else None
     rule = Rule(
         user_id=user.id,
+        agent_id=agent_id,
         action=body.action,
         field=body.field,
         value=str(body.value),
@@ -137,22 +147,31 @@ def promote_alert(
     except ValueError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
 
+    # Default scope: a confirmed threat is flagged on every device; a false positive is only
+    # silenced on the device that raised it (docs/CONTRACT.md, Phase 1c-a).
+    scope = body.scope or ("all" if body.action == "deny" else "device")
+    agent_id = alert.agent_id if scope == "device" else None
+
     duplicate = db.scalar(
         select(Rule.id).where(
             Rule.user_id == user.id,
             Rule.action == body.action,
             Rule.field == body.field,
             Rule.value == value,
+            Rule.agent_id.is_(None) if agent_id is None else Rule.agent_id == agent_id,
             Rule.enabled.is_(True),
         )
     )
     if duplicate is not None:
+        where = "all devices" if agent_id is None else "this device"
         raise HTTPException(
-            status.HTTP_409_CONFLICT, f"An enabled {body.action} rule {body.field}={value} exists"
+            status.HTTP_409_CONFLICT,
+            f"An enabled {body.action} rule {body.field}={value} for {where} exists",
         )
 
     rule = Rule(
         user_id=user.id,
+        agent_id=agent_id,
         action=body.action,
         field=body.field,
         value=value,

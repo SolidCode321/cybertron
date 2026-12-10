@@ -1,74 +1,77 @@
-import { useEffect, useState } from 'react';
-import { api, getToken, logout, LOGOUT_EVENT } from './api.js';
+import { useEffect, useRef, useState } from 'react';
+import { api, getToken, LOGOUT_EVENT } from './api.js';
+import { DataProvider, useData } from './data.jsx';
+import Nav from './components/Nav.jsx';
 import Login from './views/Login.jsx';
-import Overview from './views/Overview.jsx';
+import Home from './views/Home.jsx';
 import Devices from './views/Devices.jsx';
-import Flows from './views/Flows.jsx';
-import Alerts from './views/Alerts.jsx';
+import Warnings from './views/Warnings.jsx';
+import Activity from './views/Activity.jsx';
 import Rules from './views/Rules.jsx';
+import { copy } from './copy.js';
 
-const VIEWS = {
-  overview: { label: 'Overview', Component: Overview },
-  devices: { label: 'Devices', Component: Devices },
-  flows: { label: 'Flows', Component: Flows },
-  alerts: { label: 'Alerts', Component: Alerts },
-  rules: { label: 'Rules', Component: Rules },
-};
+const VIEWS = { home: Home, devices: Devices, warnings: Warnings, activity: Activity, rules: Rules };
+// Old Phase 1a/1b hashes keep working.
+const ALIASES = { overview: 'home', alerts: 'warnings', flows: 'activity' };
 
 function viewFromHash() {
-  const key = window.location.hash.replace(/^#\/?/, '');
-  return VIEWS[key] ? key : 'overview';
+  const key = window.location.hash.replace(/^#\/?/, '').split(/[/?]/)[0];
+  const k = ALIASES[key] || key;
+  return VIEWS[k] ? k : 'home';
 }
 
 export default function App() {
   const [authed, setAuthed] = useState(() => Boolean(getToken()));
-  const [view, setView] = useState(viewFromHash);
-  const [user, setUser] = useState(null);
 
   useEffect(() => {
-    const onHash = () => setView(viewFromHash());
-    const onLogout = () => {
-      setAuthed(false);
-      setUser(null);
+    const onLogout = () => setAuthed(false);
+    window.addEventListener(LOGOUT_EVENT, onLogout);
+    return () => window.removeEventListener(LOGOUT_EVENT, onLogout);
+  }, []);
+
+  if (!authed) return <Login onLoggedIn={() => setAuthed(true)} />;
+  return (
+    <DataProvider>
+      <Shell />
+    </DataProvider>
+  );
+}
+
+function Shell() {
+  const [view, setView] = useState(viewFromHash);
+  const [user, setUser] = useState(null);
+  const main = useRef(null);
+  const { alerts } = useData();
+  const newCount = (alerts.data || []).filter((a) => a.status === 'open').length;
+
+  useEffect(() => {
+    const onHash = () => {
+      setView(viewFromHash());
+      window.scrollTo(0, 0);
+      main.current?.focus({ preventScroll: true }); // announce page change to screen readers
     };
     window.addEventListener('hashchange', onHash);
-    window.addEventListener(LOGOUT_EVENT, onLogout);
-    return () => {
-      window.removeEventListener('hashchange', onHash);
-      window.removeEventListener(LOGOUT_EVENT, onLogout);
-    };
+    return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
   useEffect(() => {
-    if (!authed) return;
     api.me().then(setUser).catch(() => {});
-  }, [authed]);
+  }, []);
 
-  if (!authed) return <Login onLoggedIn={() => setAuthed(true)} />;
+  useEffect(() => {
+    const label = { home: copy.nav.home, devices: copy.nav.devices, warnings: copy.nav.warnings, activity: copy.nav.activity, rules: copy.nav.rules }[view];
+    document.title = newCount > 0 ? `(${newCount}) ${label} · ${copy.brand}` : `${label} · ${copy.brand}`;
+  }, [view, newCount]);
 
-  const { Component } = VIEWS[view];
+  const View = VIEWS[view];
   return (
     <div className="app">
-      <header className="topbar">
-        <div className="topbar-row">
-          <span className="brand">CyberTron</span>
-          <div className="user">
-            <span className="user-email" title={user?.email}>{user?.email || ''}</span>
-            <button type="button" className="btn btn-ghost" onClick={logout}>
-              Log out
-            </button>
-          </div>
-        </div>
-        <nav className="tabs" aria-label="Main">
-          {Object.entries(VIEWS).map(([key, v]) => (
-            <a key={key} href={`#/${key}`} className="tab" aria-current={key === view ? 'page' : undefined}>
-              {v.label}
-            </a>
-          ))}
-        </nav>
-      </header>
-      <main className="content">
-        <Component />
+      <a href="#main" className="skip-link" onClick={(e) => { e.preventDefault(); main.current?.focus(); }}>
+        {copy.nav.skip}
+      </a>
+      <Nav view={view} email={user?.email} newCount={newCount} />
+      <main id="main" className="content" ref={main} tabIndex={-1}>
+        <View />
       </main>
     </div>
   );

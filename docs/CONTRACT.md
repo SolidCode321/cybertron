@@ -152,3 +152,48 @@ Trained artifacts are published as a GitHub Release asset `cybertron-model.tar.g
 (or the given tag) into `deploy/models/`; compose bind-mounts `./models:/srv/models:ro` into
 `api` and `worker`. `bootstrap.sh` runs it (non-fatal if no release exists yet).
 `make model-fetch` = fetch + restart worker/api. Model is loaded at process start.
+
+---
+
+# Phase 1c-a additions — plain-language UX support, device-scoped rules, agent IPs
+
+Target audience is **non-technical home users**. The console exposes structured facts; all
+human wording lives in the dashboard (so copy can change without backend changes).
+
+## Alert `kind` (new column, machine-readable category)
+`alerts.kind` String(32), nullable for old rows. Set by the engine:
+| Source of the verdict | `kind` |
+|---|---|
+| Tier-1 scan heuristic, vertical (one target, many ports) | `port_scan` |
+| Tier-1 scan heuristic, horizontal (many hosts, one port) | `network_sweep` |
+| Tier-1 user/global **deny** rule | `flagged_by_rule` |
+| Tier-2 ML family `PortScan` / `DoS` / `DDoS` / `BruteForce` / `WebAttack` / `Bot` | `port_scan` / `dos` / `ddos` / `brute_force` / `web_attack` / `botnet` |
+| Tier-3 anomaly | `unusual_activity` |
+`GET /alerts` rows add `kind`. `flows` do not get a kind (they keep `verdict`, `tier`, `reason`).
+
+## Agent IPs (heartbeat)
+- `agents.ips` JSON list of strings (nullable). `GET /agents` rows add `ips: [..]` (empty list if unknown).
+- `POST /api/v1/agents/heartbeat` (agent bearer key) body
+  `{hostname?, os?, agent_version?, ips: [str] (≤ 32, each a valid IP)}` → 200 `{"ok": true}`;
+  updates `ips`, `hostname`, `os`, `agent_version`, `last_seen_at`. 401 bad/revoked key, 422 invalid.
+- The agent sends it at start and every 10 minutes (non-fatal on failure; older consoles → 404 is ignored).
+  IPs = all non-loopback, non-link-local IPv4/IPv6 addresses of the host's interfaces.
+
+## Console self-info
+`GET /api/v1/console-info` (user auth) → `{"public_url": "...", "public_ips": ["3.106.46.241"]}`
+(`public_ips` = DNS resolution of PUBLIC_URL's host at request time, cached 5 min; `[]` on failure).
+Used by the dashboard to say "this is your CyberTron server" and warn before flagging it.
+
+## Device-scoped rules
+- `rules.agent_id` UUID FK agents (nullable, ON DELETE CASCADE). NULL = all of the user's devices.
+- Engine: a user rule applies to a flow iff `rule.agent_id IS NULL OR rule.agent_id == flow's agent_id`.
+  Global rules (user_id NULL) always have agent_id NULL.
+- `GET /rules` rows add `agent_id` (null = all devices). `POST /rules` accepts optional `agent_id`
+  (must be one of the caller's agents, else 404).
+- `POST /alerts/{id}/promote` body: `{action: deny|allow, field?: dst_ip|src_ip|server_name (default dst_ip), scope?: device|all}`.
+  Default scope: **`all` for deny, `device` for allow**. `device` → `agent_id` = the alert's agent.
+  409 if an identical enabled rule (same user, action, field, value, agent_id) exists.
+
+## Wording contract (dashboard)
+"Block" is NOT used anywhere in Phase 1 (detection-only). Deny rule = "Always warn me";
+allow rule = "This is fine — stop warning me".

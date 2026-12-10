@@ -1,11 +1,25 @@
 import { useState } from 'react';
 import { api, setToken } from '../api.js';
 import { ErrorMessage } from '../components/Status.jsx';
+import Logo from '../components/Logo.jsx';
+import Icon from '../icons.jsx';
+import { copy } from '../copy.js';
+
+const A = copy.auth;
+
+function authError(err, isRegister) {
+  if (err.status === 401) return A.badCredentials;
+  if (err.status === 409) return A.emailTaken;
+  if (err.status === 403) return A.registrationClosed;
+  if (err.status === 422 && isRegister) return A.weakPassword;
+  return err.message;
+}
 
 export default function Login({ onLoggedIn }) {
   const [mode, setMode] = useState('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [show, setShow] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const isRegister = mode === 'register';
@@ -13,42 +27,76 @@ export default function Login({ onLoggedIn }) {
   async function submit(e) {
     e.preventDefault();
     setError('');
+    if (isRegister && password.length < 8) {
+      setError(A.weakPassword);
+      return;
+    }
     setBusy(true);
     try {
-      if (isRegister) await api.register(email, password);
-      const { access_token } = await api.login(email, password);
+      if (isRegister) await api.register(email.trim(), password);
+      const { access_token } = await api.login(email.trim(), password);
       setToken(access_token);
+      if (!/^#\/?(home)?$/.test(window.location.hash)) window.location.hash = '#/home';
       onLoggedIn();
     } catch (err) {
-      setError(err.message);
+      setError(authError(err, isRegister));
       setBusy(false);
     }
   }
 
   return (
     <main className="auth">
-      <form className="card auth-card" onSubmit={submit}>
-        <h1 className="brand">CyberTron</h1>
-        <p className="muted">{isRegister ? 'Create your console account' : 'Sign in to your console'}</p>
+      <div className="auth-glow" aria-hidden="true" />
+      <form className="auth-card" onSubmit={submit} noValidate>
+        <div className="auth-mark">
+          <Logo size={52} />
+        </div>
+        <h1 className="auth-title">{isRegister ? A.registerTitle : A.signInTitle}</h1>
+        <p className="auth-lead">{copy.tagline}</p>
+
         <label className="field">
-          <span>Email</span>
-          <input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
-        </label>
-        <label className="field">
-          <span>Password</span>
+          <span className="field-label">{A.email}</span>
           <input
-            type="password"
-            autoComplete={isRegister ? 'new-password' : 'current-password'}
-            minLength={isRegister ? 8 : undefined}
+            type="email"
+            autoComplete="email"
+            inputMode="email"
             required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
           />
-          {isRegister && <small className="muted">At least 8 characters.</small>}
         </label>
+        <label className="field">
+          <span className="field-label">{A.password}</span>
+          <span className="input-with-btn">
+            <input
+              type={show ? 'text' : 'password'}
+              autoComplete={isRegister ? 'new-password' : 'current-password'}
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              aria-describedby={isRegister ? 'pw-hint' : undefined}
+            />
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setShow((s) => !s)}
+              aria-label={show ? A.hidePassword : A.showPassword}
+              aria-pressed={show}
+            >
+              <Icon name={show ? 'eye-off' : 'eye'} />
+            </button>
+          </span>
+          {isRegister && (
+            <span id="pw-hint" className="field-hint">
+              {A.passwordHint}
+            </span>
+          )}
+        </label>
+
         <ErrorMessage message={error} />
-        <button type="submit" className="btn btn-primary" disabled={busy}>
-          {busy ? 'Please wait…' : isRegister ? 'Create account' : 'Sign in'}
+
+        <button type="submit" className="btn btn-primary btn-block btn-lg" disabled={busy || !email || !password}>
+          {busy ? copy.common.pleaseWait : isRegister ? A.register : A.signIn}
         </button>
         <button
           type="button"
@@ -58,8 +106,12 @@ export default function Login({ onLoggedIn }) {
             setError('');
           }}
         >
-          {isRegister ? 'Already have an account? Sign in' : 'No account yet? Register'}
+          {isRegister ? A.toSignIn : A.toRegister}
         </button>
+        <p className="auth-privacy">
+          <Icon name="shield" size={16} />
+          {A.privacy}
+        </p>
       </form>
     </main>
   );

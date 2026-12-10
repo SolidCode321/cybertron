@@ -23,6 +23,8 @@ from cybertron_agent.config import (
     resolve_config_path,
     save_config,
 )
+from cybertron_agent.heartbeat import Heartbeat, send_heartbeat
+from cybertron_agent.netinfo import local_ips
 from cybertron_agent.shipper import USER_AGENT, Shipper, make_session
 
 log = logging.getLogger("cybertron_agent")
@@ -127,6 +129,8 @@ def cmd_enroll(args: argparse.Namespace) -> int:
         return 1
     print(f"Enrolled as agent {agent_id}")
     print(f"Config written to {path}")
+    # Report IPs right away so the dashboard shows them before the service starts.
+    send_heartbeat(session, console, api_key, verify_tls=verify)
     return 0
 
 
@@ -181,6 +185,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         flush_interval_s=cfg.flush_interval_s,
         verify_tls=cfg.verify_tls,
     )
+    heartbeat = Heartbeat(
+        cfg.console_url, cfg.api_key, verify_tls=cfg.verify_tls, session=shipper.session
+    )
 
     stopping = threading.Event()
     main_pid = os.getpid()
@@ -207,6 +214,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         buffer.count(),
     )
     shipper.start()
+    heartbeat.start()
     produced = 0
     skipped_self = 0
     rc = 0
@@ -242,6 +250,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         if close:
             with contextlib.suppress(Exception):
                 close()
+        heartbeat.stop()
         shipper.stop(final_flush=True)
         log.info(
             "stopped: produced=%d skipped_self=%d shipped=%d dropped=%d buffered=%d",
@@ -299,6 +308,8 @@ def cmd_status(args: argparse.Namespace) -> int:
 
         iface = f"auto ({default_interface() or 'not detected'})"
     print(f"interface:  {iface}")
+    ips = local_ips()
+    print(f"local IPs:  {', '.join(ips) if ips else 'none detected'}")
     if Path(cfg.buffer_path).exists():
         try:
             buf = FlowBuffer(cfg.buffer_path, max_rows=cfg.max_buffer_rows)

@@ -5,13 +5,20 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_agent, get_current_user
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.security import AGENT_KEY_PREFIX, ENROLL_PREFIX, hash_secret, new_secret
 from app.models import Agent, EnrollmentToken, User
 from app.models.base import as_utc
-from app.schemas import AgentOut, EnrollmentTokenOut, EnrollRequest, EnrollResponse
+from app.schemas import (
+    AgentOut,
+    EnrollmentTokenOut,
+    EnrollRequest,
+    EnrollResponse,
+    HeartbeatOut,
+    HeartbeatRequest,
+)
 
 router = APIRouter(prefix="/agents", tags=["agents"])
 
@@ -41,6 +48,7 @@ def agent_out(agent: Agent, now: datetime | None = None) -> AgentOut:
         last_seen_at=agent.last_seen_at,
         revoked_at=agent.revoked_at,
         online=online,
+        ips=list(agent.ips or []),
     )
 
 
@@ -104,6 +112,25 @@ def enroll(body: EnrollRequest, db: Session = Depends(get_db)) -> EnrollResponse
         api_key=api_key,
         ingest_url=f"{get_settings().public_base}/api/v1/ingest/batch",
     )
+
+
+@router.post("/heartbeat", response_model=HeartbeatOut)
+def heartbeat(
+    body: HeartbeatRequest,
+    agent: Agent = Depends(get_current_agent),
+    db: Session = Depends(get_db),
+) -> HeartbeatOut:
+    """Agent self-report: interface IPs + host metadata. Omitted optional fields are kept."""
+    agent.ips = body.ips
+    if body.hostname is not None:
+        agent.hostname = body.hostname
+    if body.os is not None:
+        agent.os = body.os
+    if body.agent_version is not None:
+        agent.agent_version = body.agent_version
+    agent.last_seen_at = datetime.now(UTC)
+    db.commit()
+    return HeartbeatOut(ok=True)
 
 
 @router.get("", response_model=list[AgentOut])

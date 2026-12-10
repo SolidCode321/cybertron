@@ -3,10 +3,11 @@
 React 18 + Vite single-page app for the CyberTron cloud console. It talks only to the
 REST API described in [`../docs/CONTRACT.md`](../docs/CONTRACT.md) under `/api/v1`.
 
-> **Styling is intentionally minimal.** This is the Phase 1a functional console. The full
-> visual design pass happens in Phase 1c. All colours, spacing and radii are CSS custom
-> properties at the top of `src/styles.css` so they can be re-themed without touching
-> components. Light/dark follows `prefers-color-scheme`.
+Designed for **non-technical home users** (Phase 1c): calm, friendly, plain language, no
+emoji, detection-only wording ("Always warn me" / "This is fine", never "Block"). Design
+tokens (colour, type, spacing, radii, shadows, motion) are CSS custom properties at the top
+of `src/styles.css`; light/dark follows `prefers-color-scheme`. Font: Inter, self-hosted via
+`@fontsource-variable/inter` (no third-party requests).
 
 ## Develop
 
@@ -36,25 +37,32 @@ the API paths (see `../deploy`).
 
 ```
 src/
-  main.jsx            entry
-  App.jsx             auth gate, top bar, hash-based view switching (#/overview, #/devices, #/rules, …)
-  api.js              fetch wrapper: JWT in localStorage, auto-logout on 401, FastAPI `detail` errors
-  usePoll.js          load + auto-refresh hook (10 s on Overview/Flows/Alerts, paused when tab hidden)
-  format.js           bytes / time / protocol / percent / tier helpers
-  views/              Login, Overview (+ detection model card), Devices (+ enrollment modal),
-                      Flows, Alerts (+ promote-to-rule), Rules
-  components/         Modal (native <dialog>), Badge, status helpers
-  styles.css          design tokens + minimal styles
+  main.jsx            entry (loads Inter + styles)
+  App.jsx             auth gate, shell, hash routing (#/home, #/devices, #/warnings, #/activity, #/rules;
+                      old #/overview, #/alerts, #/flows still work)
+  copy.js             EVERY user-facing string (functions for templated ones) — add French here
+  people.js           name resolver: IP -> "Alex's laptop" / "your CyberTron server" /
+                      "a device on your network" / "an outside computer"; device icon guess
+  alerts.js           alert -> plain headline / explanation / what-to-do (uses `kind`, falls back to reason)
+  data.jsx            shared polled data: agents, alerts, console-info (+ the resolver)
+  api.js              fetch wrapper: JWT, auto-logout on 401, plain-language errors (raw detail kept on err.detail)
+  usePoll.js          load + auto-refresh (paused while the tab is hidden)
+  format.js           time / bytes / percent / tier / kind fallback / friendly service names
+  icons.jsx           one inline-SVG line icon set (<Icon name="shield" />)
+  views/              Login, Home, Devices, Warnings, Activity, Rules
+  components/         Nav (+ account menu), Modal (native <dialog>), ConfirmDialog, PromoteDialog,
+                      EnrollDialog, AlertItem, DeviceCard, Chips, Switch, CopyButton, Status, Logo
+  styles.css          design tokens + all styles
 ```
 
-## Phase 1b features
+## Pages
 
-- **Rules** (`#/rules`) — Tier-1 allow/deny rules (`GET/POST/PATCH/DELETE /rules`): add with
-  inline validation (IP/CIDR, port, domain / `*.domain`; the console's 422 `detail` is shown),
-  enable/disable, delete. Global rules are read-only.
-- **Alerts** — *Block (deny rule)* / *Mark safe (allow rule)* promote an alert into a rule
-  (`POST /alerts/{id}/promote`, field `dst_ip`) after a confirm dialog showing the exact rule;
-  409 = rule already exists. This feedback loop is how CyberTron adapts. Tier badge + confidence %.
-- **Flows** — verdict badge with confidence and a Tier column (rules / ml / anomaly).
-- **Overview** — *Detection model* card from `GET /model` (version, classifier, trained-at,
-  macro-F1, attack recall, benign FPR, novel detection rate), or "Rules only".
+- **Home** — one "Am I safe?" status (green / amber / red), device tiles, "See the numbers",
+  and "How CyberTron protects you" (three layers + model status/metrics from `GET /model`).
+- **Warnings** — one-line headline per alert; *Always warn me* / *This is fine* open a dialog
+  that asks who (src/dst → `field`) and where (`scope` all/device), explains the result, and
+  asks for extra confirmation before warning about your own device or server. Details show a
+  plain explanation, what to do, and a technical-details disclosure.
+- **Activity** — readable connection rows; "Show technical details" reveals the classic table.
+- **Your rules** — rules as sentences, on/off, delete, "Add a rule" dialog, built-in rules (read-only).
+- **Devices** — device cards with details, 3-step "Add a device" guide, "Stop protecting".

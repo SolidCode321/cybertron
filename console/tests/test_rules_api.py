@@ -13,7 +13,7 @@ from tests.ml_fixtures import build_artifacts
 
 R = "/api/v1/rules"
 RULE_KEYS = ("id", "action", "field", "value", "reason", "source", "enabled", "created_at")
-RULE_KEYS += ("global",)
+RULE_KEYS += ("global", "agent_id")
 
 
 def _me(client, headers) -> uuid.UUID:

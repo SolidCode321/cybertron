@@ -13,6 +13,8 @@ from tests.conftest import FakeResponse, FakeSession
 def session(monkeypatch):
     s = FakeSession()
     monkeypatch.setattr(cli, "make_session", lambda: s)
+    monkeypatch.setattr(cli, "local_ips", lambda: ["192.0.2.10"])
+    monkeypatch.setattr("cybertron_agent.heartbeat.local_ips", lambda: ["192.0.2.10"])
     return s
 
 
@@ -50,6 +52,18 @@ def test_enroll_saves_key_and_does_not_print_it(tmp_path, session, capsys):
     body = call["json"]
     assert body["token"] == "cte_tok" and body["name"] == "lab-box"
     assert body["agent_version"] == __version__ and body["hostname"] and body["os"]
+    hb = session.calls[1]
+    assert hb["url"] == "https://c.example/api/v1/agents/heartbeat"
+    assert hb["headers"]["Authorization"] == "Bearer ctk_SECRET"
+    assert hb["json"]["ips"] == ["192.0.2.10"]
+
+
+def test_enroll_succeeds_when_heartbeat_404(tmp_path, session):
+    session.responses = [FakeResponse(201, {"agent_id": "a", "api_key": "k"}), FakeResponse(404)]
+    cfg_path = tmp_path / "agent.json"
+    args = ["enroll", "--console", "http://c", "--token", "t", "--config", str(cfg_path)]
+    assert cli.main(args) == 0
+    assert session.calls[1]["url"] == "http://c/api/v1/agents/heartbeat"
 
 
 def test_enroll_insecure_and_default_name(tmp_path, session):
@@ -110,6 +124,7 @@ def test_status(tmp_path, session, capsys):
     assert cli.main(["status", "--config", str(cfg_path)]) == 0
     out = capsys.readouterr().out
     assert "agt-1" in out and "eth0" in out and "ok" in out
+    assert "local IPs:  192.0.2.10" in out
     assert "ctk_SECRET" not in out
     assert session.calls[0]["url"] == "http://c/api/v1/health"
 

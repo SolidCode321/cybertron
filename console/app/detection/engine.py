@@ -47,6 +47,23 @@ class Verdict:
     # Alert-aggregation key (attack family or rule); None = not aggregated here (scan
     # heuristics keep their own cooldown, benign/unknown never alert).
     key: str | None = None
+    # Machine-readable alert category for the dashboard (docs/CONTRACT.md, Phase 1c-a);
+    # None for benign/unknown verdicts.
+    kind: str | None = None
+
+
+# Tier-2 family -> alert kind (docs/CONTRACT.md, Phase 1c-a).
+ML_FAMILY_KIND: dict[str, str] = {
+    "PortScan": "port_scan",
+    "DoS": "dos",
+    "DDoS": "ddos",
+    "BruteForce": "brute_force",
+    "WebAttack": "web_attack",
+    "Bot": "botnet",
+}
+KIND_RULE_DENY = "flagged_by_rule"
+KIND_SCAN = {"vertical": "port_scan", "horizontal": "network_sweep"}
+KIND_ANOMALY = "unusual_activity"
 
 
 UNKNOWN = Verdict(
@@ -62,6 +79,10 @@ class _CompiledRule:
     value: str
     reason: str | None
     network: ipaddress.IPv4Network | ipaddress.IPv6Network | None = None
+    agent_id: uuid.UUID | None = None  # None = every device of the user
+
+    def applies_to(self, agent_id: uuid.UUID | None) -> bool:
+        return self.agent_id is None or (agent_id is not None and self.agent_id == agent_id)
 
     def matches(self, flow: dict[str, Any]) -> bool:
         if self.field == "dst_port":
@@ -98,7 +119,9 @@ def _compile(rule: Rule) -> _CompiledRule:
             network = ipaddress.ip_network(rule.value, strict=False)
         except ValueError:
             network = None
-    return _CompiledRule(rule.action, rule.field, rule.value.strip(), rule.reason, network)
+    return _CompiledRule(
+        rule.action, rule.field, rule.value.strip(), rule.reason, network, rule.agent_id
+    )
 
 
 # Every RuleTier in this process, so the rules API can drop cached rules immediately.
@@ -121,6 +144,11 @@ class RuleTier:
     Precedence (first match wins): user allow > user deny > global allow > global deny.
     A tenant's own intent overrides global defaults; within a scope an explicit allow-list
     entry beats a deny so users can suppress false positives.
+
+    Device scope: a user rule with ``agent_id`` set applies only to flows of that agent;
+    ``agent_id`` NULL applies to all of the user's devices. The cache holds every enabled
+    rule of the user (keyed by user) and the agent filter is applied per evaluation, so a
+    device-scoped rule can never leak to another agent through the cache.
     """
 
     def __init__(self, ttl: float = 30.0, clock=time.monotonic) -> None:
@@ -153,20 +181,34 @@ class RuleTier:
         return user_rules, global_rules
 
     def evaluate(
-        self, session: Session, user_id: uuid.UUID, flow: dict[str, Any]
+        self,
+        session: Session,
+        user_id: uuid.UUID,
+        flow: dict[str, Any],
+        agent_id: uuid.UUID | None = None,
     ) -> Verdict | None:
+        """First matching rule for ``flow``; ``agent_id`` None matches only all-device rules."""
+        if agent_id is not None and not isinstance(agent_id, uuid.UUID):
+            agent_id = uuid.UUID(str(agent_id))
         user_rules, global_rules = self._rules_for(session, user_id)
         for scope, rules in (("user", user_rules), ("global", global_rules)):
             for action in ("allow", "deny"):
                 for rule in rules:
-                    if rule.action == action and rule.matches(flow):
+                    if rule.action == action and rule.applies_to(agent_id) and rule.matches(flow):
                         desc = f"{scope} {action} rule {rule.field}={rule.value}"
                         if rule.reason:
                             desc += f": {rule.reason}"
                         if action == "allow":
                             return Verdict("benign", 1.0, f"Matched {desc}", "rules", alert=False)
                         key = f"rule:{scope}:{rule.field}={rule.value}"
-                        return Verdict("malicious", 1.0, f"Matched {desc}", "rules", key=key)
+                        return Verdict(
+                            "malicious",
+                            1.0,
+                            f"Matched {desc}",
+                            "rules",
+                            key=key,
+                            kind=KIND_RULE_DENY,
+                        )
         return None
 
 
@@ -231,7 +273,7 @@ class PortScanDetector:
         if fresh:
             self._last_alert[key] = ts
         confidence = 0.8 if kind == "vertical" else 0.7
-        return Verdict("suspicious", confidence, reason, "rules", alert=fresh)
+        return Verdict("suspicious", confidence, reason, "rules", alert=fresh, kind=KIND_SCAN[kind])
 
     def observe(self, agent_id: uuid.UUID | str, flow: dict[str, Any]) -> Verdict | None:
         try:
@@ -346,12 +388,22 @@ class ModelTiers:
                 top = int(row.argmax())
                 cls, p = b.classes[top], float(row[top])
                 p_benign = float(row[b.benign_index]) if b.benign_index is not None else None
+                kind = ML_FAMILY_KIND.get(cls)
                 if cls != BENIGN and p >= t_mal:
-                    out.append(Verdict("malicious", p, f"ML: {cls} (p={p:.2f})", "ml", key=cls))
+                    out.append(
+                        Verdict("malicious", p, f"ML: {cls} (p={p:.2f})", "ml", key=cls, kind=kind)
+                    )
                     continue
                 if cls != BENIGN and p >= t_sus:
                     out.append(
-                        Verdict("suspicious", p, f"ML: possible {cls} (p={p:.2f})", "ml", key=cls)
+                        Verdict(
+                            "suspicious",
+                            p,
+                            f"ML: possible {cls} (p={p:.2f})",
+                            "ml",
+                            key=cls,
+                            kind=kind,
+                        )
                     )
                     continue
             if scores is not None and t_anom is not None:
@@ -366,6 +418,7 @@ class ModelTiers:
                             f"Anomaly: unlike normal traffic (score={score:.2f})",
                             "anomaly",
                             key="anomaly",
+                            kind=KIND_ANOMALY,
                         )
                     )
                     continue
@@ -471,7 +524,7 @@ class DetectionEngine:
         verdicts: list[Verdict | None] = [None] * len(flows)
         pending: list[int] = []
         for i, flow in enumerate(flows):
-            v = self.rules.evaluate(session, user_id, flow)
+            v = self.rules.evaluate(session, user_id, flow, agent_id)
             if v is None:
                 v = self.scans.observe(agent_id, flow)
             if v is None:

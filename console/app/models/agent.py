@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, Uuid
+from sqlalchemy import JSON, DateTime, ForeignKey, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -19,6 +19,8 @@ class Agent(Base):
     hostname: Mapped[str | None] = mapped_column(String(255), nullable=True)
     os: Mapped[str | None] = mapped_column(String(128), nullable=True)
     agent_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Host interface IPs reported by the agent heartbeat (list of strings).
+    ips: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     key_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     key_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
     created_at: Mapped[datetime] = created_at_col()

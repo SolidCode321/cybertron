@@ -95,6 +95,43 @@ class AgentOut(BaseModel):
     last_seen_at: UTCDateTime | None
     revoked_at: UTCDateTime | None
     online: bool
+    ips: list[str] = Field(default_factory=list)
+
+
+MAX_HEARTBEAT_IPS = 32
+
+
+class HeartbeatRequest(BaseModel):
+    """Agent heartbeat (docs/CONTRACT.md, Phase 1c-a). Unknown fields are ignored."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    hostname: str | None = Field(default=None, max_length=255)
+    os: str | None = Field(default=None, max_length=128)
+    agent_version: str | None = Field(default=None, max_length=64)
+    ips: list[StrictStr] = Field(max_length=MAX_HEARTBEAT_IPS)
+
+    @field_validator("ips")
+    @classmethod
+    def _valid_ips(cls, v: list[str]) -> list[str]:
+        out: list[str] = []
+        for raw in v:
+            try:
+                ip = str(ipaddress.ip_address(raw.strip()))
+            except ValueError:
+                raise ValueError(f"invalid IP address: {raw!r}") from None
+            if ip not in out:
+                out.append(ip)
+        return out
+
+
+class HeartbeatOut(BaseModel):
+    ok: bool = True
+
+
+class ConsoleInfoOut(BaseModel):
+    public_url: str
+    public_ips: list[str]
 
 
 # ---------------------------------------------------------------- ingest
@@ -172,6 +209,7 @@ class AlertOut(BaseModel):
     dst_ip: str | None
     dst_port: int | None
     status: str
+    kind: str | None = None
 
 
 class AlertPatch(BaseModel):
@@ -218,6 +256,7 @@ class RuleCreate(BaseModel):
     field: RuleField
     value: StrictStr | StrictInt
     reason: str | None = Field(default=None, max_length=512)
+    agent_id: uuid.UUID | None = None  # None = all of the user's devices
 
     @model_validator(mode="after")
     def _check_value(self) -> "RuleCreate":
@@ -241,11 +280,17 @@ class RuleOut(BaseModel):
     enabled: bool
     created_at: UTCDateTime
     is_global: bool = Field(alias="global")
+    agent_id: uuid.UUID | None = None
+
+
+PromoteScope = Literal["device", "all"]
 
 
 class PromoteRequest(BaseModel):
     action: RuleAction
     field: PromoteField = "dst_ip"
+    # Default: "all" for deny, "device" for allow (resolved in the endpoint).
+    scope: PromoteScope | None = None
 
 
 class PromoteOut(BaseModel):

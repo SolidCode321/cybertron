@@ -21,6 +21,13 @@ class Rule(Base):
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
     )
+    # NULL = every device of the user (always NULL for global rules).
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("agents.id", ondelete="CASCADE", name="fk_rules_agent_id_agents"),
+        nullable=True,
+        index=True,
+    )
     action: Mapped[str] = mapped_column(String(8), nullable=False)
     field: Mapped[str] = mapped_column(String(16), nullable=False)
     value: Mapped[str] = mapped_column(String(255), nullable=False)

@@ -1,0 +1,95 @@
+import { useCallback, useEffect, useState } from 'react';
+import Modal from './Modal.jsx';
+import CopyButton from './CopyButton.jsx';
+import { ErrorMessage } from './Status.jsx';
+import Icon from '../icons.jsx';
+import { api } from '../api.js';
+import { copy } from '../copy.js';
+import { formatTime, relativeFuture } from '../format.js';
+
+const E = copy.devices.enroll;
+
+// Friendly 3-step "Add a device" guide. Creates a single-use enrollment token on open.
+export default function EnrollDialog({ onClose }) {
+  const [enroll, setEnroll] = useState(null);
+  const [error, setError] = useState('');
+
+  const create = useCallback(async () => {
+    setError('');
+    try {
+      setEnroll(await api.createEnrollmentToken());
+    } catch (e) {
+      setError(e.message);
+    }
+  }, []);
+
+  useEffect(() => {
+    create();
+  }, [create]);
+
+  return (
+    <Modal
+      title={E.title}
+      icon="plus"
+      onClose={onClose}
+      size="lg"
+      footer={
+        <button type="button" className="btn btn-quiet" onClick={onClose}>
+          {E.done}
+        </button>
+      }
+    >
+      <p className="modal-lead">{E.lead}</p>
+      <ol className="steps">
+        <li className="step">
+          <span className="step-num" aria-hidden="true">1</span>
+          <div>
+            <h3>{E.step1Title}</h3>
+            <p className="muted">{E.step1Text}</p>
+          </div>
+        </li>
+        <li className="step">
+          <span className="step-num" aria-hidden="true">2</span>
+          <div className="step-main">
+            <h3>{E.step2Title}</h3>
+            <ErrorMessage message={error} onRetry={create} />
+            {!error && !enroll && (
+              <div className="codebox codebox-loading" aria-busy="true">
+                {E.preparing}
+              </div>
+            )}
+            {enroll && (
+              <>
+                <pre id="install-cmd" className="codebox" tabIndex={0}>
+                  {enroll.install_command}
+                </pre>
+                <div className="row">
+                  <CopyButton text={enroll.install_command} targetId="install-cmd" label={E.copyCommand} />
+                </div>
+                <p className="muted small">{E.step2Text}</p>
+              </>
+            )}
+          </div>
+        </li>
+        <li className="step">
+          <span className="step-num" aria-hidden="true">3</span>
+          <div>
+            <h3>{E.step3Title}</h3>
+            <p className="muted">{E.step3Text}</p>
+          </div>
+        </li>
+      </ol>
+      <div className="callout">
+        <Icon name="info" />
+        <div>
+          <p>{E.worksOn}</p>
+          {enroll?.expires_at && (
+            <p className="muted small" title={formatTime(enroll.expires_at)}>
+              {E.expires(relativeFuture(enroll.expires_at))}
+            </p>
+          )}
+        </div>
+      </div>
+    </Modal>
+  );
+}

@@ -143,9 +143,9 @@ The agent id of each run is also in that run's `results.json` under `meta.agent_
 
 ## Adding a scenario
 
-1. Add the name to `ALL_SCENARIOS` in `run_scenarios.sh`. Append it at the end, so existing
+1. Add the name to `ALL_SCENARIOS` in `lib.sh` (shared by both scripts). Append it at the end, so existing
    scenarios keep their source-IP index.
-2. Add a `case` branch in `scenario_spec()`. Set `S_SERVICE` (`attacker`, `client` or
+2. Add a `case` branch in `scenario_spec()` (also in `lib.sh`). Set `S_SERVICE` (`attacker`, `client` or
    `victim`) and `S_LABEL` (`attack` or `benign`), plus `S_CMD`. Use `$src` (the alias) and the
    lab IPs only. For victim-initiated attacks, set `S_ATTACKER=$C2_IP`, `S_TARGET=$src` and
    `S_ROUTE_DST=$C2_IP`. Keep it to 20–60 s and rate-limited, and wrap long tools in `timeout`.
@@ -153,6 +153,36 @@ The agent id of each run is also in that run's `results.json` under `meta.agent_
    container. Add tools to `lab/tools.Dockerfile` or `lab/victim.Dockerfile`.
 4. Optionally add the expected alert kinds to `EXPECTED_KINDS` and a one-line description to
    `DESCRIPTIONS` in `score.py`.
+
+## Adaptivity demo (`adaptivity_demo.sh`)
+
+Shows, with the **same victim agent**, what changes after CyberTron adapts through its two
+mechanisms. About 30 minutes; needs the local `deploy/` stack (it runs one step inside the worker).
+
+```bash
+./benchmark/adaptivity_demo.sh                    # -> benchmark/results/adaptivity-<ts>/
+./benchmark/adaptivity_demo.sh --learn-seconds 600 --keep-lab
+```
+
+1. **Phase A (before):** `benign_web, beaconing, dns_tunnel, exfiltration, ssh_bruteforce, benign_web`.
+2. **Feedback:** acting as the user, it promotes phase A's alert on the exfiltration traffic to the
+   fake C2 (`POST /alerts/{id}/promote {action: deny, field: dst_ip, scope: all}`, the dashboard's
+   "Always warn me about this computer").
+3. **Learning:** benign web + SSH traffic from the client (10.77.0.20) for at least
+   `--learn-seconds` (300) and until the device has 500 eligible flows. Then it runs
+   `app.baseline.run_baseline_cycle` once inside the worker (`benchmark/adaptivity_baseline.py`).
+   The worker does the same by itself every 15 min; this only shortens the wait. It checks
+   `GET /agents` for `baseline.status == "active"` and waits 75 s for the worker's caches.
+4. **Phase B (after):** the same scenarios with fresh source IPs, scored with `score.py`.
+
+Outputs: `before.csv`, `after.csv`, `ADAPTIVITY.md` (before/after table with a plain-English
+"what changed and why"), `adaptivity_detection.png`, `adaptivity_false_alarms.png`,
+`adaptivity_steps.json` (alert, promoted rule, baseline training evidence), and the full scorer
+output in `phase_a/` and `phase_b/`. The demo uses its own console user
+(`lab/.adaptivity-credentials`), so its promoted deny rule never affects `run_scenarios.sh`
+results; at the start it deletes that user's old rule on the C2 so phase A is a clean "before".
+
+Shared shell helpers (scenario specs, lab start + enrolment, API calls) live in `lib.sh`.
 
 ## Known limitations
 

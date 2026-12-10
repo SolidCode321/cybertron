@@ -2,11 +2,13 @@
 
 Tier 1  rules    - (a) user + global allow/deny ``Rule`` rows (final verdicts),
                    (b) port-scan heuristics over an in-memory sliding window per agent.
-Tier 2  ml       - supervised classifier (Phase 1b; stub until a model artifact exists).
-Tier 3  anomaly  - IsolationForest-style novelty detector (Phase 1b; stub).
+Tier 2  ml       - supervised family classifier (``classifier.joblib``).
+Tier 3  anomaly  - novelty detector trained on benign traffic (``anomaly.joblib``).
 
-Every tier returns ``Verdict | None``; the first non-None verdict wins. Flows that no tier
-decides on are labelled ``unknown``.
+Cascade (docs/CONTRACT.md, Phase 1b): Tier-1 verdicts are final. Flows Tier 1 does not
+decide are scored by Tier 2 then Tier 3 *in one vectorised call per batch*; if nothing fires
+the flow is ``benign`` with confidence p(BENIGN), or ``unknown`` when no model is loaded.
+Alerts are deduplicated by :class:`AlertAggregator`.
 """
 
 from __future__ import annotations
@@ -15,14 +17,16 @@ import ipaddress
 import logging
 import time
 import uuid
+import weakref
 from collections import OrderedDict
-from dataclasses import dataclass
-from pathlib import Path
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.detection.models import BENIGN, ModelBundle, load_models
 from app.models import Rule
 
 log = logging.getLogger(__name__)
@@ -40,6 +44,9 @@ class Verdict:
     # False when the flow is still labelled (e.g. part of an ongoing scan) but an alert for
     # the same activity was already raised within the cooldown window.
     alert: bool = True
+    # Alert-aggregation key (attack family or rule); None = not aggregated here (scan
+    # heuristics keep their own cooldown, benign/unknown never alert).
+    key: str | None = None
 
 
 UNKNOWN = Verdict(
@@ -94,6 +101,20 @@ def _compile(rule: Rule) -> _CompiledRule:
     return _CompiledRule(rule.action, rule.field, rule.value.strip(), rule.reason, network)
 
 
+# Every RuleTier in this process, so the rules API can drop cached rules immediately.
+_RULE_TIERS: weakref.WeakSet[RuleTier] = weakref.WeakSet()
+
+
+def invalidate_rule_caches(user_id: uuid.UUID | None = None) -> None:
+    """Drop cached rules for ``user_id`` (or everyone) in every engine of *this* process.
+
+    The worker runs in a separate process and therefore picks rule changes up after the
+    cache TTL (30 s by default).
+    """
+    for tier in list(_RULE_TIERS):
+        tier.invalidate(user_id)
+
+
 class RuleTier:
     """User and global allow/deny rules, cached per user for ``ttl`` seconds.
 
@@ -106,6 +127,7 @@ class RuleTier:
         self.ttl = ttl
         self._clock = clock
         self._cache: dict[uuid.UUID, tuple[float, list[_CompiledRule], list[_CompiledRule]]] = {}
+        _RULE_TIERS.add(self)
 
     def invalidate(self, user_id: uuid.UUID | None = None) -> None:
         if user_id is None:
@@ -143,7 +165,8 @@ class RuleTier:
                             desc += f": {rule.reason}"
                         if action == "allow":
                             return Verdict("benign", 1.0, f"Matched {desc}", "rules", alert=False)
-                        return Verdict("malicious", 1.0, f"Matched {desc}", "rules")
+                        key = f"rule:{scope}:{rule.field}={rule.value}"
+                        return Verdict("malicious", 1.0, f"Matched {desc}", "rules", key=key)
         return None
 
 
@@ -250,76 +273,226 @@ class PortScanDetector:
         return None
 
 
-# ------------------------------------------------------------- Tier 2/3: pluggable stubs
-class _ArtifactTier:
-    """Base for model-backed tiers: loads ``<MODEL_DIR>/<artifact>`` with joblib if present.
+# ---------------------------------------------------------------- Tier 2/3: model tiers
+class ModelTiers:
+    """Vectorised Tier 2 (classifier) + Tier 3 (anomaly) over a batch of flows.
 
-    joblib/scikit-learn are *not* console dependencies in Phase 1a, so a missing library or
-    artifact simply leaves the tier disabled (``predict`` returns None).
+    Inputs are built only with ``cybertron_ml.features.from_flow_records``. Column ``i`` of
+    ``predict_proba`` is ``card["classes"][i]``; ``score_samples`` is higher = more normal.
     """
 
-    artifact_name = ""
-    tier: TierName = "ml"
-
-    def __init__(self, model_dir: str | None) -> None:
-        self.model: Any = None
-        if not model_dir:
-            return
-        path = Path(model_dir) / self.artifact_name
-        if not path.is_file():
-            return
-        try:
-            import joblib  # noqa: PLC0415 - optional dependency
-
-            self.model = joblib.load(path)  # trusted, locally-built artifact only
-            log.info("loaded %s model from %s", self.tier, path)
-        except Exception:  # noqa: BLE001 - tier stays disabled on any load problem
-            log.exception("could not load %s model from %s", self.tier, path)
-            self.model = None
+    def __init__(self, bundle: ModelBundle) -> None:
+        self.bundle = bundle
 
     @property
     def enabled(self) -> bool:
-        return self.model is not None
+        return self.bundle.loaded
 
-    def predict(self, flow: dict[str, Any]) -> Verdict | None:  # pragma: no cover - stub
-        return None
+    def _matrix(self, flows: Sequence[dict[str, Any]]):
+        from cybertron_ml.features import from_flow_records  # noqa: PLC0415
+
+        return from_flow_records(flows)
+
+    def _proba(self, X):  # noqa: N803 - ML convention
+        b = self.bundle
+        if b.classifier is None:
+            return None
+        try:
+            proba = b.classifier.predict_proba(X)
+            if proba.shape != (X.shape[0], len(b.classes)):
+                want = (X.shape[0], len(b.classes))
+                raise ValueError(f"predict_proba shape {proba.shape}, expected {want}")
+            return proba
+        except Exception:  # noqa: BLE001 - a broken model must not stop ingestion
+            log.exception("Tier 2 classifier failed on a batch of %d flows", X.shape[0])
+            return None
+
+    def _anomaly_scores(self, X):  # noqa: N803
+        if self.bundle.anomaly is None:
+            return None
+        try:
+            scores = self.bundle.anomaly.score_samples(X)
+            if len(scores) != X.shape[0]:
+                raise ValueError(f"score_samples returned {len(scores)} scores for {X.shape[0]}")
+            return scores
+        except Exception:  # noqa: BLE001
+            log.exception("Tier 3 anomaly model failed on a batch of %d flows", X.shape[0])
+            return None
+
+    def predict(self, flows: Sequence[dict[str, Any]]) -> list[Verdict]:
+        """One verdict per flow (``UNKNOWN`` where no model produced anything)."""
+        n = len(flows)
+        if n == 0:
+            return []
+        if not self.enabled:
+            return [UNKNOWN] * n
+        try:
+            X = self._matrix(flows)  # noqa: N806
+        except Exception:  # noqa: BLE001
+            log.exception("feature extraction failed for a batch of %d flows", n)
+            return [UNKNOWN] * n
+        b = self.bundle
+        proba = self._proba(X)
+        scores = self._anomaly_scores(X)
+        t_mal = b.thresholds.get("malicious", 1.0)
+        t_sus = b.thresholds.get("suspicious", 1.0)
+        t_anom = b.thresholds.get("anomaly_score")
+
+        out: list[Verdict] = []
+        for i in range(n):
+            p_benign: float | None = None
+            if proba is not None:
+                row = proba[i]
+                top = int(row.argmax())
+                cls, p = b.classes[top], float(row[top])
+                p_benign = float(row[b.benign_index]) if b.benign_index is not None else None
+                if cls != BENIGN and p >= t_mal:
+                    out.append(Verdict("malicious", p, f"ML: {cls} (p={p:.2f})", "ml", key=cls))
+                    continue
+                if cls != BENIGN and p >= t_sus:
+                    out.append(
+                        Verdict("suspicious", p, f"ML: possible {cls} (p={p:.2f})", "ml", key=cls)
+                    )
+                    continue
+            if scores is not None and t_anom is not None:
+                score = float(scores[i])
+                if score < t_anom:
+                    # Confidence grows with the distance below the threshold (0.5 .. 0.99).
+                    conf = min(0.99, 0.5 + (t_anom - score))
+                    out.append(
+                        Verdict(
+                            "suspicious",
+                            round(conf, 4),
+                            f"Anomaly: unlike normal traffic (score={score:.2f})",
+                            "anomaly",
+                            key="anomaly",
+                        )
+                    )
+                    continue
+                if p_benign is None:
+                    out.append(
+                        Verdict(
+                            "benign",
+                            0.5,
+                            f"Anomaly: consistent with normal traffic (score={score:.2f})",
+                            "anomaly",
+                        )
+                    )
+                    continue
+            if p_benign is not None:
+                out.append(Verdict("benign", p_benign, f"ML: benign (p={p_benign:.2f})", "ml"))
+            else:
+                out.append(UNKNOWN)
+        return out
 
 
-class MLTier(_ArtifactTier):
-    """Tier 2 - supervised classifier (RandomForest/XGBoost on CIC-IDS2017 features).
+# --------------------------------------------------------------------- alert aggregation
+class AlertAggregator:
+    """At most one alert per ``(agent, src_ip, dst_ip, tier, key)`` per ``window_s``.
 
-    Phase 1b: map ``flow["features"]`` to the training feature vector, call
-    ``predict_proba`` and return malicious/benign above a confidence threshold, otherwise
-    None so the flow falls through to the anomaly tier.
+    Anomaly-tier alerts are weak signals (fuzzy scores, ~1% false positives even in-domain),
+    so they are grouped more coarsely: at most one per ``(agent, src_ip)`` per
+    ``anomaly_window_s``, whatever the destination. Flows still keep their own verdicts.
+
+    Event time is the flow's ``flow_start_ms`` (like the scan detector), so offline replays
+    aggregate the same way as live traffic. Verdicts without a key bypass aggregation.
     """
 
-    artifact_name = "classifier.joblib"
-    tier: TierName = "ml"
+    def __init__(self, window_s: float = 300.0, anomaly_window_s: float = 900.0) -> None:
+        self.window_s = window_s
+        self.anomaly_window_s = anomaly_window_s
+        self._last: dict[tuple, float] = {}
+        self._last_gc = 0.0
 
+    def _gc(self, ts: float) -> None:
+        horizon = max(self.window_s, self.anomaly_window_s)
+        if ts - self._last_gc < self.window_s:
+            return
+        self._last_gc = ts
+        for k in [k for k, t in self._last.items() if abs(ts - t) >= horizon]:
+            del self._last[k]
 
-class AnomalyTier(_ArtifactTier):
-    """Tier 3 - novelty detector (IsolationForest) for traffic unlike anything seen before.
-
-    Phase 1b: score ``flow["features"]`` and return ``suspicious`` when the anomaly score
-    exceeds the calibrated threshold, else None.
-    """
-
-    artifact_name = "anomaly.joblib"
-    tier: TierName = "anomaly"
+    def admit(self, agent_id: uuid.UUID | str, flow: dict[str, Any], verdict: Verdict) -> bool:
+        """True if an alert should be raised for this verdict (and records it)."""
+        if verdict.key is None:
+            return verdict.alert
+        if not verdict.alert:
+            return False
+        try:
+            ts = float(flow.get("flow_start_ms", 0)) / 1000.0
+        except (TypeError, ValueError):
+            ts = time.time()
+        self._gc(ts)
+        if verdict.tier == "anomaly":
+            k = (str(agent_id), flow.get("src_ip"), "anomaly")
+            window = self.anomaly_window_s
+        else:
+            k = (str(agent_id), flow.get("src_ip"), flow.get("dst_ip"), verdict.tier, verdict.key)
+            window = self.window_s
+        last = self._last.get(k)
+        if last is not None and abs(ts - last) < window:
+            return False
+        self._last[k] = ts
+        return True
 
 
 # --------------------------------------------------------------------------- engine
+ALERTING = frozenset({"malicious", "suspicious"})
+
+
 class DetectionEngine:
     def __init__(
         self,
         model_dir: str | None = None,
         rule_ttl: float = 30.0,
         scan_detector: PortScanDetector | None = None,
+        models: ModelBundle | None = None,
+        alert_window_s: float = 300.0,
     ) -> None:
         self.rules = RuleTier(ttl=rule_ttl)
         self.scans = scan_detector or PortScanDetector()
-        self.ml = MLTier(model_dir)
-        self.anomaly = AnomalyTier(model_dir)
+        self.models = models if models is not None else load_models(model_dir)
+        self.model_tiers = ModelTiers(self.models)
+        self.aggregator = AlertAggregator(window_s=alert_window_s)
+
+    def score_batch(
+        self,
+        session: Session,
+        user_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        flows: Sequence[dict[str, Any]],
+        aggregate: bool = True,
+    ) -> list[Verdict]:
+        """Score a batch: Tier 1 per flow, then Tier 2/3 vectorised over the undecided rest.
+
+        With ``aggregate`` (the worker path) ``Verdict.alert`` already reflects alert
+        deduplication and the aggregation window is updated.
+        """
+        verdicts: list[Verdict | None] = [None] * len(flows)
+        pending: list[int] = []
+        for i, flow in enumerate(flows):
+            v = self.rules.evaluate(session, user_id, flow)
+            if v is None:
+                v = self.scans.observe(agent_id, flow)
+            if v is None:
+                pending.append(i)
+            else:
+                verdicts[i] = v
+        if pending:
+            for i, v in zip(
+                pending, self.model_tiers.predict([flows[i] for i in pending]), strict=True
+            ):
+                verdicts[i] = v
+
+        out: list[Verdict] = []
+        for flow, v in zip(flows, verdicts, strict=True):
+            assert v is not None
+            if aggregate and v.verdict in ALERTING:
+                admitted = self.aggregator.admit(agent_id, flow, v)
+                if admitted != v.alert:
+                    v = replace(v, alert=admitted)
+            out.append(v)
+        return out
 
     def score(
         self,
@@ -328,15 +501,5 @@ class DetectionEngine:
         agent_id: uuid.UUID,
         flow: dict[str, Any],
     ) -> Verdict:
-        verdict = self.rules.evaluate(session, user_id, flow)
-        if verdict is not None:
-            return verdict
-        for tier in (
-            lambda f: self.scans.observe(agent_id, f),
-            self.ml.predict,
-            self.anomaly.predict,
-        ):
-            verdict = tier(flow)
-            if verdict is not None:
-                return verdict
-        return UNKNOWN
+        """Score one flow (no alert aggregation; the scan detector state is still updated)."""
+        return self.score_batch(session, user_id, agent_id, [flow], aggregate=False)[0]

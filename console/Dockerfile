@@ -28,9 +28,21 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN groupadd --system --gid 10001 cybertron \
  && useradd --system --uid 10001 --gid cybertron --home-dir /app --shell /usr/sbin/nologin cybertron
 
+# libgomp1: OpenMP runtime needed by xgboost (and scikit-learn) wheels.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libgomp1 \
+ && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 COPY console/requirements.txt ./requirements.txt
 RUN pip install -r requirements.txt
+
+# Shared feature space (cybertron_ml.features). --no-deps: numpy is pinned by requirements.txt.
+COPY ml/pyproject.toml ml/README.md /tmp/ml/
+COPY ml/cybertron_ml /tmp/ml/cybertron_ml
+RUN pip install --no-deps /tmp/ml \
+ && rm -rf /tmp/ml \
+ && python -c "import cybertron_ml.features as f; assert len(f.FEATURES) == 42"
 
 COPY console/alembic.ini ./alembic.ini
 COPY console/alembic ./alembic

@@ -31,7 +31,9 @@ jobs:
             console/requirements.txt
             console/requirements-dev.txt
       - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: pip install --no-deps ../ml  # cybertron_ml feature space (numpy pinned above)
       - run: ruff check .
+      - run: ruff format --check .
       - run: pytest -q
 
   agent:

@@ -12,7 +12,23 @@ const TONES = {
   acknowledged: 'warn',
   false_positive: 'muted',
   unknown: 'muted',
+  deny: 'danger',
+  allow: 'ok',
+  promoted: 'info',
+  manual: 'muted',
 };
+
+const TIER_LABELS = { rules: 'Rules', ml: 'ML', anomaly: 'Anomaly' };
+
+// Which engine tier produced a verdict (rules / ml / anomaly).
+export function TierBadge({ tier }) {
+  if (!tier) return <span className="muted">—</span>;
+  return (
+    <span className={`badge badge-tier tier-${tier}`} title={`Detected by the ${TIER_LABELS[tier] || tier} tier`}>
+      {TIER_LABELS[tier] || tier}
+    </span>
+  );
+}
 
 export default function Badge({ value, tone }) {
   if (!value) return <span className="badge badge-muted">—</span>;

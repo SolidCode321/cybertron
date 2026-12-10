@@ -1,8 +1,8 @@
 import { api } from '../api.js';
 import { usePoll } from '../usePoll.js';
-import Badge from '../components/Badge.jsx';
+import Badge, { TierBadge } from '../components/Badge.jsx';
 import { Empty, ErrorMessage, Loading, PageHeader } from '../components/Status.jsx';
-import { endpoint, formatTime, humanBytes, protoName } from '../format.js';
+import { endpoint, formatTime, humanBytes, pct, protoName, tierOf } from '../format.js';
 
 async function load() {
   const [flows, agents] = await Promise.all([api.flows(100), api.agents()]);
@@ -38,6 +38,7 @@ export default function Flows() {
                 <th>App / SNI</th>
                 <th className="num">Bytes</th>
                 <th>Verdict</th>
+                <th>Tier</th>
               </tr>
             </thead>
             <tbody>
@@ -55,7 +56,13 @@ export default function Flows() {
                   </td>
                   <td className="num nowrap">{humanBytes(f.bytes)}</td>
                   <td title={f.reason || undefined}>
-                    <Badge value={f.verdict || 'unknown'} />
+                    <span className="nowrap">
+                      <Badge value={f.verdict || 'unknown'} />
+                      {f.confidence != null && <span className="muted small"> {pct(f.confidence)}</span>}
+                    </span>
+                  </td>
+                  <td>
+                    <TierBadge tier={tierOf(f)} />
                   </td>
                 </tr>
               ))}

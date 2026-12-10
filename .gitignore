@@ -30,6 +30,8 @@ ml/data/
 *.pkl
 ml/models/
 ml/artifacts/
+deploy/models/*
+!deploy/models/.gitkeep
 
 # --- Agent local state ---
 .dev-agent/

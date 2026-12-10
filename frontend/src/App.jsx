@@ -5,12 +5,14 @@ import Overview from './views/Overview.jsx';
 import Devices from './views/Devices.jsx';
 import Flows from './views/Flows.jsx';
 import Alerts from './views/Alerts.jsx';
+import Rules from './views/Rules.jsx';
 
 const VIEWS = {
   overview: { label: 'Overview', Component: Overview },
   devices: { label: 'Devices', Component: Devices },
   flows: { label: 'Flows', Component: Flows },
   alerts: { label: 'Alerts', Component: Alerts },
+  rules: { label: 'Rules', Component: Rules },
 };
 
 function viewFromHash() {

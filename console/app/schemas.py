@@ -1,11 +1,21 @@
 """Pydantic request/response models mirroring docs/CONTRACT.md."""
 
+import ipaddress
 import re
 import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    StrictStr,
+    field_validator,
+    model_validator,
+)
 
 from app.models.base import as_utc
 
@@ -143,6 +153,7 @@ class FlowOut(BaseModel):
     verdict: str
     confidence: float
     reason: str | None
+    tier: str | None = None
 
 
 class AlertOut(BaseModel):
@@ -165,6 +176,81 @@ class AlertOut(BaseModel):
 
 class AlertPatch(BaseModel):
     status: AlertStatus
+
+
+# ---------------------------------------------------------------- rules / feedback loop
+RuleAction = Literal["allow", "deny"]
+RuleField = Literal["dst_ip", "src_ip", "dst_port", "server_name"]
+PromoteField = Literal["dst_ip", "src_ip", "server_name"]
+
+_LABEL_RE = re.compile(r"^[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$")
+
+
+def normalize_rule_value(field: str, value: str | int) -> str:
+    """Validate + canonicalise a rule value for ``field``; raises ValueError if invalid."""
+    raw = str(value).strip()
+    if not raw:
+        raise ValueError("value must not be empty")
+    if field in ("src_ip", "dst_ip"):
+        try:
+            return str(ipaddress.ip_address(raw))
+        except ValueError:
+            pass
+        try:
+            return str(ipaddress.ip_network(raw, strict=False))
+        except ValueError:
+            raise ValueError(f"{field} must be an IP address or CIDR network") from None
+    if field == "dst_port":
+        if isinstance(value, bool) or not re.fullmatch(r"\d{1,5}", raw) or int(raw) > 65535:
+            raise ValueError("dst_port must be an integer 0-65535")
+        return str(int(raw))
+    if field == "server_name":
+        name = raw.lower().rstrip(".")
+        labels = name[2:].split(".") if name.startswith("*.") else name.split(".")
+        if len(name) > 253 or not labels or not all(_LABEL_RE.match(lbl) for lbl in labels):
+            raise ValueError("server_name must be a hostname or *.domain")
+        return name
+    raise ValueError(f"unsupported field {field!r}")
+
+
+class RuleCreate(BaseModel):
+    action: RuleAction
+    field: RuleField
+    value: StrictStr | StrictInt
+    reason: str | None = Field(default=None, max_length=512)
+
+    @model_validator(mode="after")
+    def _check_value(self) -> "RuleCreate":
+        self.value = normalize_rule_value(self.field, self.value)
+        return self
+
+
+class RulePatch(BaseModel):
+    enabled: bool
+
+
+class RuleOut(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: uuid.UUID
+    action: str
+    field: str
+    value: str
+    reason: str | None
+    source: str
+    enabled: bool
+    created_at: UTCDateTime
+    is_global: bool = Field(alias="global")
+
+
+class PromoteRequest(BaseModel):
+    action: RuleAction
+    field: PromoteField = "dst_ip"
+
+
+class PromoteOut(BaseModel):
+    rule: RuleOut
+    alert: AlertOut
 
 
 class StatsOut(BaseModel):

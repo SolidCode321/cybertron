@@ -59,6 +59,8 @@ services:
     image: cybertron-console:local
     restart: unless-stopped
     environment: *console-env
+    volumes:
+      - ./models:/srv/models:ro  # Tier 2/3 artifacts (deploy/fetch-model.sh); empty = rules-only
     depends_on:
       postgres:
         condition: service_healthy
@@ -83,6 +85,8 @@ services:
     restart: unless-stopped
     command: ["python", "-m", "app.worker"]
     environment: *console-env
+    volumes:
+      - ./models:/srv/models:ro
     depends_on:
       api:
         condition: service_healthy

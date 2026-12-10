@@ -1,0 +1,170 @@
+"""Tier-1 rules API + alert promotion (the feedback loop). See docs/CONTRACT.md, Phase 1b.
+
+Rule changes invalidate the rule cache of every detection engine in *this* process
+immediately; the worker (separate process) picks them up within its 30 s cache TTL.
+"""
+
+import uuid
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_current_user
+from app.core.db import get_db
+from app.detection.engine import invalidate_rule_caches
+from app.models import Alert, Flow, Rule, User
+from app.schemas import (
+    AlertOut,
+    PromoteOut,
+    PromoteRequest,
+    RuleCreate,
+    RuleOut,
+    RulePatch,
+    normalize_rule_value,
+)
+
+router = APIRouter(prefix="/rules", tags=["rules"])
+promote_router = APIRouter(prefix="/alerts", tags=["alerts"])
+
+
+def rule_out(rule: Rule) -> RuleOut:
+    return RuleOut(
+        id=rule.id,
+        action=rule.action,
+        field=rule.field,
+        value=rule.value,
+        reason=rule.reason,
+        source=rule.source,
+        enabled=rule.enabled,
+        created_at=rule.created_at,
+        is_global=rule.user_id is None,
+    )
+
+
+def _own_rule(db: Session, user: User, rule_id: uuid.UUID) -> Rule:
+    rule = db.scalar(select(Rule).where(Rule.id == rule_id, Rule.user_id == user.id))
+    if rule is None:  # also for global rules: read-only for tenants
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Rule not found")
+    return rule
+
+
+@router.get("", response_model=list[RuleOut])
+def list_rules(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.scalars(
+        select(Rule)
+        .where(or_(Rule.user_id == user.id, Rule.user_id.is_(None)))
+        .order_by(Rule.created_at.desc())
+    ).all()
+    return [rule_out(r) for r in rows]
+
+
+@router.post("", response_model=RuleOut, status_code=status.HTTP_201_CREATED)
+def create_rule(
+    body: RuleCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    rule = Rule(
+        user_id=user.id,
+        action=body.action,
+        field=body.field,
+        value=str(body.value),
+        reason=body.reason,
+        source="manual",
+        enabled=True,
+    )
+    db.add(rule)
+    db.commit()
+    db.refresh(rule)
+    invalidate_rule_caches(user.id)
+    return rule_out(rule)
+
+
+@router.patch("/{rule_id}", response_model=RuleOut)
+def patch_rule(
+    rule_id: uuid.UUID,
+    body: RulePatch,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rule = _own_rule(db, user, rule_id)
+    rule.enabled = body.enabled
+    db.commit()
+    db.refresh(rule)
+    invalidate_rule_caches(user.id)
+    return rule_out(rule)
+
+
+@router.delete("/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_rule(
+    rule_id: uuid.UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> Response:
+    rule = _own_rule(db, user, rule_id)
+    db.delete(rule)
+    db.commit()
+    invalidate_rule_caches(user.id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@promote_router.post(
+    "/{alert_id}/promote", response_model=PromoteOut, status_code=status.HTTP_201_CREATED
+)
+def promote_alert(
+    alert_id: uuid.UUID,
+    body: PromoteRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Turn an alert into a Tier-1 rule: deny = confirmed attack, allow = false positive."""
+    alert = db.scalar(select(Alert).where(Alert.id == alert_id, Alert.user_id == user.id))
+    if alert is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Alert not found")
+
+    if body.field == "server_name":
+        raw = None
+        if alert.flow_id is not None:
+            raw = db.scalar(
+                select(Flow.server_name).where(Flow.id == alert.flow_id, Flow.user_id == user.id)
+            )
+    else:
+        raw = getattr(alert, body.field)
+    if not raw:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, f"Alert has no {body.field} to promote"
+        )
+    try:
+        value = normalize_rule_value(body.field, raw)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+
+    duplicate = db.scalar(
+        select(Rule.id).where(
+            Rule.user_id == user.id,
+            Rule.action == body.action,
+            Rule.field == body.field,
+            Rule.value == value,
+            Rule.enabled.is_(True),
+        )
+    )
+    if duplicate is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"An enabled {body.action} rule {body.field}={value} exists"
+        )
+
+    rule = Rule(
+        user_id=user.id,
+        action=body.action,
+        field=body.field,
+        value=value,
+        reason=f"Promoted from alert {alert.id}: {alert.reason}"[:512],
+        source="promoted",
+        enabled=True,
+    )
+    db.add(rule)
+    alert.status = "resolved" if body.action == "deny" else "false_positive"
+    alert.updated_at = datetime.now(UTC)
+    db.commit()
+    db.refresh(rule)
+    db.refresh(alert)
+    invalidate_rule_caches(user.id)
+    return PromoteOut(rule=rule_out(rule), alert=AlertOut.model_validate(alert))

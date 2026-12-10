@@ -118,13 +118,26 @@ else
   bash "$INSTALL_DIR/deploy/gen-env.sh" --prod --domain "$DOMAIN"
 fi
 
-# --- 5. build & start ----------------------------------------------------------------------
+# --- 5. ML model (optional: without one the console runs rules-only) ---------------------
+mkdir -p "$INSTALL_DIR/deploy/models"
+card="$INSTALL_DIR/deploy/models/model_card.json"
+card_before="$(cksum < "$card" 2>/dev/null || true)"
+log "fetching the latest trained model (GitHub release), if any"
+if ! bash "$INSTALL_DIR/deploy/fetch-model.sh" --dir "$INSTALL_DIR/deploy/models"; then
+  log "WARNING: model download failed; continuing (rules-only until 'make model-fetch')"
+fi
+
+# --- 6. build & start ----------------------------------------------------------------------
 cd "$INSTALL_DIR/deploy"
 log "building and starting the stack (first build takes several minutes)"
 docker compose up -d --build --remove-orphans
+if [[ "$(cksum < "$card" 2>/dev/null || true)" != "$card_before" ]]; then
+  log "model changed: restarting api + worker to load it"
+  docker compose restart api worker
+fi
 docker image prune -f >/dev/null 2>&1 || true
 
-# --- 6. wait for health ------------------------------------------------------------------
+# --- 7. wait for health ------------------------------------------------------------------
 log "waiting for the API to become healthy"
 api_id="$(docker compose ps -q api)"
 healthy=0

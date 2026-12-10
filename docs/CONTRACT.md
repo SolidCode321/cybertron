@@ -41,7 +41,7 @@ Optional console: `MODEL_DIR` (default `/srv/models`, Tier 2/3 artifacts), `LOG_
 | `DELETE /agents/{id}` | user | → 204, sets revoked_at (key stops working). 404 if not owner |
 | `POST /ingest` | agent | one FlowRecord → 202 `{"accepted":1}` |
 | `POST /ingest/batch` | agent | `{"flows":[FlowRecord, ...]}` (1..2000) → 202 `{"accepted":n}`; 401 bad/revoked key; 422 invalid; 503 if Redis down (agent must retry) |
-| `GET /flows?limit=100&agent_id=` | user | → `[{id,agent_id,flow_start,flow_end,src_ip,src_port,dst_ip,dst_port,protocol,packets,bytes,duration_ms,application,server_name,verdict,confidence,reason}]` newest first, limit ≤ 500 |
+| `GET /flows?limit=100&agent_id=` | user | → `[{id,agent_id,flow_start,flow_end,src_ip,src_port,dst_ip,dst_port,protocol,packets,bytes,duration_ms,application,server_name,verdict,confidence,reason,tier}]` newest first, limit ≤ 500 (`tier` = `rules\|ml\|anomaly` that decided the verdict, null if none) |
 | `GET /alerts?status=&limit=100` | user | → `[{id,agent_id,flow_id,created_at,severity,verdict,confidence,tier,reason,src_ip,dst_ip,dst_port,status}]` newest first |
 | `PATCH /alerts/{id}` | user | `{status: open\|acknowledged\|resolved\|false_positive}` → alert |
 | `GET /stats` | user | → `{agents,agents_online,flows_24h,alerts_open}` |
@@ -78,3 +78,77 @@ API validates → `XADD cybertron:flows` (MAXLEN ~200000) fields `user_id`, `age
 - systemd unit `cybertron-agent.service`, user `cybertron`, `AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN`
 - The agent drops flows to/from the console's own (ip, port) so its uploads are never shipped.
 - CLI: `cybertron-agent enroll --console URL --token T [--name N] [--interface I] [--config PATH] [--insecure]`, `cybertron-agent run [--config PATH] [--synthetic] [--interface I]`, `cybertron-agent status`, `cybertron-agent --version`
+
+---
+
+# Phase 1b additions — detection engine, models, feedback loop
+
+## Shared feature space
+`ml/cybertron_ml/features.py` (package `cybertron-ml`, dir `ml/`) is the single source of truth:
+`FEATURES` (42 names, `FEATURE_VERSION="1"`), `from_flow_record(rec)` / `from_flow_records(recs)`
+for live agent FlowRecords, `from_cic_frame(df)` for CIC-IDS2017, `LABEL_FAMILY`, `FAMILIES`,
+`NOVEL_LABELS`, `normalize_label`. Canonical units: microseconds + payload bytes.
+The agent runs nfstream with `accounting_mode=3` (payload bytes) to match CICFlowMeter.
+
+## Pinned ML versions (training and console MUST match — joblib artifacts)
+`numpy==2.5.5 pandas==3.1.2 scikit-learn==1.10.0 xgboost==3.4.1 joblib==1.6.0 matplotlib==3.11.2`
+(console needs numpy, scikit-learn, xgboost, joblib; pandas/matplotlib are training-only).
+
+## Model artifacts (`MODEL_DIR`, default `/srv/models`)
+```
+classifier.joblib   supervised family classifier: predict_proba(X: ndarray[n,42]) -> [n, len(classes)]
+anomaly.joblib      anomaly detector trained on BENIGN only: score_samples(X) -> [n] (higher = more normal)
+model_card.json     metadata, see below
+```
+`model_card.json`:
+```json
+{
+  "model_version": "2026.12.10-1",
+  "feature_version": "1",
+  "features": ["duration_us", "..."],
+  "classes": ["BENIGN", "Bot", "BruteForce", "DDoS", "DoS", "PortScan", "WebAttack"],
+  "classifier": "xgboost | random_forest",
+  "thresholds": {"malicious": 0.90, "suspicious": 0.60, "anomaly_score": -0.12},
+  "dataset": "CIC-IDS2017 TrafficLabelling",
+  "trained_at": "ISO-8601",
+  "metrics": {"macro_f1": 0.0, "attack_recall": 0.0, "benign_fpr": 0.0, "novel_detection_rate": 0.0}
+}
+```
+The console refuses (logs an error, runs rules-only) if `feature_version` != its own or
+`features` differs from `cybertron_ml.features.FEATURES`. Inputs are built ONLY with
+`cybertron_ml.features.from_flow_records` — never re-implement feature extraction.
+
+## Engine cascade (console, per flow; batch-vectorised in the worker)
+1. **Tier 1 rules** (unchanged): allow → benign final; deny → malicious final; scan heuristics → suspicious.
+2. **Tier 2 classifier** (if loaded): top class `c`, probability `p`.
+   - `c != BENIGN` and `p >= thresholds.malicious` → `malicious`, reason `"ML: <c> (p=0.97)"`.
+   - `c != BENIGN` and `p >= thresholds.suspicious` → `suspicious`, reason `"ML: possible <c> (p=0.71)"`.
+   - otherwise continue (benign or uncertain).
+3. **Tier 3 anomaly** (if loaded): `score < thresholds.anomaly_score` → `suspicious`, tier `anomaly`,
+   reason `"Anomaly: unlike normal traffic (score=-0.31)"`.
+4. Nothing fired → `benign` with confidence `p(BENIGN)` from Tier 2 (tier `ml`); if no models
+   are loaded → `unknown` as in 1a.
+Tier-1 verdicts are final; the cascade never downgrades a Tier-1 result.
+
+## Alert aggregation (prevents alert floods)
+Flows always get their verdict. Alerts are deduplicated: at most one alert per
+`(agent_id, src_ip, dst_ip, tier, family-or-rule)` per 5 minutes (the scan heuristic keeps its
+own cooldown). Severity: malicious → high, suspicious → medium.
+
+## Feedback loop / rules API (prefix `/api/v1`, user auth, tenant-scoped)
+| Method & path | Body → Response |
+|---|---|
+| `GET /rules` | → `[{id, action, field, value, reason, source, enabled, created_at, global}]` (own + global; global read-only) |
+| `POST /rules` | `{action: allow\|deny, field: dst_ip\|src_ip\|dst_port\|server_name, value, reason?}` → 201 rule (`source="manual"`) ; 422 invalid value (IP/CIDR, port 0-65535, domain or `*.domain`) |
+| `PATCH /rules/{id}` | `{enabled: bool}` → rule (own only, else 404) |
+| `DELETE /rules/{id}` | → 204 (own only, else 404) |
+| `POST /alerts/{id}/promote` | `{action: deny\|allow, field?: dst_ip\|src_ip\|server_name}` (default field: `dst_ip` for deny, `dst_ip` for allow) → 201 `{rule, alert}`. Creates a rule with `source="promoted"` and reason `"Promoted from alert <id>: <alert reason>"`; sets the alert status to `resolved` (deny) or `false_positive` (allow). 409 if the same rule already exists. |
+| `GET /model` | → `{loaded: bool, model_version?, classifier?, classes?, thresholds?, metrics?, trained_at?}` (no auth needed beyond user) |
+
+## Model distribution
+Trained artifacts are published as a GitHub Release asset `cybertron-model.tar.gz`
+(contains the three files at the archive root) on `SolidCode321/cybertron`.
+`deploy/fetch-model.sh [--tag TAG]` downloads `releases/latest/download/cybertron-model.tar.gz`
+(or the given tag) into `deploy/models/`; compose bind-mounts `./models:/srv/models:ro` into
+`api` and `worker`. `bootstrap.sh` runs it (non-fatal if no release exists yet).
+`make model-fetch` = fetch + restart worker/api. Model is loaded at process start.

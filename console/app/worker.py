@@ -1,8 +1,12 @@
 """Scoring worker: ``python -m app.worker``.
 
 Consumes ``cybertron:flows`` as consumer group ``scorers``, stores each flow, runs the
-detection engine, writes alerts for malicious/suspicious verdicts and XACKs only after the
-database commit (at-least-once processing).
+detection engine (Tier 1 per flow, Tier 2/3 batch-vectorised per stream message), writes
+alerts for malicious/suspicious verdicts (deduplicated by the engine's AlertAggregator) and
+XACKs only after the database commit (at-least-once processing).
+
+Rules are cached per user for 30 s in this process, so rule changes made through the API
+(including promoted alerts) take effect in the worker within ~30 s.
 """
 
 from __future__ import annotations
@@ -89,14 +93,17 @@ def process_message(session: Session, engine: DetectionEngine, fields: dict[str,
         log.warning("dropping message for unknown agent %s / user %s", agent_id, user_id)
         return {"flows": 0, "alerts": 0}
 
-    n_flows = n_alerts = 0
+    rows: list[tuple[Flow, dict[str, Any]]] = []
     for rec in records:
         try:
-            flow = _flow_row(user_id, agent_id, rec)
-        except (KeyError, ValueError, TypeError) as exc:
+            rows.append((_flow_row(user_id, agent_id, rec), rec))
+        except (KeyError, ValueError, TypeError, AttributeError) as exc:
             log.warning("skipping malformed flow record: %s", exc)
-            continue
-        verdict = engine.score(session, user_id, agent_id, rec)
+
+    # Tier 1 per flow, then one vectorised Tier 2/3 call for the whole message.
+    verdicts = engine.score_batch(session, user_id, agent_id, [rec for _, rec in rows])
+    n_flows = n_alerts = 0
+    for (flow, _rec), verdict in zip(rows, verdicts, strict=True):
         flow.verdict = verdict.verdict
         flow.confidence = verdict.confidence
         flow.reason = verdict.reason
@@ -110,11 +117,12 @@ def process_message(session: Session, engine: DetectionEngine, fields: dict[str,
                     user_id=user_id,
                     agent_id=agent_id,
                     flow_id=flow.id,
-                    severity=SEVERITY[verdict.verdict],
+                    # Anomaly-only detections are weak signals: low severity.
+                    severity="low" if verdict.tier == "anomaly" else SEVERITY[verdict.verdict],
                     verdict=verdict.verdict,
                     confidence=verdict.confidence,
                     tier=verdict.tier or "rules",
-                    reason=verdict.reason,
+                    reason=verdict.reason[:512],
                     src_ip=flow.src_ip,
                     dst_ip=flow.dst_ip,
                     dst_port=flow.dst_port,
@@ -222,7 +230,10 @@ def main() -> None:
     )
     settings = get_settings()
     consumer = os.environ.get("WORKER_CONSUMER") or f"{socket.gethostname()}-{os.getpid()}"
-    worker = Worker(get_redis(), DetectionEngine(model_dir=settings.model_dir), consumer)
+    engine = DetectionEngine(model_dir=settings.model_dir)
+    if not engine.models.loaded:
+        log.warning("no ML models loaded from %s: running rules-only", settings.model_dir)
+    worker = Worker(get_redis(), engine, consumer)
 
     def _stop(signum, _frame) -> None:
         log.info("signal %s received, finishing current batch", signum)

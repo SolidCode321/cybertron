@@ -447,3 +447,110 @@ tbody tr:last-child td {
     font-size: 1.6rem;
   }
 }
+
+/* Phase 1b — tiers, rules, model card */
+.badge-tier {
+  text-transform: none;
+  font-weight: 500;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+.tier-rules {
+  color: var(--text);
+}
+.tier-ml {
+  color: var(--info);
+}
+.tier-anomaly {
+  color: var(--warn);
+}
+.field select {
+  font: inherit;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+}
+.field input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+.field-hint {
+  font-size: 0.8em;
+  color: var(--text-muted);
+}
+.field-hint.invalid {
+  color: var(--danger);
+}
+.rule-form {
+  display: grid;
+  grid-template-columns: 120px 160px minmax(180px, 1fr) minmax(160px, 1fr) auto;
+  gap: var(--space-3);
+  align-items: start;
+  padding: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+.rule-form .form-submit {
+  padding-top: 1.45em;
+}
+.success {
+  color: var(--ok);
+  background: var(--ok-bg);
+  border-radius: var(--radius);
+  padding: var(--space-2) var(--space-3);
+  margin: 0 0 var(--space-3);
+}
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.switch input:disabled + span {
+  opacity: 0.6;
+}
+.model-card {
+  margin-top: var(--space-6);
+  padding: var(--space-4);
+}
+.model-card h2 {
+  margin-bottom: var(--space-2);
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-3);
+  margin: var(--space-3) 0 0;
+}
+.metric dt {
+  color: var(--text-muted);
+  font-size: 0.85em;
+}
+.metric dd {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.kv {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+}
+@media (max-width: 900px) {
+  .rule-form {
+    grid-template-columns: 1fr 1fr;
+  }
+  .rule-form .form-submit {
+    padding-top: 0;
+  }
+}
+.actions-secondary {
+  margin-top: var(--space-1);
+}
+a.btn {
+  text-decoration: none;
+  display: inline-block;
+}

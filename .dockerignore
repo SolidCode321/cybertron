@@ -14,3 +14,6 @@ deploy/.env
 .env
 .dev-agent
 benchmark/results
+ml/artifacts
+ml/reports
+deploy/models

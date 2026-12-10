@@ -39,3 +39,21 @@ export function endpoint(ip, port) {
   if (port == null) return ip;
   return ip.includes(':') ? `[${ip}]:${port}` : `${ip}:${port}`;
 }
+
+// 0..1 -> "97%" (one decimal under 10%, e.g. "0.4%"); tolerates null/strings.
+export function pct(x) {
+  if (x == null || x === '') return '—';
+  const n = Number(x);
+  if (Number.isNaN(n)) return '—';
+  const v = n * 100;
+  return `${v !== 0 && Math.abs(v) < 10 ? v.toFixed(1) : Math.round(v)}%`;
+}
+
+// Detection tier of a flow/alert. Falls back to the reason prefix if the API omits `tier`.
+export function tierOf(item) {
+  if (item?.tier) return item.tier;
+  const r = item?.reason || '';
+  if (r.startsWith('ML:')) return 'ml';
+  if (r.startsWith('Anomaly:')) return 'anomaly';
+  return null;
+}

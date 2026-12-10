@@ -1,5 +1,7 @@
 """FastAPI application entry point (``uvicorn app.main:app``)."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -8,6 +10,7 @@ from fastapi.responses import FileResponse
 from app import __version__
 from app.api import api_router
 from app.core.config import get_settings
+from app.detection.models import get_model_bundle
 
 
 def _dist_file(name: str) -> Path:
@@ -15,6 +18,12 @@ def _dist_file(name: str) -> Path:
     if not path.is_file():
         raise HTTPException(status_code=404, detail=f"{name} is not available on this console")
     return path
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    get_model_bundle()  # load (and validate) MODEL_DIR at startup, for GET /model
+    yield
 
 
 def create_app() -> FastAPI:
@@ -25,6 +34,7 @@ def create_app() -> FastAPI:
         docs_url="/api/docs",
         redoc_url=None,
         openapi_url="/api/openapi.json",
+        lifespan=_lifespan,
     )
     app.include_router(api_router)
 

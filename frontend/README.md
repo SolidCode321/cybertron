@@ -37,11 +37,24 @@ the API paths (see `../deploy`).
 ```
 src/
   main.jsx            entry
-  App.jsx             auth gate, top bar, hash-based view switching (#/overview, #/devices, …)
+  App.jsx             auth gate, top bar, hash-based view switching (#/overview, #/devices, #/rules, …)
   api.js              fetch wrapper: JWT in localStorage, auto-logout on 401, FastAPI `detail` errors
   usePoll.js          load + auto-refresh hook (10 s on Overview/Flows/Alerts, paused when tab hidden)
-  format.js           bytes / time / protocol helpers
-  views/              Login, Overview, Devices (+ enrollment modal), Flows, Alerts
+  format.js           bytes / time / protocol / percent / tier helpers
+  views/              Login, Overview (+ detection model card), Devices (+ enrollment modal),
+                      Flows, Alerts (+ promote-to-rule), Rules
   components/         Modal (native <dialog>), Badge, status helpers
   styles.css          design tokens + minimal styles
 ```
+
+## Phase 1b features
+
+- **Rules** (`#/rules`) — Tier-1 allow/deny rules (`GET/POST/PATCH/DELETE /rules`): add with
+  inline validation (IP/CIDR, port, domain / `*.domain`; the console's 422 `detail` is shown),
+  enable/disable, delete. Global rules are read-only.
+- **Alerts** — *Block (deny rule)* / *Mark safe (allow rule)* promote an alert into a rule
+  (`POST /alerts/{id}/promote`, field `dst_ip`) after a confirm dialog showing the exact rule;
+  409 = rule already exists. This feedback loop is how CyberTron adapts. Tier badge + confidence %.
+- **Flows** — verdict badge with confidence and a Tier column (rules / ml / anomaly).
+- **Overview** — *Detection model* card from `GET /model` (version, classifier, trained-at,
+  macro-F1, attack recall, benign FPR, novel detection rate), or "Rules only".

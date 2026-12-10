@@ -98,4 +98,12 @@ export const api = {
   flows: (limit = 100) => request('GET', `/flows?limit=${limit}`),
   alerts: (limit = 100) => request('GET', `/alerts?limit=${limit}`),
   setAlertStatus: (id, status) => request('PATCH', `/alerts/${encodeURIComponent(id)}`, { status }),
+  // Phase 1b — feedback loop & model (docs/CONTRACT.md "Phase 1b additions")
+  promoteAlert: (id, action, field) =>
+    request('POST', `/alerts/${encodeURIComponent(id)}/promote`, field ? { action, field } : { action }),
+  rules: () => request('GET', '/rules'),
+  createRule: (rule) => request('POST', '/rules', rule),
+  setRuleEnabled: (id, enabled) => request('PATCH', `/rules/${encodeURIComponent(id)}`, { enabled }),
+  deleteRule: (id) => request('DELETE', `/rules/${encodeURIComponent(id)}`),
+  model: () => request('GET', '/model'),
 };

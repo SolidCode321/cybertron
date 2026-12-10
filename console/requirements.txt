@@ -9,3 +9,8 @@ pydantic==2.14.4
 pydantic-settings==2.16.4
 argon2-cffi==25.1.0
 PyJWT==2.15.1
+# ML inference (Phase 1b) - MUST equal the training pins (joblib artifacts), see docs/CONTRACT.md
+numpy==2.5.5
+scikit-learn==1.10.0
+xgboost==3.4.1
+joblib==1.6.0

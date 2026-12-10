@@ -90,6 +90,9 @@ def capture_flows(interface: str | None) -> Iterator[dict]:
         idle_timeout=15,
         active_timeout=120,
         promiscuous_mode=True,
+        # Payload-only sizes (3 = transport payload) to match CICFlowMeter, which the models
+        # are trained on. See ml/cybertron_ml/features.py.
+        accounting_mode=3,
     )
     for flow in streamer:
         rec = flow_to_record(flow)

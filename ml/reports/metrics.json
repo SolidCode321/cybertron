@@ -1,0 +1,555 @@
+{
+  "model_version": "2026.12.10-1",
+  "feature_version": "1",
+  "classifier": "random_forest",
+  "classes": [
+    "BENIGN",
+    "Bot",
+    "BruteForce",
+    "DDoS",
+    "DoS",
+    "PortScan",
+    "WebAttack"
+  ],
+  "class_order_semantics": "predict_proba column i <-> model_card.classes[i]",
+  "thresholds": {
+    "malicious": 0.8,
+    "suspicious": 0.5,
+    "anomaly_score": -0.616555
+  },
+  "threshold_calibration": {
+    "method": "smallest t with val precision >= target among attack-predicted flows",
+    "target_precision_malicious": 0.99,
+    "target_precision_suspicious": 0.9,
+    "floor_malicious": 0.8,
+    "floor_suspicious": 0.5,
+    "fallback_used": false,
+    "val_attack_predicted_flows": 50231,
+    "precision_at_malicious": 0.997673,
+    "coverage_at_malicious": 0.992554,
+    "precision_at_suspicious": 0.995023,
+    "coverage_at_suspicious": 0.99996,
+    "precision_suspicious_band_only": 0.639785,
+    "suspicious_band_flows": 372,
+    "anomaly_val_fpr": 0.01,
+    "anomaly_target_fpr": 0.01
+  },
+  "dataset": {
+    "files": [
+      {
+        "file": "Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv",
+        "rows_raw": 225745,
+        "rows_empty_dropped": 0
+      },
+      {
+        "file": "Friday-WorkingHours-Afternoon-PortScan.pcap_ISCX.csv",
+        "rows_raw": 286467,
+        "rows_empty_dropped": 0
+      },
+      {
+        "file": "Friday-WorkingHours-Morning.pcap_ISCX.csv",
+        "rows_raw": 191033,
+        "rows_empty_dropped": 0
+      },
+      {
+        "file": "Monday-WorkingHours.pcap_ISCX.csv",
+        "rows_raw": 529918,
+        "rows_empty_dropped": 0
+      },
+      {
+        "file": "Thursday-WorkingHours-Afternoon-Infilteration.pcap_ISCX.csv",
+        "rows_raw": 288602,
+        "rows_empty_dropped": 0
+      },
+      {
+        "file": "Thursday-WorkingHours-Morning-WebAttacks.pcap_ISCX.csv",
+        "rows_raw": 458968,
+        "rows_empty_dropped": 288602
+      },
+      {
+        "file": "Tuesday-WorkingHours.pcap_ISCX.csv",
+        "rows_raw": 445909,
+        "rows_empty_dropped": 0
+      },
+      {
+        "file": "Wednesday-workingHours.pcap_ISCX.csv",
+        "rows_raw": 692703,
+        "rows_empty_dropped": 0
+      }
+    ],
+    "rows_loaded": 2830743,
+    "label_counts_raw": {
+      "BENIGN": 2273097,
+      "DoS Hulk": 231073,
+      "PortScan": 158930,
+      "DDoS": 128027,
+      "DoS GoldenEye": 10293,
+      "FTP-Patator": 7938,
+      "SSH-Patator": 5897,
+      "DoS slowloris": 5796,
+      "DoS Slowhttptest": 5499,
+      "Bot": 1966,
+      "Web Attack - Brute Force": 1507,
+      "Web Attack - XSS": 652,
+      "Infiltration": 36,
+      "Web Attack - Sql Injection": 21,
+      "Heartbleed": 11
+    },
+    "novel_rows": 47,
+    "novel_unique_rows": 47,
+    "novel_label_counts": {
+      "Infiltration": 36,
+      "Heartbleed": 11
+    },
+    "family_counts_before_dedup": {
+      "BENIGN": 2273097,
+      "DoS": 252661,
+      "PortScan": 158930,
+      "DDoS": 128027,
+      "BruteForce": 13835,
+      "WebAttack": 2180,
+      "Bot": 1966
+    },
+    "dedup": {
+      "rows_in": 2830696,
+      "exact_duplicates_dropped": 838915,
+      "conflicting_label_rows_dropped": 2440,
+      "conflicting_feature_vectors": 1176,
+      "rows_out": 1989341
+    },
+    "family_counts_after_dedup": {
+      "BENIGN": 1655254,
+      "DoS": 192108,
+      "DDoS": 127997,
+      "BruteForce": 8933,
+      "WebAttack": 2007,
+      "PortScan": 1813,
+      "Bot": 1229
+    },
+    "label_counts_after_dedup": {
+      "BENIGN": 1655254,
+      "DoS Hulk": 171226,
+      "DDoS": 127997,
+      "DoS GoldenEye": 10281,
+      "FTP-Patator": 5915,
+      "DoS slowloris": 5376,
+      "DoS Slowhttptest": 5225,
+      "SSH-Patator": 3018,
+      "PortScan": 1813,
+      "Web Attack - Brute Force": 1365,
+      "Bot": 1229,
+      "Web Attack - XSS": 629,
+      "Web Attack - Sql Injection": 13
+    },
+    "split_sizes": {
+      "train": 1392538,
+      "val": 298401,
+      "test": 298402
+    },
+    "split_family_counts": {
+      "train": {
+        "BENIGN": 1158677,
+        "Bot": 860,
+        "BruteForce": 6253,
+        "DDoS": 89598,
+        "DoS": 134476,
+        "PortScan": 1269,
+        "WebAttack": 1405
+      },
+      "val": {
+        "BENIGN": 248288,
+        "Bot": 185,
+        "BruteForce": 1340,
+        "DDoS": 19199,
+        "DoS": 28816,
+        "PortScan": 272,
+        "WebAttack": 301
+      },
+      "test": {
+        "BENIGN": 248289,
+        "Bot": 184,
+        "BruteForce": 1340,
+        "DDoS": 19200,
+        "DoS": 28816,
+        "PortScan": 272,
+        "WebAttack": 301
+      }
+    }
+  },
+  "training": {
+    "seed": 42,
+    "sample_frac": null,
+    "benign_train_subsample": null,
+    "train_rows_used": 1392538,
+    "fast": false,
+    "trained_at": "2026-12-10T18:30:05+00:00",
+    "platform": "Darwin arm64 py3.12.15",
+    "data_seconds": 14.0,
+    "anomaly_train_seconds": 2.8,
+    "params": {
+      "random_forest": {
+        "class_weight": "balanced_subsample",
+        "max_depth": 30,
+        "max_features": "sqrt",
+        "max_leaf_nodes": 3000,
+        "n_estimators": 100
+      },
+      "xgboost": {
+        "objective": "multi:softprob",
+        "colsample_bytree": 0.8,
+        "learning_rate": 0.1,
+        "max_depth": 8,
+        "n_estimators": 500,
+        "subsample": 0.9,
+        "tree_method": "hist",
+        "sample_weight": "balanced"
+      },
+      "anomaly": {
+        "transform": "arcsinh",
+        "n_estimators": 200,
+        "max_samples": 512
+      }
+    },
+    "total_seconds": 574.1
+  },
+  "model_comparison_val": {
+    "random_forest": {
+      "macro_f1": 0.957296,
+      "weighted_f1": 0.998722,
+      "accuracy": 0.998686,
+      "train_seconds": 163.723281,
+      "size_mb": 11.565307,
+      "n_trees": 100
+    },
+    "xgboost": {
+      "macro_f1": 0.957169,
+      "weighted_f1": 0.998402,
+      "accuracy": 0.998371,
+      "train_seconds": 346.901716,
+      "size_mb": 4.032173,
+      "max_depth": 8,
+      "best_iteration": 499
+    }
+  },
+  "test": {
+    "n": 298402,
+    "per_class": {
+      "BENIGN": {
+        "precision": 0.999565,
+        "recall": 0.999094,
+        "f1-score": 0.999329,
+        "support": 248289.0
+      },
+      "Bot": {
+        "precision": 0.611111,
+        "recall": 0.956522,
+        "f1-score": 0.745763,
+        "support": 184.0
+      },
+      "BruteForce": {
+        "precision": 0.998501,
+        "recall": 0.99403,
+        "f1-score": 0.99626,
+        "support": 1340.0
+      },
+      "DDoS": {
+        "precision": 0.998854,
+        "recall": 0.999062,
+        "f1-score": 0.998958,
+        "support": 19200.0
+      },
+      "DoS": {
+        "precision": 0.996775,
+        "recall": 0.997605,
+        "f1-score": 0.99719,
+        "support": 28816.0
+      },
+      "PortScan": {
+        "precision": 0.981343,
+        "recall": 0.966912,
+        "f1-score": 0.974074,
+        "support": 272.0
+      },
+      "WebAttack": {
+        "precision": 0.989865,
+        "recall": 0.973422,
+        "f1-score": 0.981575,
+        "support": 301.0
+      }
+    },
+    "macro_f1": 0.956164,
+    "weighted_f1": 0.998888,
+    "accuracy": 0.998844,
+    "binary_attack_vs_benign": {
+      "precision": 0.995521,
+      "recall": 0.997845,
+      "f1": 0.996681,
+      "fpr": 0.000906,
+      "tp": 50005,
+      "fp": 225,
+      "fn": 108,
+      "tn": 248064
+    },
+    "benign_fpr": 0.000906,
+    "confusion_matrix": {
+      "labels": [
+        "BENIGN",
+        "Bot",
+        "BruteForce",
+        "DDoS",
+        "DoS",
+        "PortScan",
+        "WebAttack"
+      ],
+      "counts": [
+        [
+          248064,
+          112,
+          2,
+          22,
+          86,
+          3,
+          0
+        ],
+        [
+          8,
+          176,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          8,
+          0,
+          1332,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          18,
+          0,
+          0,
+          19182,
+          0,
+          0,
+          0
+        ],
+        [
+          66,
+          0,
+          0,
+          0,
+          28747,
+          2,
+          1
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          7,
+          263,
+          2
+        ],
+        [
+          8,
+          0,
+          0,
+          0,
+          0,
+          0,
+          293
+        ]
+      ]
+    },
+    "bulk_predict_seconds": 1.98
+  },
+  "cascade_test": {
+    "counts": {
+      "malicious": 49880,
+      "suspicious": 2726,
+      "benign": 245796
+    },
+    "suspicious_by_tier": {
+      "ml": 347,
+      "anomaly": 2379
+    },
+    "benign_flows": {
+      "malicious": 97,
+      "suspicious": 2505,
+      "benign": 245687
+    },
+    "attack_flows": {
+      "malicious": 49783,
+      "suspicious": 221,
+      "benign": 109
+    },
+    "attack_recall": 0.997825,
+    "alert_precision": 0.950538,
+    "benign_fpr": 0.01048,
+    "benign_fpr_malicious_only": 0.000391,
+    "per_family": {
+      "Bot": {
+        "n": 184,
+        "flagged": 0.956522,
+        "malicious": 0.679348
+      },
+      "BruteForce": {
+        "n": 1340,
+        "flagged": 0.99403,
+        "malicious": 0.99403
+      },
+      "DDoS": {
+        "n": 19200,
+        "flagged": 0.998958,
+        "malicious": 0.998385
+      },
+      "DoS": {
+        "n": 28816,
+        "flagged": 0.997744,
+        "malicious": 0.992747
+      },
+      "PortScan": {
+        "n": 272,
+        "flagged": 1.0,
+        "malicious": 0.966912
+      },
+      "WebAttack": {
+        "n": 301,
+        "flagged": 0.973422,
+        "malicious": 0.953488
+      }
+    },
+    "anomaly_recall_on_attacks_missed_by_tier2": 0.009091
+  },
+  "anomaly_test": {
+    "benign_fpr": 0.009578,
+    "attack_recall_standalone": 0.005168
+  },
+  "novel": {
+    "n": 47,
+    "n_unique": 47,
+    "tier2_top_class_attack": 0.0,
+    "tier2_at_thresholds": 0.0,
+    "tier3_anomaly": 0.425532,
+    "cascade_flagged": 0.425532,
+    "per_label": {
+      "Heartbleed": {
+        "n": 11,
+        "tier2_top_class_attack": 0.0,
+        "tier2_at_thresholds": 0.0,
+        "tier3_anomaly": 0.909091,
+        "cascade_flagged": 0.909091,
+        "tier2_predicted_classes": {
+          "BENIGN": 11
+        }
+      },
+      "Infiltration": {
+        "n": 36,
+        "tier2_top_class_attack": 0.0,
+        "tier2_at_thresholds": 0.0,
+        "tier3_anomaly": 0.277778,
+        "cascade_flagged": 0.277778,
+        "tier2_predicted_classes": {
+          "BENIGN": 36
+        }
+      }
+    }
+  },
+  "latency": {
+    "single_flow_ms_p50": 9.811,
+    "single_flow_ms_p95": 10.111,
+    "single_flow_iterations": 500,
+    "batch_size": 500,
+    "batch_ms_p50": 30.07,
+    "batch_ms_p95": 31.05,
+    "batch_breakdown_ms_p50": {
+      "features": 5.27,
+      "classifier": 9.96,
+      "anomaly": 14.76
+    },
+    "throughput_flows_per_s": 16626,
+    "batch_iterations": 20,
+    "note": "Measured through features.from_flow_records on synthetic FlowRecord dicts (built from test rows) + classifier.predict_proba + anomaly.score_samples, single process, as the console worker runs it."
+  },
+  "artifact_sizes_mb": {
+    "classifier.joblib": 11.565,
+    "anomaly.joblib": 1.222,
+    "model_card.json": 0.001,
+    "cybertron-model.tar.gz": 12.695
+  },
+  "feature_importances_top15": [
+    [
+      "total_bytes",
+      0.068701
+    ],
+    [
+      "fwd_pkt_len_mean",
+      0.065084
+    ],
+    [
+      "fwd_bytes",
+      0.047318
+    ],
+    [
+      "bwd_pkt_len_mean",
+      0.044276
+    ],
+    [
+      "flow_iat_max",
+      0.039279
+    ],
+    [
+      "bwd_packets",
+      0.037792
+    ],
+    [
+      "fwd_iat_max",
+      0.036945
+    ],
+    [
+      "fwd_iat_std",
+      0.035914
+    ],
+    [
+      "pkt_len_mean",
+      0.033484
+    ],
+    [
+      "flow_iat_std",
+      0.033343
+    ],
+    [
+      "down_up_ratio",
+      0.031948
+    ],
+    [
+      "avg_packet_size",
+      0.031939
+    ],
+    [
+      "flow_iat_mean",
+      0.029951
+    ],
+    [
+      "bwd_bytes",
+      0.029178
+    ],
+    [
+      "fwd_pkt_len_max",
+      0.028581
+    ]
+  ],
+  "feature_importance_type": "mean decrease in impurity",
+  "headline": {
+    "macro_f1": 0.956164,
+    "attack_recall": 0.997825,
+    "benign_fpr": 0.01048,
+    "novel_detection_rate": 0.425532
+  }
+}

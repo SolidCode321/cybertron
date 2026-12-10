@@ -86,8 +86,15 @@ config_value() {
 detect_os() {
   [[ "$(uname -s)" == "Linux" ]] || die "this installer supports Linux only (see README for macOS dev setup)"
   [[ -r /etc/os-release ]] || die "cannot read /etc/os-release; unsupported distribution"
+  # Read only the fields we need, in a subshell: sourcing os-release directly would clobber
+  # our own variables (it defines NAME=, which overrode --name).
+  local ID ID_LIKE PRETTY_NAME
   # shellcheck disable=SC1091
-  . /etc/os-release
+  ID="$(. /etc/os-release && printf '%s' "${ID:-}")"
+  # shellcheck disable=SC1091
+  ID_LIKE="$(. /etc/os-release && printf '%s' "${ID_LIKE:-}")"
+  # shellcheck disable=SC1091
+  PRETTY_NAME="$(. /etc/os-release && printf '%s' "${PRETTY_NAME:-}")"
   local ids="${ID:-} ${ID_LIKE:-}"
   case " $ids " in
     *" ubuntu "* | *" debian "* | *" raspbian "*) PKG_MGR=apt ;;

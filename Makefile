@@ -8,7 +8,7 @@ CONSOLE_URL ?= http://localhost
 DEV_AGENT_DIR ?= .dev-agent
 AWS_ARGS ?=
 
-.PHONY: help env up down logs ps migrate seed test test-console test-agent lint \
+.PHONY: help env up down logs ps migrate seed test test-console test-agent lint scenarios \
         dev-agent e2e backup restore aws-deploy aws-destroy model-fetch model-train model-install-local
 
 help: ## Show this help
@@ -100,3 +100,9 @@ model-install-local: ## Install ml/artifacts into deploy/models and restart api+
 	cp ml/artifacts/classifier.joblib ml/artifacts/anomaly.joblib deploy/models/
 	cp ml/artifacts/model_card.json deploy/models/
 	$(COMPOSE) restart api worker
+
+BENCH_CONSOLE ?= http://localhost:8080
+BENCH_ARGS ?=
+
+scenarios: ## Attack-lab benchmark vs the local console (BENCH_ARGS="--repeat 3 --scenarios port_scan,dns_tunnel")
+	./benchmark/run_scenarios.sh --console $(BENCH_CONSOLE) $(BENCH_ARGS)

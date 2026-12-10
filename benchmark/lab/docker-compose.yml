@@ -1,0 +1,83 @@
+# CyberTron controlled attack lab.  Driven by ../run_scenarios.sh; see ../README.md.
+#
+# SAFETY: every attack runs on the `lab` network, which is `internal: true` (no gateway, no
+# route to the Mac's LAN or the internet). Only the victim has a second NIC (`uplink`) so its
+# agent can reach the CyberTron console at host.docker.internal; the agent captures on the
+# lab NIC only. Never point any scenario at an address outside 10.77.0.0/16.
+name: cybertron-lab
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "5m", max-file: "2" }
+
+networks:
+  lab:
+    driver: bridge
+    internal: true
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: 10.77.0.0/16
+  uplink:
+    driver: bridge
+
+services:
+  victim:
+    build:
+      context: ../..
+      dockerfile: benchmark/lab/victim.Dockerfile
+    image: cybertron-lab/victim:latest
+    hostname: lab-victim
+    cap_add: [NET_RAW, NET_ADMIN]
+    networks:
+      lab: { ipv4_address: 10.77.0.10 }
+      uplink: {}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      LAB_IP: 10.77.0.10
+      TICKER_RATE: ${TICKER_RATE:-1}
+    volumes:
+      - ${LAB_STATE_DIR:-./.state}/etc:/etc/cybertron
+      - ./scripts:/lab:ro
+    logging: *logging
+
+  attacker:
+    build:
+      context: .
+      dockerfile: tools.Dockerfile
+    image: cybertron-lab/tools:latest
+    hostname: lab-attacker
+    cap_add: [NET_RAW, NET_ADMIN]
+    networks:
+      lab: { ipv4_address: 10.77.0.66 }
+    volumes:
+      - ./scripts:/lab:ro
+    command: ["sleep", "infinity"]
+    init: true
+    logging: *logging
+
+  client:
+    build:
+      context: .
+      dockerfile: tools.Dockerfile
+    image: cybertron-lab/tools:latest   # same image as the attacker (cached build)
+    hostname: lab-client
+    cap_add: [NET_ADMIN]
+    networks:
+      lab: { ipv4_address: 10.77.0.20 }
+    volumes:
+      - ./scripts:/lab:ro
+    command: ["sleep", "infinity"]
+    init: true
+    logging: *logging
+
+  c2:
+    image: python:3.12-slim
+    hostname: lab-c2
+    networks:
+      lab: { ipv4_address: 10.77.0.99 }
+    volumes:
+      - ./scripts:/lab:ro
+    command: ["python", "-u", "/lab/c2.py"]
+    logging: *logging

@@ -1,0 +1,10 @@
+# Lab runtime state (contains the victim agent's API key) - never commit.
+lab/.state/
+# Large / noisy artefacts from scenario runs. Small CSV/JSON/MD/PNG results ARE committed.
+results/**/*.pcap
+results/**/*.pcapng
+results/**/*.log
+results/smoke-*/
+*.pyc
+__pycache__/
+lab/.bench-credentials

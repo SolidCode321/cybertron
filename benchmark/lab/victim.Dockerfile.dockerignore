@@ -1,0 +1,7 @@
+# Build context is the repo root: send only what the victim image needs.
+*
+!agent/pyproject.toml
+!agent/README.md
+!agent/cybertron_agent
+agent/cybertron_agent/__pycache__
+!benchmark/lab/victim

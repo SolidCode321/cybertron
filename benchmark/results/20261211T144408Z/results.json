@@ -1,0 +1,966 @@
+{
+  "meta": {
+    "console": "http://localhost:8080",
+    "source": "postgres",
+    "agent_id": "8f8cfea9-077d-4e5b-9cc3-4f0d496e02b9",
+    "model": "random_forest 2026.12.10-1 (thresholds {'malicious': 0.8, 'suspicious': 0.5, 'anomaly_score': -0.616555})",
+    "run_started": "2026-12-11T14:45:32.007Z",
+    "run_ended": "2026-12-11T14:57:54.612Z",
+    "seed": "10102",
+    "total_flows": 16780,
+    "total_alerts": 15,
+    "background_flows": 856,
+    "background_flagged": 11,
+    "scored_at": "2026-12-11T14:58:56Z"
+  },
+  "sets": [
+    {
+      "set": "dev",
+      "repeats": 1,
+      "scenarios": 10,
+      "runs": 10,
+      "active_minutes": 7.0,
+      "attack_runs": 10,
+      "detected_runs": 10,
+      "named_runs": 9,
+      "detection_rate_pct": 100.0,
+      "named_rate_pct": 90.0,
+      "detection_rate_mean": 100.0,
+      "detection_rate_sd": 0.0,
+      "named_rate_mean": 90.0,
+      "named_rate_sd": 0.0,
+      "scenarios_always_detected": 10,
+      "scenarios_never_detected": 0,
+      "median_ttd_s": 8.3
+    }
+  ],
+  "summary": [
+    {
+      "scenario": "port_scan",
+      "set": "dev",
+      "family": "scan",
+      "label": "attack",
+      "runs": 1,
+      "flows": 1000,
+      "pct_flagged": 99.5,
+      "pct_flagged_mean": 99.5,
+      "pct_flagged_sd": 0.0,
+      "pct_rules": 99.5,
+      "pct_ml": 0.0,
+      "pct_anomaly": 0.0,
+      "alerts": 1,
+      "alerts_mean": 1.0,
+      "alerts_sd": 0.0,
+      "alert_occurrences": 995,
+      "alert_kinds": {
+        "port_scan": 1
+      },
+      "expected_kinds": [
+        "network_sweep",
+        "port_scan"
+      ],
+      "detected_runs": 1,
+      "named_runs": 1,
+      "median_ttd_s": 7.3,
+      "ttd_mean_s": 7.3,
+      "ttd_sd_s": 0.0,
+      "ttd_min_s": 7.3,
+      "ttd_max_s": 7.3,
+      "fp_flows": null,
+      "fp_alerts": null,
+      "fp_alerts_mean": null,
+      "fp_alerts_sd": null,
+      "export_lag_p50_s": 10.3,
+      "first_alert_reason": "Service probe: 10.77.1.102 checked 6 ports on 10.77.0.10 within 60 s with only tiny exchanges (6 refused or empty connections)"
+    },
+    {
+      "scenario": "service_scan",
+      "set": "dev",
+      "family": "scan",
+      "label": "attack",
+      "runs": 1,
+      "flows": 18,
+      "pct_flagged": 72.2,
+      "pct_flagged_mean": 72.2,
+      "pct_flagged_sd": 0.0,
+      "pct_rules": 61.1,
+      "pct_ml": 0.0,
+      "pct_anomaly": 11.1,
+      "alerts": 2,
+      "alerts_mean": 2.0,
+      "alerts_sd": 0.0,
+      "alert_occurrences": 12,
+      "alert_kinds": {
+        "unusual_activity": 1,
+        "port_scan": 1
+      },
+      "expected_kinds": [
+        "network_sweep",
+        "port_scan"
+      ],
+      "detected_runs": 1,
+      "named_runs": 1,
+      "median_ttd_s": 9.0,
+      "ttd_mean_s": 9.0,
+      "ttd_sd_s": 0.0,
+      "ttd_min_s": 9.0,
+      "ttd_max_s": 9.0,
+      "fp_flows": null,
+      "fp_alerts": null,
+      "fp_alerts_mean": null,
+      "fp_alerts_sd": null,
+      "export_lag_p50_s": 8.5,
+      "first_alert_reason": "Anomaly: unlike normal traffic (score=-0.64)"
+    },
+    {
+      "scenario": "ssh_bruteforce",
+      "set": "dev",
+      "family": "brute_force",
+      "label": "attack",
+      "runs": 1,
+      "flows": 9,
+      "pct_flagged": 66.7,
+      "pct_flagged_mean": 66.7,
+      "pct_flagged_sd": 0.0,
+      "pct_rules": 66.7,
+      "pct_ml": 0.0,
+      "pct_anomaly": 0.0,
+      "alerts": 1,
+      "alerts_mean": 1.0,
+      "alerts_sd": 0.0,
+      "alert_occurrences": 6,
+      "alert_kinds": {
+        "brute_force": 1
+      },
+      "expected_kinds": [
+        "brute_force"
+      ],
+      "detected_runs": 1,
+      "named_runs": 1,
+      "median_ttd_s": 19.3,
+      "ttd_mean_s": 19.3,
+      "ttd_sd_s": 0.0,
+      "ttd_min_s": 19.3,
+      "ttd_max_s": 19.3,
+      "fp_flows": null,
+      "fp_alerts": null,
+      "fp_alerts_mean": null,
+      "fp_alerts_sd": null,
+      "export_lag_p50_s": 9.5,
+      "first_alert_reason": "Password guessing: about 10 login attempts from 10.77.1.104 to 10.77.0.10:22 (SSH) over 4 connections in 2 min"
+    },
+    {
+      "scenario": "syn_flood",
+      "set": "dev",
+      "family": "dos",
+      "label": "attack",
+      "runs": 1,
+      "flows": 10000,
+      "pct_flagged": 99.0,
+      "pct_flagged_mean": 99.0,
+      "pct_flagged_sd": 0.0,
+      "pct_rules": 98.8,
+      "pct_ml": 0.2,
+      "pct_anomaly": 0.0,
+      "alerts": 2,
+      "alerts_mean": 2.0,
+      "alerts_sd": 0.0,
+      "alert_occurrences": 9902,
+      "alert_kinds": {
+        "dos": 2
+      },
+      "expected_kinds": [
+        "ddos",
+        "dos"
+      ],
+      "detected_runs": 1,
+      "named_runs": 1,
+      "median_ttd_s": 6.0,
+      "ttd_mean_s": 6.0,
+      "ttd_sd_s": 0.0,
+      "ttd_min_s": 6.0,
+      "ttd_max_s": 6.0,
+      "fp_flows": null,
+      "fp_alerts": null,
+      "fp_alerts_mean": null,
+      "fp_alerts_sd": null,
+      "export_lag_p50_s": 6.5,
+      "first_alert_reason": "ML: DoS (p=0.97)"
+    },
+    {
+      "scenario": "http_flood",
+      "set": "dev",
+      "family": "http_dos",
+      "label": "attack",
+      "runs": 1,
+      "flows": 3807,
+      "pct_flagged": 95.1,
+      "pct_flagged_mean": 95.1,
+      "pct_flagged_sd": 0.0,
+      "pct_rules": 94.8,
+      "pct_ml": 0.0,
+      "pct_anomaly": 0.3,
+      "alerts": 2,
+      "alerts_mean": 2.0,
+      "alerts_sd": 0.0,
+      "alert_occurrences": 3620,
+      "alert_kinds": {
+        "unusual_activity": 1,
+        "dos": 1
+      },
+      "expected_kinds": [
+        "ddos",
+        "dos",
+        "web_attack"
+      ],
+      "detected_runs": 1,
+      "named_runs": 1,
+      "median_ttd_s": 7.1,
+      "ttd_mean_s": 7.1,
+      "ttd_sd_s": 0.0,
+      "ttd_min_s": 7.1,
+      "ttd_max_s": 7.1,
+      "fp_flows": null,
+      "fp_alerts": null,
+      "fp_alerts_mean": null,
+      "fp_alerts_sd": null,
+      "export_lag_p50_s": 19.9,
+      "first_alert_reason": "Anomaly: unlike normal traffic (score=-0.63)"
+    },
+    {
+      "scenario": "beaconing",
+      "set": "dev",
+      "family": "beaconing",
+      "label": "attack",
+      "runs": 1,
+      "flows": 41,
+      "pct_flagged": 9.8,
+      "pct_flagged_mean": 9.8,
+      "pct_flagged_sd": 0.0,
+      "pct_rules": 7.3,
+      "pct_ml": 0.0,
+      "pct_anomaly": 2.4,
+      "alerts": 1,
+      "alerts_mean": 1.0,
+      "alerts_sd": 0.0,
+      "alert_occurrences": 3,
+      "alert_kinds": {
+        "botnet": 1
+      },
+      "expected_kinds": [
+        "botnet"
+      ],
+      "detected_runs": 1,
+      "named_runs": 1,
+      "median_ttd_s": 206.9,
+      "ttd_mean_s": 206.9,
+      "ttd_sd_s": 0.0,
+      "ttd_min_s": 206.9,
+      "ttd_max_s": 206.9,
+      "fp_flows": null,
+      "fp_alerts": null,
+      "fp_alerts_mean": null,
+      "fp_alerts_sd": null,
+      "export_lag_p50_s": 9.4,
+      "first_alert_reason": "Regular check-ins: 10.77.1.107 contacted 100.66.0.99:80 39 times, about every 5 s (timing varies 18%) over 3 min"
+    },
+    {
+      "scenario": "exfiltration",
+      "set": "dev",
+      "family": "exfiltration",
+      "label": "attack",
+      "runs": 1,
+      "flows": 20,
+      "pct_flagged": 100.0,
+      "pct_flagged_mean": 100.0,
+      "pct_flagged_sd": 0.0,
+      "pct_rules": 0.0,
+      "pct_ml": 0.0,
+      "pct_anomaly": 100.0,
+      "alerts": 1,
+      "alerts_mean": 1.0,
+      "alerts_sd": 0.0,
+      "alert_occurrences": 19,
+      "alert_kinds": {
+        "unusual_activity": 1
+      },
+      "expected_kinds": [
+        "exfiltration"
+      ],
+      "detected_runs": 1,
+      "named_runs": 0,
+      "median_ttd_s": 7.8,
+      "ttd_mean_s": 7.8,
+      "ttd_sd_s": 0.0,
+      "ttd_min_s": 7.8,
+      "ttd_max_s": 7.8,
+      "fp_flows": null,
+      "fp_alerts": null,
+      "fp_alerts_mean": null,
+      "fp_alerts_sd": null,
+      "export_lag_p50_s": 9.6,
+      "first_alert_reason": "Anomaly: unlike normal traffic (score=-0.68)"
+    },
+    {
+      "scenario": "dns_tunnel",
+      "set": "dev",
+      "family": "dns_tunnel",
+      "label": "attack",
+      "runs": 1,
+      "flows": 313,
+      "pct_flagged": 97.1,
+      "pct_flagged_mean": 97.1,
+      "pct_flagged_sd": 0.0,
+      "pct_rules": 97.1,
+      "pct_ml": 0.0,
+      "pct_anomaly": 0.0,
+      "alerts": 1,
+      "alerts_mean": 1.0,
+      "alerts_sd": 0.0,
+      "alert_occurrences": 304,
+      "alert_kinds": {
+        "dns_tunnel": 1
+      },
+      "expected_kinds": [
+        "dns_tunnel"
+      ],
+      "detected_runs": 1,
+      "named_runs": 1,
+      "median_ttd_s": 8.4,
+      "ttd_mean_s": 8.4,
+      "ttd_sd_s": 0.0,
+      "ttd_min_s": 8.4,
+      "ttd_max_s": 8.4,
+      "fp_flows": null,
+      "fp_alerts": null,
+      "fp_alerts_mean": null,
+      "fp_alerts_sd": null,
+      "export_lag_p50_s": 7.5,
+      "first_alert_reason": "Possible DNS tunnel: 10.77.1.109 looked up 30 different names under exfil-lab.test in 2 min, long random-looking names (average 58 characters)"
+    },
+    {
+      "scenario": "ftp_bruteforce_fast",
+      "set": "dev",
+      "family": "brute_force",
+      "label": "attack",
+      "runs": 1,
+      "flows": 16,
+      "pct_flagged": 81.2,
+      "pct_flagged_mean": 81.2,
+      "pct_flagged_sd": 0.0,
+      "pct_rules": 81.2,
+      "pct_ml": 0.0,
+      "pct_anomaly": 0.0,
+      "alerts": 1,
+      "alerts_mean": 1.0,
+      "alerts_sd": 0.0,
+      "alert_occurrences": 13,
+      "alert_kinds": {
+        "brute_force": 1
+      },
+      "expected_kinds": [
+        "brute_force"
+      ],
+      "detected_runs": 1,
+      "named_runs": 1,
+      "median_ttd_s": 17.2,
+      "ttd_mean_s": 17.2,
+      "ttd_sd_s": 0.0,
+      "ttd_min_s": 17.2,
+      "ttd_max_s": 17.2,
+      "fp_flows": null,
+      "fp_alerts": null,
+      "fp_alerts_mean": null,
+      "fp_alerts_sd": null,
+      "export_lag_p50_s": 8.5,
+      "first_alert_reason": "Password guessing: about 12 login attempts from 10.77.1.128 to 10.77.0.10:21 (FTP) over 4 connections in 2 min"
+    },
+    {
+      "scenario": "http_flood_sustained",
+      "set": "dev",
+      "family": "http_dos",
+      "label": "attack",
+      "runs": 1,
+      "flows": 700,
+      "pct_flagged": 82.7,
+      "pct_flagged_mean": 82.7,
+      "pct_flagged_sd": 0.0,
+      "pct_rules": 71.6,
+      "pct_ml": 0.0,
+      "pct_anomaly": 11.1,
+      "alerts": 2,
+      "alerts_mean": 2.0,
+      "alerts_sd": 0.0,
+      "alert_occurrences": 578,
+      "alert_kinds": {
+        "unusual_activity": 1,
+        "dos": 1
+      },
+      "expected_kinds": [
+        "ddos",
+        "dos",
+        "web_attack"
+      ],
+      "detected_runs": 1,
+      "named_runs": 1,
+      "median_ttd_s": 8.2,
+      "ttd_mean_s": 8.2,
+      "ttd_sd_s": 0.0,
+      "ttd_min_s": 8.2,
+      "ttd_max_s": 8.2,
+      "fp_flows": null,
+      "fp_alerts": null,
+      "fp_alerts_mean": null,
+      "fp_alerts_sd": null,
+      "export_lag_p50_s": 6.8,
+      "first_alert_reason": "Anomaly: unlike normal traffic (score=-0.63)"
+    }
+  ],
+  "runs": [
+    {
+      "scenario": "port_scan",
+      "set": "dev",
+      "family": "scan",
+      "repeat": 1,
+      "label": "attack",
+      "start_utc": "2026-12-11T14:45:32.007Z",
+      "end_utc": "2026-12-11T14:45:34.796Z",
+      "duration_s": 2.8,
+      "src_alias": "10.77.1.102",
+      "attacker_ip": "10.77.1.102",
+      "target_ip": "10.77.0.10",
+      "seed": "10102",
+      "flows": 1000,
+      "flows_flagged": 995,
+      "pct_flagged": 99.5,
+      "pct_rules": 99.5,
+      "pct_ml": 0.0,
+      "pct_anomaly": 0.0,
+      "flagged_rules": 995,
+      "flagged_ml": 0,
+      "flagged_anomaly": 0,
+      "alerts": 1,
+      "alert_occurrences": 995,
+      "alert_kinds": {
+        "port_scan": 1
+      },
+      "alert_severities": {
+        "medium": 1
+      },
+      "alert_tiers": {
+        "rules": 1
+      },
+      "expected_kinds": [
+        "network_sweep",
+        "port_scan"
+      ],
+      "detected": true,
+      "correctly_named": true,
+      "kind_match": true,
+      "time_to_detect_s": 7.3,
+      "time_to_named_s": 7.3,
+      "fp_flows": null,
+      "fp_alerts": null,
+      "first_alert_kind": "port_scan",
+      "first_alert_reason": "Service probe: 10.77.1.102 checked 6 ports on 10.77.0.10 within 60 s with only tiny exchanges (6 refused or empty connections)",
+      "export_lag_p50_s": 10.3,
+      "export_lag_max_s": 27.4,
+      "top_flow_reasons": {
+        "Port scan (vertical): 10.77.1.102 probed 80 distinct ports o": 921,
+        "Port scan (vertical): 10.77.1.102 probed 46 distinct ports o": 1,
+        "Port scan (vertical): 10.77.1.102 probed 47 distinct ports o": 1
+      }
+    },
+    {
+      "scenario": "service_scan",
+      "set": "dev",
+      "family": "scan",
+      "repeat": 1,
+      "label": "attack",
+      "start_utc": "2026-12-11T14:46:10.694Z",
+      "end_utc": "2026-12-11T14:46:17.387Z",
+      "duration_s": 6.7,
+      "src_alias": "10.77.1.103",
+      "attacker_ip": "10.77.1.103",
+      "target_ip": "10.77.0.10",
+      "seed": "10103",
+      "flows": 18,
+      "flows_flagged": 13,
+      "pct_flagged": 72.2,
+      "pct_rules": 61.1,
+      "pct_ml": 0.0,
+      "pct_anomaly": 11.1,
+      "flagged_rules": 11,
+      "flagged_ml": 0,
+      "flagged_anomaly": 2,
+      "alerts": 2,
+      "alert_occurrences": 12,
+      "alert_kinds": {
+        "unusual_activity": 1,
+        "port_scan": 1
+      },
+      "alert_severities": {
+        "low": 1,
+        "medium": 1
+      },
+      "alert_tiers": {
+        "anomaly": 1,
+        "rules": 1
+      },
+      "expected_kinds": [
+        "network_sweep",
+        "port_scan"
+      ],
+      "detected": true,
+      "correctly_named": true,
+      "kind_match": true,
+      "time_to_detect_s": 9.0,
+      "time_to_named_s": 9.0,
+      "fp_flows": null,
+      "fp_alerts": null,
+      "first_alert_kind": "unusual_activity",
+      "first_alert_reason": "Anomaly: unlike normal traffic (score=-0.64)",
+      "export_lag_p50_s": 8.5,
+      "export_lag_max_s": 24.7,
+      "top_flow_reasons": {
+        "Service probe: 10.77.1.103 checked 7 ports on 10.77.0.10 wit": 6,
+        "Service probe: 10.77.1.103 checked 6 ports on 10.77.0.10 wit": 5,
+        "Anomaly: unlike normal traffic (score=-0.64)": 2
+      }
+    },
+    {
+      "scenario": "ssh_bruteforce",
+      "set": "dev",
+      "family": "brute_force",
+      "repeat": 1,
+      "label": "attack",
+      "start_utc": "2026-12-11T14:46:52.967Z",
+      "end_utc": "2026-12-11T14:47:53.204Z",
+      "duration_s": 60.2,
+      "src_alias": "10.77.1.104",
+      "attacker_ip": "10.77.1.104",
+      "target_ip": "10.77.0.10",
+      "seed": "10104",
+      "flows": 9,
+      "flows_flagged": 6,
+      "pct_flagged": 66.7,
+      "pct_rules": 66.7,
+      "pct_ml": 0.0,
+      "pct_anomaly": 0.0,
+      "flagged_rules": 6,
+      "flagged_ml": 0,
+      "flagged_anomaly": 0,
+      "alerts": 1,
+      "alert_occurrences": 6,
+      "alert_kinds": {
+        "brute_force": 1
+      },
+      "alert_severities": {
+        "medium": 1
+      },
+      "alert_tiers": {
+        "rules": 1
+      },
+      "expected_kinds": [
+        "brute_force"
+      ],
+      "detected": true,
+      "correctly_named": true,
+      "kind_match": true,
+      "time_to_detect_s": 19.3,
+      "time_to_named_s": 19.3,
+      "fp_flows": null,
+      "fp_alerts": null,
+      "first_alert_kind": "brute_force",
+      "first_alert_reason": "Password guessing: about 10 login attempts from 10.77.1.104 to 10.77.0.10:22 (SSH) over 4 connections in 2 min",
+      "export_lag_p50_s": 9.5,
+      "export_lag_max_s": 21.6,
+      "top_flow_reasons": {
+        "Password guessing: about 10 login attempts from 10.77.1.104 ": 1,
+        "Password guessing: about 13 login attempts from 10.77.1.104 ": 1,
+        "Password guessing: about 16 login attempts from 10.77.1.104 ": 1
+      }
+    },
+    {
+      "scenario": "syn_flood",
+      "set": "dev",
+      "family": "dos",
+      "repeat": 1,
+      "label": "attack",
+      "start_utc": "2026-12-11T14:48:28.906Z",
+      "end_utc": "2026-12-11T14:48:51.842Z",
+      "duration_s": 22.9,
+      "src_alias": "10.77.1.105",
+      "attacker_ip": "10.77.1.105",
+      "target_ip": "10.77.0.10",
+      "seed": "10105",
+      "flows": 10000,
+      "flows_flagged": 9902,
+      "pct_flagged": 99.0,
+      "pct_rules": 98.8,
+      "pct_ml": 0.2,
+      "pct_anomaly": 0.0,
+      "flagged_rules": 9881,
+      "flagged_ml": 21,
+      "flagged_anomaly": 0,
+      "alerts": 2,
+      "alert_occurrences": 9902,
+      "alert_kinds": {
+        "dos": 2
+      },
+      "alert_severities": {
+        "high": 2
+      },
+      "alert_tiers": {
+        "ml": 1,
+        "rules": 1
+      },
+      "expected_kinds": [
+        "ddos",
+        "dos"
+      ],
+      "detected": true,
+      "correctly_named": true,
+      "kind_match": true,
+      "time_to_detect_s": 6.0,
+      "time_to_named_s": 6.0,
+      "fp_flows": null,
+      "fp_alerts": null,
+      "first_alert_kind": "dos",
+      "first_alert_reason": "ML: DoS (p=0.97)",
+      "export_lag_p50_s": 6.5,
+      "export_lag_max_s": 28.2,
+      "top_flow_reasons": {
+        "ML: DoS (p=0.97)": 21,
+        "SYN flood: 10.77.1.105 opened 4558 half-open connections to ": 2,
+        "SYN flood: 10.77.1.105 opened 4559 half-open connections to ": 2
+      }
+    },
+    {
+      "scenario": "http_flood",
+      "set": "dev",
+      "family": "http_dos",
+      "repeat": 1,
+      "label": "attack",
+      "start_utc": "2026-12-11T14:49:27.410Z",
+      "end_utc": "2026-12-11T14:49:27.764Z",
+      "duration_s": 0.4,
+      "src_alias": "10.77.1.106",
+      "attacker_ip": "10.77.1.106",
+      "target_ip": "10.77.0.10",
+      "seed": "10106",
+      "flows": 3807,
+      "flows_flagged": 3621,
+      "pct_flagged": 95.1,
+      "pct_rules": 94.8,
+      "pct_ml": 0.0,
+      "pct_anomaly": 0.3,
+      "flagged_rules": 3608,
+      "flagged_ml": 0,
+      "flagged_anomaly": 13,
+      "alerts": 2,
+      "alert_occurrences": 3620,
+      "alert_kinds": {
+        "unusual_activity": 1,
+        "dos": 1
+      },
+      "alert_severities": {
+        "low": 1,
+        "high": 1
+      },
+      "alert_tiers": {
+        "anomaly": 1,
+        "rules": 1
+      },
+      "expected_kinds": [
+        "ddos",
+        "dos",
+        "web_attack"
+      ],
+      "detected": true,
+      "correctly_named": true,
+      "kind_match": true,
+      "time_to_detect_s": 7.1,
+      "time_to_named_s": 7.1,
+      "fp_flows": null,
+      "fp_alerts": null,
+      "first_alert_kind": "unusual_activity",
+      "first_alert_reason": "Anomaly: unlike normal traffic (score=-0.63)",
+      "export_lag_p50_s": 19.9,
+      "export_lag_max_s": 39.1,
+      "top_flow_reasons": {
+        "Anomaly: unlike normal traffic (score=-0.63)": 13,
+        "Connection flood: 10.77.1.106 opened 2726 TCP connections to": 2,
+        "Connection flood: 10.77.1.106 opened 2727 TCP connections to": 2
+      }
+    },
+    {
+      "scenario": "beaconing",
+      "set": "dev",
+      "family": "beaconing",
+      "repeat": 1,
+      "label": "attack",
+      "start_utc": "2026-12-11T14:50:03.350Z",
+      "end_utc": "2026-12-11T14:53:27.085Z",
+      "duration_s": 203.7,
+      "src_alias": "10.77.1.107",
+      "attacker_ip": "100.66.0.99",
+      "target_ip": "10.77.1.107",
+      "seed": "10107",
+      "flows": 41,
+      "flows_flagged": 4,
+      "pct_flagged": 9.8,
+      "pct_rules": 7.3,
+      "pct_ml": 0.0,
+      "pct_anomaly": 2.4,
+      "flagged_rules": 3,
+      "flagged_ml": 0,
+      "flagged_anomaly": 1,
+      "alerts": 1,
+      "alert_occurrences": 3,
+      "alert_kinds": {
+        "botnet": 1
+      },
+      "alert_severities": {
+        "medium": 1
+      },
+      "alert_tiers": {
+        "rules": 1
+      },
+      "expected_kinds": [
+        "botnet"
+      ],
+      "detected": true,
+      "correctly_named": true,
+      "kind_match": true,
+      "time_to_detect_s": 206.9,
+      "time_to_named_s": 206.9,
+      "fp_flows": null,
+      "fp_alerts": null,
+      "first_alert_kind": "botnet",
+      "first_alert_reason": "Regular check-ins: 10.77.1.107 contacted 100.66.0.99:80 39 times, about every 5 s (timing varies 18%) over 3 min",
+      "export_lag_p50_s": 9.4,
+      "export_lag_max_s": 28.2,
+      "top_flow_reasons": {
+        "Anomaly: unlike normal traffic (score=-0.63)": 1,
+        "Regular check-ins: 10.77.1.107 contacted 100.66.0.99:80 39 t": 1,
+        "Regular check-ins: 10.77.1.107 contacted 100.66.0.99:80 40 t": 1
+      }
+    },
+    {
+      "scenario": "exfiltration",
+      "set": "dev",
+      "family": "exfiltration",
+      "repeat": 1,
+      "label": "attack",
+      "start_utc": "2026-12-11T14:54:02.914Z",
+      "end_utc": "2026-12-11T14:54:12.857Z",
+      "duration_s": 9.9,
+      "src_alias": "10.77.1.108",
+      "attacker_ip": "100.66.1.108",
+      "target_ip": "10.77.1.108",
+      "seed": "10108",
+      "flows": 20,
+      "flows_flagged": 20,
+      "pct_flagged": 100.0,
+      "pct_rules": 0.0,
+      "pct_ml": 0.0,
+      "pct_anomaly": 100.0,
+      "flagged_rules": 0,
+      "flagged_ml": 0,
+      "flagged_anomaly": 20,
+      "alerts": 1,
+      "alert_occurrences": 19,
+      "alert_kinds": {
+        "unusual_activity": 1
+      },
+      "alert_severities": {
+        "low": 1
+      },
+      "alert_tiers": {
+        "anomaly": 1
+      },
+      "expected_kinds": [
+        "exfiltration"
+      ],
+      "detected": true,
+      "correctly_named": false,
+      "kind_match": false,
+      "time_to_detect_s": 7.8,
+      "time_to_named_s": null,
+      "fp_flows": null,
+      "fp_alerts": null,
+      "first_alert_kind": "unusual_activity",
+      "first_alert_reason": "Anomaly: unlike normal traffic (score=-0.68)",
+      "export_lag_p50_s": 9.6,
+      "export_lag_max_s": 23.2,
+      "top_flow_reasons": {
+        "Anomaly: unlike normal traffic (score=-0.68)": 20
+      }
+    },
+    {
+      "scenario": "dns_tunnel",
+      "set": "dev",
+      "family": "dns_tunnel",
+      "repeat": 1,
+      "label": "attack",
+      "start_utc": "2026-12-11T14:54:48.667Z",
+      "end_utc": "2026-12-11T14:55:29.053Z",
+      "duration_s": 40.4,
+      "src_alias": "10.77.1.109",
+      "attacker_ip": "100.66.0.99",
+      "target_ip": "10.77.1.109",
+      "seed": "10109",
+      "flows": 313,
+      "flows_flagged": 304,
+      "pct_flagged": 97.1,
+      "pct_rules": 97.1,
+      "pct_ml": 0.0,
+      "pct_anomaly": 0.0,
+      "flagged_rules": 304,
+      "flagged_ml": 0,
+      "flagged_anomaly": 0,
+      "alerts": 1,
+      "alert_occurrences": 304,
+      "alert_kinds": {
+        "dns_tunnel": 1
+      },
+      "alert_severities": {
+        "high": 1
+      },
+      "alert_tiers": {
+        "rules": 1
+      },
+      "expected_kinds": [
+        "dns_tunnel"
+      ],
+      "detected": true,
+      "correctly_named": true,
+      "kind_match": true,
+      "time_to_detect_s": 8.4,
+      "time_to_named_s": 8.4,
+      "fp_flows": null,
+      "fp_alerts": null,
+      "first_alert_kind": "dns_tunnel",
+      "first_alert_reason": "Possible DNS tunnel: 10.77.1.109 looked up 30 different names under exfil-lab.test in 2 min, long random-looking names (average 58 characters)",
+      "export_lag_p50_s": 7.5,
+      "export_lag_max_s": 23.8,
+      "top_flow_reasons": {
+        "Possible DNS tunnel: 10.77.1.109 looked up 128 different nam": 186,
+        "Possible DNS tunnel: 10.77.1.109 looked up 16 different name": 1,
+        "Possible DNS tunnel: 10.77.1.109 looked up 17 different name": 1
+      }
+    },
+    {
+      "scenario": "ftp_bruteforce_fast",
+      "set": "dev",
+      "family": "brute_force",
+      "repeat": 1,
+      "label": "attack",
+      "start_utc": "2026-12-11T14:56:04.772Z",
+      "end_utc": "2026-12-11T14:56:40.665Z",
+      "duration_s": 35.9,
+      "src_alias": "10.77.1.128",
+      "attacker_ip": "10.77.1.128",
+      "target_ip": "10.77.0.10",
+      "seed": "10128",
+      "flows": 16,
+      "flows_flagged": 13,
+      "pct_flagged": 81.2,
+      "pct_rules": 81.2,
+      "pct_ml": 0.0,
+      "pct_anomaly": 0.0,
+      "flagged_rules": 13,
+      "flagged_ml": 0,
+      "flagged_anomaly": 0,
+      "alerts": 1,
+      "alert_occurrences": 13,
+      "alert_kinds": {
+        "brute_force": 1
+      },
+      "alert_severities": {
+        "medium": 1
+      },
+      "alert_tiers": {
+        "rules": 1
+      },
+      "expected_kinds": [
+        "brute_force"
+      ],
+      "detected": true,
+      "correctly_named": true,
+      "kind_match": true,
+      "time_to_detect_s": 17.2,
+      "time_to_named_s": 17.2,
+      "fp_flows": null,
+      "fp_alerts": null,
+      "first_alert_kind": "brute_force",
+      "first_alert_reason": "Password guessing: about 12 login attempts from 10.77.1.128 to 10.77.0.10:21 (FTP) over 4 connections in 2 min",
+      "export_lag_p50_s": 8.5,
+      "export_lag_max_s": 17.6,
+      "top_flow_reasons": {
+        "Password guessing: about 12 login attempts from 10.77.1.128 ": 1,
+        "Password guessing: about 15 login attempts from 10.77.1.128 ": 1,
+        "Password guessing: about 33 login attempts from 10.77.1.128 ": 1
+      }
+    },
+    {
+      "scenario": "http_flood_sustained",
+      "set": "dev",
+      "family": "http_dos",
+      "repeat": 1,
+      "label": "attack",
+      "start_utc": "2026-12-11T14:57:16.273Z",
+      "end_utc": "2026-12-11T14:57:54.612Z",
+      "duration_s": 38.3,
+      "src_alias": "10.77.1.129",
+      "attacker_ip": "10.77.1.129",
+      "target_ip": "10.77.0.10",
+      "seed": "10129",
+      "flows": 700,
+      "flows_flagged": 579,
+      "pct_flagged": 82.7,
+      "pct_rules": 71.6,
+      "pct_ml": 0.0,
+      "pct_anomaly": 11.1,
+      "flagged_rules": 501,
+      "flagged_ml": 0,
+      "flagged_anomaly": 78,
+      "alerts": 2,
+      "alert_occurrences": 578,
+      "alert_kinds": {
+        "unusual_activity": 1,
+        "dos": 1
+      },
+      "alert_severities": {
+        "low": 1,
+        "medium": 1
+      },
+      "alert_tiers": {
+        "anomaly": 1,
+        "rules": 1
+      },
+      "expected_kinds": [
+        "ddos",
+        "dos",
+        "web_attack"
+      ],
+      "detected": true,
+      "correctly_named": true,
+      "kind_match": true,
+      "time_to_detect_s": 8.2,
+      "time_to_named_s": 18.3,
+      "fp_flows": null,
+      "fp_alerts": null,
+      "first_alert_kind": "unusual_activity",
+      "first_alert_reason": "Anomaly: unlike normal traffic (score=-0.63)",
+      "export_lag_p50_s": 6.8,
+      "export_lag_max_s": 19.9,
+      "top_flow_reasons": {
+        "Anomaly: unlike normal traffic (score=-0.63)": 78,
+        "Connection flood: 10.77.1.129 opened 553 TCP connections to ": 3,
+        "Connection flood: 10.77.1.129 opened 505 TCP connections to ": 3
+      }
+    }
+  ]
+}

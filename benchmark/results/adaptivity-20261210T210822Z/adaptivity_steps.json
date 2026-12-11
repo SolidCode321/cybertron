@@ -1,0 +1,117 @@
+{
+  "meta": {
+    "console": "http://localhost:8080",
+    "user": "bench-20261210T210822Z-aa6a70@example.com",
+    "started": "2026-12-10T21:08:24.056Z",
+    "agent_id": "74b4cdc7-8093-42e9-b69e-13f00dee0d2f",
+    "ended": "2026-12-10T21:32:29.387Z"
+  },
+  "baseline_after_phase_a": {
+    "status": "learning",
+    "eligible_flows": 173,
+    "min_flows": 500,
+    "progress": 0.346,
+    "trained_at": null,
+    "version": 0
+  },
+  "feedback_alert": {
+    "id": "8660d5cc-31fd-4a87-b4bd-8da631ab5a1f",
+    "agent_id": "74b4cdc7-8093-42e9-b69e-13f00dee0d2f",
+    "flow_id": 39184,
+    "created_at": "2026-12-10T21:13:50.260976Z",
+    "severity": "low",
+    "verdict": "suspicious",
+    "confidence": 0.5668,
+    "tier": "anomaly",
+    "reason": "Anomaly: unlike normal traffic (score=-0.68)",
+    "src_ip": "10.77.1.108",
+    "dst_ip": "10.77.0.99",
+    "dst_port": 80,
+    "status": "open",
+    "kind": "unusual_activity"
+  },
+  "feedback_promote": {
+    "request": "POST /api/v1/alerts/8660d5cc-31fd-4a87-b4bd-8da631ab5a1f/promote",
+    "body": {
+      "action": "deny",
+      "field": "dst_ip",
+      "scope": "all"
+    },
+    "response": {
+      "rule": {
+        "id": "6d4a3d9f-9e88-4993-9025-d57dd1ec843e",
+        "action": "deny",
+        "field": "dst_ip",
+        "value": "10.77.0.99",
+        "reason": "Promoted from alert 8660d5cc-31fd-4a87-b4bd-8da631ab5a1f: Anomaly: unlike normal traffic (score=-0.68)",
+        "source": "promoted",
+        "enabled": true,
+        "created_at": "2026-12-10T21:17:36.103939Z",
+        "global": false,
+        "agent_id": null
+      },
+      "alert": {
+        "id": "8660d5cc-31fd-4a87-b4bd-8da631ab5a1f",
+        "agent_id": "74b4cdc7-8093-42e9-b69e-13f00dee0d2f",
+        "flow_id": 39184,
+        "created_at": "2026-12-10T21:13:50.260976Z",
+        "severity": "low",
+        "verdict": "suspicious",
+        "confidence": 0.5668,
+        "tier": "anomaly",
+        "reason": "Anomaly: unlike normal traffic (score=-0.68)",
+        "src_ip": "10.77.1.108",
+        "dst_ip": "10.77.0.99",
+        "dst_port": 80,
+        "status": "resolved",
+        "kind": "unusual_activity"
+      }
+    }
+  },
+  "baseline_training": {
+    "called": "app.baseline.run_baseline_cycle(get_sessionmaker(), get_settings())",
+    "forced_retrain_via_train_agent": false,
+    "eligible_flows_now": 1384,
+    "min_flows": 500,
+    "baseline_fpr": 0.01,
+    "trained_this_call": [
+      {
+        "n_train": 1384,
+        "threshold": -0.67452,
+        "version": 1,
+        "duration_s": 1.01
+      }
+    ],
+    "row_before": {
+      "status": "learning",
+      "eligible_flows": 173,
+      "n_train": 0,
+      "threshold": null,
+      "version": 0,
+      "trained_at": null,
+      "model_bytes": 0
+    },
+    "row_after": {
+      "status": "active",
+      "eligible_flows": 1384,
+      "n_train": 1384,
+      "threshold": -0.674523638645976,
+      "version": 1,
+      "trained_at": "2026-12-10T21:23:04.082664+00:00",
+      "model_bytes": 155613
+    }
+  },
+  "learning": {
+    "started": "2026-12-10T21:17:36.218Z",
+    "seconds": 329,
+    "rounds": 4
+  },
+  "baseline_after_training": {
+    "status": "active",
+    "eligible_flows": 1384,
+    "min_flows": 500,
+    "progress": 1.0,
+    "trained_at": "2026-12-10T21:23:04.082664Z",
+    "version": 1
+  }
+}

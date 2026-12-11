@@ -25,13 +25,70 @@ _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+$")
 
 UTCDateTime = Annotated[datetime, AfterValidator(as_utc)]
 
+# ---------------------------------------------------------------- untrusted strings (CT2-01/02)
+# Postgres text cannot store NUL (CT2-01: it used to surface as a 500 at commit). C0/C1 control
+# characters and Unicode bidi controls let a string reorder or garble how the dashboard shows
+# it (CT2-02: a device name that impersonates "your CyberTron server").
+_BIDI_CHARS = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+_UNSAFE_RE = re.compile("[\x00-\x1f\x7f-\x9f" + _BIDI_CHARS + "]")
+
+
+def reject_nul(v: str | None) -> str | None:
+    if v is not None and "\x00" in v:
+        raise ValueError("must not contain NUL characters")
+    return v
+
+
+def reject_unsafe(v: str | None) -> str | None:
+    """User-chosen display text: refuse control and bidi-override characters (422)."""
+    v = reject_nul(v)
+    if v is not None and _UNSAFE_RE.search(v):
+        raise ValueError("must not contain control or text-direction characters")
+    return v
+
+
+def strip_unsafe(v: str | None) -> str | None:
+    """Machine-reported text: refuse NUL (as in round 1), silently drop other control and bidi
+    characters so a heartbeat / flow batch is never lost over a cosmetic byte."""
+    v = reject_nul(v)
+    if v is None:
+        return None
+    return _UNSAFE_RE.sub("", v)
+
+
+def _empty_to_none(v: str | None) -> str | None:
+    return v if v else None
+
+
+# Plain text, NUL refused (fields that are never displayed as identities, e.g. tokens).
+NoNulStr = Annotated[str, AfterValidator(reject_nul)]
+# Names a person types (device name, rule reason, email): control/bidi chars refused.
+SafeStr = Annotated[str, AfterValidator(reject_unsafe)]
+# Strings a device reports about itself (hostname, OS, SNI, nDPI app): sanitised, never fatal.
+CleanStr = Annotated[str, AfterValidator(strip_unsafe)]
+
+
+# Host metadata a device reports (enroll / heartbeat): sanitised; empty after cleaning = absent.
+def _machine_str(max_length: int):  # noqa: ANN202
+    return Annotated[
+        str,
+        Field(max_length=max_length),
+        AfterValidator(strip_unsafe),
+        AfterValidator(_empty_to_none),
+    ]
+
+
+HostnameStr = _machine_str(255)
+OsStr = _machine_str(128)
+VersionStr = _machine_str(64)
+
 Verdict = Literal["benign", "suspicious", "malicious", "unknown"]
 AlertStatus = Literal["open", "acknowledged", "resolved", "false_positive"]
 
 
 # ---------------------------------------------------------------- auth
 class Credentials(BaseModel):
-    email: str = Field(max_length=320)
+    email: SafeStr = Field(max_length=320)
     password: str = Field(min_length=1, max_length=1024)
 
     @field_validator("email")
@@ -47,7 +104,7 @@ class RegisterRequest(Credentials):
     # Length/deny-list policy is enforced in the endpoint (app.core.passwords) so the API can
     # answer with a stable error code instead of a validation-error list.
     password: str = Field(min_length=1, max_length=1024)
-    invite_code: str | None = Field(default=None, max_length=128)
+    invite_code: SafeStr | None = Field(default=None, max_length=128)
 
 
 class RegistrationOut(BaseModel):
@@ -97,11 +154,20 @@ class EnrollmentTokenOut(BaseModel):
 
 
 class EnrollRequest(BaseModel):
-    token: str = Field(min_length=1, max_length=256)
-    name: str = Field(min_length=1, max_length=128)
-    hostname: str | None = Field(default=None, max_length=255)
-    os: str | None = Field(default=None, max_length=128)
-    agent_version: str | None = Field(default=None, max_length=64)
+    token: NoNulStr = Field(min_length=1, max_length=256)
+    # Chosen by the person (install.sh --name): refused if it carries control/bidi characters.
+    name: SafeStr = Field(min_length=1, max_length=128)
+    # Reported by the machine: sanitised (control/bidi characters dropped).
+    hostname: HostnameStr | None = None
+    os: OsStr | None = None
+    agent_version: VersionStr | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _name_not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("name must not be blank")
+        return v
 
 
 class EnrollResponse(BaseModel):
@@ -144,9 +210,9 @@ class HeartbeatRequest(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    hostname: str | None = Field(default=None, max_length=255)
-    os: str | None = Field(default=None, max_length=128)
-    agent_version: str | None = Field(default=None, max_length=64)
+    hostname: HostnameStr | None = None
+    os: OsStr | None = None
+    agent_version: VersionStr | None = None
     ips: list[StrictStr] = Field(max_length=MAX_HEARTBEAT_IPS)
 
     @field_validator("ips")
@@ -211,17 +277,16 @@ class FlowRecord(BaseModel):
     dst2src_packets: Count | None = None
     dst2src_bytes: Count | None = None
     duration_ms: Count | None = None
-    application_name: str | None = Field(default=None, max_length=128)
-    requested_server_name: str | None = Field(default=None, max_length=255)
+    # Device-reported names: control/bidi characters are stripped (CT2-02), NUL refused (CT-01).
+    application_name: CleanStr | None = Field(default=None, max_length=128)
+    requested_server_name: CleanStr | None = Field(default=None, max_length=255)
     features: dict[FeatureKey, FiniteFloat] | None = Field(default=None, max_length=MAX_FEATURES)
 
-    @field_validator("src_ip", "dst_ip", "src_mac", "application_name", "requested_server_name")
+    @field_validator("src_ip", "dst_ip", "src_mac")
     @classmethod
     def _no_nul(cls, v: str | None) -> str | None:
         # Postgres text cannot store NUL: such a value would fail at the worker's commit.
-        if v is not None and "\x00" in v:
-            raise ValueError("must not contain NUL characters")
-        return v
+        return reject_nul(v)
 
     @field_validator("features")
     @classmethod
@@ -306,6 +371,7 @@ def normalize_rule_value(field: str, value: str | int) -> str:
     raw = str(value).strip()
     if not raw:
         raise ValueError("value must not be empty")
+    reject_unsafe(raw)
     if field in ("src_ip", "dst_ip"):
         try:
             return str(ipaddress.ip_address(raw))
@@ -332,7 +398,7 @@ class RuleCreate(BaseModel):
     action: RuleAction
     field: RuleField
     value: StrictStr | StrictInt
-    reason: str | None = Field(default=None, max_length=512)
+    reason: SafeStr | None = Field(default=None, max_length=512)
     agent_id: uuid.UUID | None = None  # None = all of the user's devices
 
     @model_validator(mode="after")

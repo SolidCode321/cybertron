@@ -31,9 +31,17 @@ def get_sessionmaker() -> sessionmaker[Session]:
 
 
 def get_db() -> Iterator[Session]:
-    """FastAPI dependency yielding a session that is always closed."""
+    """FastAPI dependency yielding a session that is always closed.
+
+    Any exception raised while the request uses the session rolls it back explicitly before
+    the connection goes back to the pool (CT2-01), so a failed write can never leave a
+    half-aborted transaction for the next request.
+    """
     db = get_sessionmaker()()
     try:
         yield db
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()

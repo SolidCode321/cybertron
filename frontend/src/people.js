@@ -3,6 +3,38 @@
 // missing on older consoles, so every lookup degrades gracefully.
 import { copy } from './copy.js';
 
+// ---------------------------------------------------------------- untrusted text (CT2-02)
+// Device names, hostnames and website names come from devices, not from us. Control characters
+// and Unicode text-direction controls could reorder what is shown (e.g. a device posing as
+// "your CyberTron server"); the console already refuses/strips them, this is defence in depth.
+// Same set as the API: C0/C1 controls, U+061C, U+200E/F, U+202A-E, U+2066-9.
+// eslint-disable-next-line no-control-regex
+const UNSAFE_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+/** Strip control and bidi characters from a device-supplied string (null stays null). */
+export function cleanText(value) {
+  if (value == null) return value;
+  return String(value).replace(UNSAFE_CHARS, '');
+}
+
+/** An agent from GET /agents with every display string cleaned. */
+export function cleanAgent(agent) {
+  if (!agent) return agent;
+  return {
+    ...agent,
+    name: cleanText(agent.name),
+    hostname: cleanText(agent.hostname),
+    os: cleanText(agent.os),
+    agent_version: cleanText(agent.agent_version),
+  };
+}
+
+/** A flow from GET /flows with device-reported names cleaned. */
+export function cleanFlow(flow) {
+  if (!flow) return flow;
+  return { ...flow, server_name: cleanText(flow.server_name), application: cleanText(flow.application) };
+}
+
 // ---------------------------------------------------------------- address classification
 function v4ToInt(ip) {
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
@@ -53,8 +85,9 @@ export function isPrivateIp(ip) {
  * address (different homes behind NAT), the agent that reported the flow wins.
  */
 export function buildDirectory(agents = [], consoleInfo = null) {
-  const active = (agents || []).filter((a) => !a.revoked_at);
-  const byId = new Map((agents || []).map((a) => [a.id, a]));
+  const all = (agents || []).map(cleanAgent);
+  const active = all.filter((a) => !a.revoked_at);
+  const byId = new Map(all.map((a) => [a.id, a]));
   const byIp = new Map();
   for (const a of active) {
     for (const ip of a.ips || []) {
@@ -68,12 +101,14 @@ export function buildDirectory(agents = [], consoleInfo = null) {
   function resolve(ip, agentId) {
     const k = normIp(ip);
     if (!k) return { kind: 'unknown', name: copy.people.unknownAddress, ip: ip || '' };
+    // The server label comes only from GET /console-info and wins over any address a device
+    // claims, so a device can neither pose as the server nor hide it (CT2-02).
+    if (serverIps.has(k)) return { kind: 'server', name: copy.people.server, ip: k };
     const owners = byIp.get(k);
     if (owners && owners.length) {
       const agent = owners.find((a) => a.id === agentId) || owners[0];
-      return { kind: 'own', name: agent.name, ip: k, agent };
+      return { kind: 'own', name: agent.name || copy.people.unknownDevice, ip: k, agent };
     }
-    if (serverIps.has(k)) return { kind: 'server', name: copy.people.server, ip: k };
     if (isPrivateIp(k)) return { kind: 'lan', name: copy.people.lanDevice, ip: k };
     return { kind: 'outside', name: copy.people.outside, ip: k };
   }

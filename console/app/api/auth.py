@@ -3,21 +3,36 @@
 See docs/CONTRACT.md "Phase 1c-b additions".
 """
 
+import logging
 import secrets
 from datetime import UTC, datetime, timedelta
 
 import redis
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.deps import SESSION_COOKIE, get_current_user
-from app.core import ratelimit
+from app.api.deps import (
+    bearer,
+    get_current_claims,
+    get_current_user,
+    request_token,
+    session_cookie_name,
+)
+from app.core import ratelimit, sessions
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.passwords import password_problem
-from app.core.security import create_access_token, hash_password, hash_secret, verify_password
+from app.core.security import (
+    TokenClaims,
+    create_access_token,
+    decode_access_token,
+    hash_password,
+    hash_secret,
+    verify_password,
+)
 from app.ingest.stream import get_redis
 from app.models import Agent, Alert, EnrollmentToken, Flow, Invite, Rule, User
 from app.schemas import (
@@ -35,6 +50,8 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 INVITE_PREFIX = "cti_"
 
+log = logging.getLogger("cybertron.auth")
+
 # Verified against when the email is unknown, so timing does not reveal registered accounts.
 _DUMMY_HASH = hash_password("cybertron-timing-equaliser")
 
@@ -49,7 +66,7 @@ def _registration_open(db: Session) -> bool:
 def _set_session_cookie(response: Response, token: str) -> None:
     settings = get_settings()
     response.set_cookie(
-        SESSION_COOKIE,
+        session_cookie_name(),
         token,
         max_age=settings.jwt_expire_minutes * 60,
         path="/",
@@ -62,7 +79,7 @@ def _set_session_cookie(response: Response, token: str) -> None:
 def _clear_session_cookie(response: Response) -> None:
     settings = get_settings()
     response.delete_cookie(
-        SESSION_COOKIE,
+        session_cookie_name(),
         path="/",
         secure=settings.cookie_secure,
         httponly=True,
@@ -160,13 +177,44 @@ def login(
     # Only this (email, IP) pair is cleared: a success must not wipe an attacker's tally
     # toward the per-email ceiling.
     ratelimit.reset(rds, "login-fail", pair, window)
-    token = create_access_token(user.id)
+    token = create_access_token(user.id, user.token_version)
     _set_session_cookie(response, token)
     return TokenOut(access_token=token)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-def logout() -> Response:
+def logout(
+    request: Request,
+    creds: HTTPAuthorizationCredentials | None = Depends(bearer),
+    rds: redis.Redis = Depends(get_redis),
+) -> Response:
+    """End this session: revoke the presented token (CT2-03) and clear the cookie.
+
+    Always 204, also without a (valid) token, so a stale tab can always sign out. Other
+    sessions of the same user stay valid (use /auth/logout-all for those). If Redis is down
+    the token cannot be recorded as revoked: the cookie is still cleared and a warning logged.
+    """
+    token, _ = request_token(request, creds)
+    claims = decode_access_token(token) if token else None
+    if claims is not None:
+        sessions.revoke(rds, claims)
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    _clear_session_cookie(response)
+    return response
+
+
+@router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT)
+def logout_all(
+    auth: tuple[User, TokenClaims] = Depends(get_current_claims),
+    db: Session = Depends(get_db),
+    rds: redis.Redis = Depends(get_redis),
+) -> Response:
+    """Sign out everywhere: every token issued so far for this user stops working (CT2-03)."""
+    user, claims = auth
+    db.execute(update(User).where(User.id == user.id).values(token_version=User.token_version + 1))
+    db.commit()
+    sessions.revoke(rds, claims)  # belt and braces for this very token
+    log.info("user %s signed out of all sessions", user.id)
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
     _clear_session_cookie(response)
     return response

@@ -61,9 +61,9 @@ export default function Activity() {
             return (
               <li key={f.id} className={`flow-row verdict-${f.verdict || 'unknown'}`} aria-label={A.rowLabel(from, to, service, size, verdictLabel(f.verdict))}>
                 <div className="flow-who">
-                  <span className="flow-from">{from}</span>
+                  <span className="flow-from untrusted">{from}</span>
                   <Icon name="arrow-right" size={16} className="flow-arrow" />
-                  <span className="flow-to">{to}</span>
+                  <span className="flow-to untrusted">{to}</span>
                 </div>
                 <div className="flow-meta">
                   <span>{service}</span>
@@ -109,14 +109,14 @@ function TechTable({ flows, directory }) {
           {flows.map((f) => (
             <tr key={f.id}>
               <td className="nowrap">{formatTime(f.flow_start)}</td>
-              <td className="nowrap">{directory.agentName(f.agent_id)}</td>
+              <td className="nowrap untrusted">{directory.agentName(f.agent_id)}</td>
               <td className="mono nowrap">{endpoint(f.src_ip, f.src_port)}</td>
               <td className="mono nowrap">
                 {endpoint(f.dst_ip, f.dst_port)}
-                {f.server_name && <div className="muted small">{f.server_name}</div>}
+                {f.server_name && <div className="muted small untrusted">{f.server_name}</div>}
               </td>
               <td>{protoName(f.protocol)}</td>
-              <td className="nowrap">{f.application || '—'}</td>
+              <td className="nowrap untrusted">{f.application || '—'}</td>
               <td className="num nowrap">
                 {humanBytes(f.bytes)}
                 <div className="muted small">{A.packets(f.packets)}</div>

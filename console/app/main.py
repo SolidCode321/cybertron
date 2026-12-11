@@ -1,5 +1,6 @@
 """FastAPI application entry point (``uvicorn app.main:app``)."""
 
+import logging
 import math
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -10,11 +11,14 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
+from sqlalchemy.exc import DataError
 
 from app import __version__
 from app.api import api_router
 from app.core.config import get_settings
 from app.detection.models import get_model_bundle
+
+log = logging.getLogger("cybertron.api")
 
 
 def _dist_file(name: str) -> Path:
@@ -43,6 +47,14 @@ async def _validation_error(_request: Request, exc: RequestValidationError) -> J
     )
 
 
+async def _data_error(_request: Request, exc: DataError) -> JSONResponse:
+    """Last line of defence (CT2-01): a value the database refuses (e.g. NUL in text) is the
+    caller's bad input, so answer 422 instead of a bare 500. Schemas reject these up front;
+    this only catches a field that slipped through. The SQL is logged, never returned."""
+    log.warning("database rejected request data: %s", exc.orig if exc.orig else exc)
+    return JSONResponse(status_code=422, content={"detail": "invalid_input"})
+
+
 @asynccontextmanager
 async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     get_model_bundle()  # load (and validate) MODEL_DIR at startup, for GET /model
@@ -60,6 +72,7 @@ def create_app() -> FastAPI:
         lifespan=_lifespan,
     )
     app.add_exception_handler(RequestValidationError, _validation_error)
+    app.add_exception_handler(DataError, _data_error)
     app.include_router(api_router)
 
     @app.get("/install.sh", include_in_schema=False)

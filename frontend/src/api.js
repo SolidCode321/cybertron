@@ -2,6 +2,7 @@
 // Error messages are plain words from copy.js; the raw server `detail` is kept on
 // ApiError.detail for debugging but never shown to the user.
 import { copy } from './copy.js';
+import { cleanAgent, cleanFlow } from './people.js';
 
 const BASE = '/api/v1';
 
@@ -22,6 +23,16 @@ export async function logout() {
     await request('POST', '/auth/logout');
   } catch {
     /* cookie expires by itself; still leave the dashboard */
+  }
+  signedOut();
+}
+
+/** Sign out on every device / browser: all sessions of this account stop working. */
+export async function logoutAll() {
+  try {
+    await request('POST', '/auth/logout-all');
+  } catch {
+    /* fall through: at least leave the dashboard */
   }
   signedOut();
 }
@@ -94,10 +105,11 @@ export const api = {
   createInvite: () => request('POST', '/auth/invites'),
   deleteAccount: (password) => request('DELETE', '/auth/me', { password }),
   stats: () => request('GET', '/stats'),
-  agents: () => request('GET', '/agents'),
+  // Device-supplied strings are cleaned before any view sees them (CT2-02).
+  agents: () => request('GET', '/agents').then((list) => (list || []).map(cleanAgent)),
   revokeAgent: (id) => request('DELETE', `/agents/${encodeURIComponent(id)}`),
   createEnrollmentToken: () => request('POST', '/agents/enrollment-tokens', {}),
-  flows: (limit = 100) => request('GET', `/flows?limit=${limit}`),
+  flows: (limit = 100) => request('GET', `/flows?limit=${limit}`).then((list) => (list || []).map(cleanFlow)),
   alerts: (limit = 100) => request('GET', `/alerts?limit=${limit}`),
   setAlertStatus: (id, status) => request('PATCH', `/alerts/${encodeURIComponent(id)}`, { status }),
   // Feedback loop (Phase 1b + 1c-a): {action: deny|allow, field?, scope?: device|all}

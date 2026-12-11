@@ -25,6 +25,8 @@ from tests.conftest import enroll_agent, make_flow, register_and_login
 API = "/api/v1"
 CONSOLE_DIR = Path(__file__).resolve().parent.parent
 CSRF = {"X-CyberTron-CSRF": "1"}
+# PUBLIC_URL is https in tests, so the session cookie carries the __Host- prefix (CT2-04).
+COOKIE = "__Host-ct_session"
 
 
 def _register(client, email, password="Tr0ub4dor-cyber-2026", invite_code=None, ip=None):
@@ -51,7 +53,7 @@ def _session_cookie(resp) -> SimpleCookie:
 
 
 def _cookie_header(resp) -> dict:
-    return {"Cookie": f"ct_session={_session_cookie(resp)['ct_session'].value}"}
+    return {"Cookie": f"{COOKIE}={_session_cookie(resp)[COOKIE].value}"}
 
 
 # ------------------------------------------------------------ registration / invites
@@ -124,7 +126,7 @@ class TestCookieSession:
         _register(client, "c@example.com")
         r = _login(client, "c@example.com")
         assert r.status_code == 200 and r.json()["access_token"]
-        morsel = _session_cookie(r)["ct_session"]
+        morsel = _session_cookie(r)[COOKIE]
         assert morsel.value == r.json()["access_token"]
         assert morsel["httponly"] is True
         assert morsel["samesite"].lower() == "strict"
@@ -160,13 +162,13 @@ class TestCookieSession:
         assert r.status_code == 201
 
     def test_invalid_cookie_401(self, client):
-        r = client.get(f"{API}/auth/me", headers={"Cookie": "ct_session=garbage"})
+        r = client.get(f"{API}/auth/me", headers={"Cookie": f"{COOKIE}=garbage"})
         assert r.status_code == 401
 
     def test_logout_clears_cookie(self, client):
         r = client.post(f"{API}/auth/logout")
         assert r.status_code == 204
-        morsel = _session_cookie(r)["ct_session"]
+        morsel = _session_cookie(r)[COOKIE]
         assert morsel.value == ""
         assert morsel["max-age"] == "0"
         assert morsel["httponly"] is True
@@ -309,7 +311,7 @@ class TestAccountDeletion:
             "DELETE", f"{API}/auth/me", json={"password": "Tr0ub4dor-cyber-2026"}, headers=headers
         )
         assert r.status_code == 204
-        assert _session_cookie(r)["ct_session"]["max-age"] == "0"
+        assert _session_cookie(r)[COOKIE]["max-age"] == "0"
         uid = user.id
         db.expire_all()
         for model in (Agent, Flow, Alert, Rule, EnrollmentToken, Invite):

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import Icon from '../icons.jsx';
 import Logo from './Logo.jsx';
 import { copy } from '../copy.js';
-import { logout } from '../api.js';
+import { logout, logoutAll } from '../api.js';
 import InviteDialog from './InviteDialog.jsx';
 import DeleteAccountDialog from './DeleteAccountDialog.jsx';
 
@@ -109,6 +109,10 @@ function AccountMenu({ email }) {
           <button type="button" className="menu-item" onClick={logout}>
             <Icon name="log-out" />
             {copy.nav.signOut}
+          </button>
+          <button type="button" className="menu-item" onClick={logoutAll}>
+            <Icon name="log-out" />
+            {copy.nav.signOutEverywhere}
           </button>
           <div className="menu-sep" role="separator" />
           <button

@@ -141,6 +141,22 @@ req POST "$API/ingest" "{\"flow_start_ms\":1000000000000000000000000000000,$FLOW
 expect_status 422 "ingest with an overflowing timestamp"
 ok "NaN feature and huge timestamp rejected (422)"
 
+step "untrusted strings: NUL / bidi refused, device-reported names sanitised (CT2-01/02)"
+req POST "$API/agents/enrollment-tokens" "{}" "$JWT_A" > "$WORK/tok2.json"
+expect_status 201 "second enrollment token"
+ET2="$(json_get 'd["token"]' < "$WORK/tok2.json")"
+req POST "$API/agents/enroll" "{\"token\":\"$ET2\",\"name\":\"dev\\u0000x\"}" >/dev/null
+expect_status 422 "enroll name with NUL"
+req POST "$API/agents/enroll" "{\"token\":\"$ET2\",\"name\":\"CyberTron Server \\u202e\\u0007your-console\"}" >/dev/null
+expect_status 422 "enroll name with a bidi override"
+req POST "$API/agents/heartbeat" "{\"hostname\":\"h\\u0000e\",\"ips\":[\"10.0.0.5\"]}" "$AGENT_KEY" >/dev/null
+expect_status 422 "heartbeat hostname with NUL"
+req POST "$API/rules" "{\"action\":\"deny\",\"field\":\"dst_ip\",\"value\":\"9.9.9.9\",\"reason\":\"b\\u0000d\"}" "$JWT_A" >/dev/null
+expect_status 422 "rule reason with NUL"
+req POST "$API/ingest" "{\"flow_start_ms\":$NOW_MS,$FLOW_BASE,\"requested_server_name\":\"evil\\r\\nX\"}" "$AGENT_KEY" >/dev/null
+expect_status 202 "ingest with a control character in the server name (sanitised, not dropped)"
+ok "NUL -> 422 (enroll/heartbeat/rule), bidi name -> 422, odd SNI accepted after cleaning"
+
 step "run synthetic agent for ${RUN_SECONDS}s"
 "$AGENT" run --synthetic --config "$CONFIG" > "$WORK/agent.log" 2>&1 &
 AGENT_PID=$!
@@ -202,17 +218,19 @@ grep -qi "^content-security-policy:.*frame-ancestors 'none'" "$WORK/root.h" \
 ok "CSP, nosniff, Referrer-Policy, Permissions-Policy present"
 
 step "cookie session + CSRF"
+# __Host- prefix on an https console (CT2-04), plain name on a dev http console.
+if [[ "$BASE" == https://* ]]; then CK="__Host-ct_session"; else CK="ct_session"; fi
 curl -sS -D "$WORK/login.h" -o /dev/null -X POST "$API/auth/login" -H 'Content-Type: application/json' \
   --data "{\"email\":\"$EMAIL_A\",\"password\":\"$PASSWORD\"}" || fail "cookie login failed"
-SET_COOKIE="$(grep -i '^set-cookie: ct_session=' "$WORK/login.h" | tr -d '\r' || true)"
-[[ -n "$SET_COOKIE" ]] || fail "login did not set the ct_session cookie"
-grep -qi 'httponly' <<<"$SET_COOKIE" || fail "ct_session cookie is not HttpOnly: $SET_COOKIE"
-grep -qi 'samesite=strict' <<<"$SET_COOKIE" || fail "ct_session cookie is not SameSite=Strict"
-SESSION="$(sed -E 's/^[^:]*: ct_session=([^;]*).*/\1/' <<<"$SET_COOKIE")"
-ok "login sets an HttpOnly, SameSite=Strict ct_session cookie"
+SET_COOKIE="$(grep -i "^set-cookie: $CK=" "$WORK/login.h" | tr -d '\r' || true)"
+[[ -n "$SET_COOKIE" ]] || fail "login did not set the $CK cookie"
+grep -qi 'httponly' <<<"$SET_COOKIE" || fail "$CK cookie is not HttpOnly: $SET_COOKIE"
+grep -qi 'samesite=strict' <<<"$SET_COOKIE" || fail "$CK cookie is not SameSite=Strict"
+SESSION="$(sed -E "s/^[^:]*: $CK=([^;]*).*/\1/" <<<"$SET_COOKIE")"
+ok "login sets an HttpOnly, SameSite=Strict $CK cookie"
 cookie_post() { # <path> [extra curl args...] -> prints HTTP status
   local path="$1"; shift
-  curl -sS -o "$WORK/resp" -w '%{http_code}' -X POST "$API$path" -H "Cookie: ct_session=$SESSION" \
+  curl -sS -o "$WORK/resp" -w '%{http_code}' -X POST "$API$path" -H "Cookie: $CK=$SESSION" \
     -H 'Content-Type: application/json' --data '{}' "$@"
 }
 code="$(cookie_post /agents/enrollment-tokens)"
@@ -222,11 +240,28 @@ ok "cookie POST without X-CyberTron-CSRF -> 403 csrf"
 code="$(cookie_post /auth/invites -H 'X-CyberTron-CSRF: 1')"
 [[ "$code" == "201" ]] || fail "cookie POST with CSRF header returned $code (expected 201)"
 ok "cookie POST with X-CyberTron-CSRF: 1 -> 201 (invite created)"
-code="$(curl -sS -o /dev/null -w '%{http_code}' "$API/auth/me" -H "Cookie: ct_session=$SESSION")"
+code="$(curl -sS -o /dev/null -w '%{http_code}' "$API/auth/me" -H "Cookie: $CK=$SESSION")"
 [[ "$code" == "200" ]] || fail "GET /auth/me with the cookie returned $code"
-curl -sS -D "$WORK/logout.h" -o /dev/null -X POST "$API/auth/logout" || fail "logout failed"
-grep -qi '^set-cookie: ct_session=.*max-age=0' "$WORK/logout.h" || fail "logout did not clear the cookie"
+curl -sS -D "$WORK/logout.h" -o /dev/null -X POST "$API/auth/logout" -H "Cookie: $CK=$SESSION" \
+  -H 'X-CyberTron-CSRF: 1' || fail "logout failed"
+grep -qi "^set-cookie: $CK=.*max-age=0" "$WORK/logout.h" || fail "logout did not clear the cookie"
 ok "GET /auth/me with cookie -> 200; logout clears the cookie"
+
+step "logout revokes the token server-side (CT2-03)"
+code="$(curl -sS -o /dev/null -w '%{http_code}' "$API/auth/me" -H "Cookie: $CK=$SESSION")"
+[[ "$code" == "401" ]] || fail "the logged-out session still works: GET /auth/me returned $code"
+req GET "$API/auth/me" "" "$JWT_A" >/dev/null
+expect_status 200 "another session of the same user after a single logout"
+req POST "$API/auth/login" "{\"email\":\"$EMAIL_B\",\"password\":\"$PASSWORD\"}" > "$WORK/loginb2.json"
+expect_status 200 "second login of user B"
+JWT_B2="$(json_get 'd["access_token"]' < "$WORK/loginb2.json")"
+req POST "$API/auth/logout-all" "" "$JWT_B2" >/dev/null
+expect_status 204 "logout-all"
+req GET "$API/auth/me" "" "$JWT_B2" >/dev/null
+expect_status 401 "token after logout-all"
+req GET "$API/auth/me" "" "$JWT_B" >/dev/null
+expect_status 401 "user B's other session after logout-all"
+ok "logged-out token -> 401, other session still 200; logout-all -> every session 401"
 
 # Last: this trips the per-IP login limit for up to a minute.
 step "login rate limit (11 rapid bad logins)"

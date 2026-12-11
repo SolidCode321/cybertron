@@ -89,7 +89,7 @@ export function DeviceTile({ agent }) {
         <Icon name={deviceIcon(agent)} size={24} />
       </span>
       <span className="device-text">
-        <span className="device-name">{agent.name}</span>
+        <span className="device-name untrusted">{agent.name}</span>
         <Presence agent={agent} />
       </span>
     </a>
@@ -123,7 +123,7 @@ export function DeviceCard({ agent, onRemove }) {
           <Icon name={deviceIcon(agent)} size={24} />
         </span>
         <div className="device-text">
-          <h2 className="device-name">{agent.name}</h2>
+          <h2 className="device-name untrusted">{agent.name}</h2>
           <Presence agent={agent} />
           {!revoked && agent.online && agent.last_seen_at && (
             <span className="small muted" title={formatTime(agent.last_seen_at)}>
@@ -153,15 +153,15 @@ export function DeviceCard({ agent, onRemove }) {
             </div>
             <div>
               <dt>{D.details.hostname}</dt>
-              <dd>{agent.hostname || '—'}</dd>
+              <dd className="untrusted">{agent.hostname || '—'}</dd>
             </div>
             <div>
               <dt>{D.details.system}</dt>
-              <dd>{agent.os || '—'}</dd>
+              <dd className="untrusted">{agent.os || '—'}</dd>
             </div>
             <div>
               <dt>{D.details.version}</dt>
-              <dd className="mono">{agent.agent_version || '—'}</dd>
+              <dd className="mono untrusted">{agent.agent_version || '—'}</dd>
             </div>
             <div>
               <dt>{D.details.added}</dt>

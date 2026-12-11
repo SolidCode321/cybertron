@@ -67,6 +67,43 @@ jobs:
       - run: npm ci
       - run: npm run build
 
+  audit:
+    name: Dependency audit (pip-audit + npm audit)
+    runs-on: ubuntu-24.04
+    env:
+      PIP_AUDIT_VERSION: "2.10.1"  # pinned for reproducible results
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.23"
+      # Resolve each Python component's full dependency tree for the Linux/3.12 target the
+      # images use, then audit the exact pins (no install, no pip). Any known vulnerability
+      # fails the job (CT2-05).
+      - name: Resolve Python dependencies
+        run: |
+          mkdir -p audit
+          uv pip compile console/requirements.txt console/requirements-dev.txt \
+            --python-version 3.12 --python-platform linux -q -o audit/console.txt
+          uv pip compile agent/pyproject.toml --extra capture --extra dev \
+            --python-version 3.12 --python-platform linux -q -o audit/agent.txt
+          uv pip compile ml/pyproject.toml --extra train --extra dev \
+            --python-version 3.12 --python-platform linux -q -o audit/ml.txt
+      - name: pip-audit (console, agent, ml)
+        run: |
+          for f in audit/console.txt audit/agent.txt audit/ml.txt; do
+            echo "::group::$f"
+            uvx "pip-audit==${PIP_AUDIT_VERSION}" -r "$f" --no-deps --disable-pip \
+              --progress-spinner off
+            echo "::endgroup::"
+          done
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: npm audit (frontend)
+        working-directory: frontend
+        run: npm audit --audit-level=high
+
   shell:
     name: Shell scripts (shellcheck)
     runs-on: ubuntu-24.04

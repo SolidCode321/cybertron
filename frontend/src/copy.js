@@ -36,6 +36,7 @@ export const copy = {
     account: 'Account',
     signedInAs: 'Signed in as',
     signOut: 'Sign out',
+    signOutEverywhere: 'Sign out on all devices',
     invite: 'Invite someone',
     deleteAccount: 'Delete my account',
     newWarnings: (n) => `${n} new ${n === 1 ? 'warning' : 'warnings'}`,

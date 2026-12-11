@@ -2227,3 +2227,9 @@ tbody tr:last-child td {
     padding: 0 var(--s-3);
   }
 }
+
+/* Device-supplied text (names, hostnames, website names): isolate its text direction so an
+   embedded right-to-left run can never reorder the surrounding UI (CT2-02). */
+.untrusted {
+  unicode-bidi: isolate;
+}

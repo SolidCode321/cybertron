@@ -52,6 +52,9 @@ def client(session_factory, redis_client) -> Iterator[TestClient]:
         s = session_factory()
         try:
             yield s
+        except Exception:
+            s.rollback()  # mirror app.core.db.get_db (CT2-01)
+            raise
         finally:
             s.close()
 

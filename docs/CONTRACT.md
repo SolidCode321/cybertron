@@ -28,7 +28,9 @@ Optional console: `MODEL_DIR` (default `/srv/models`, Tier 2/3 artifacts), `LOG_
 ## Secrets / tokens
 - Enrollment token: `cte_` + urlsafe(32). Single-use, expires after `ENROLL_TOKEN_TTL_MINUTES`. Stored as sha256.
 - Agent API key: `ctk_` + urlsafe(32). Long-lived, revocable. Stored as sha256. Sent as `Authorization: Bearer ctk_...`.
-- User JWT: HS256, `Authorization: Bearer <jwt>`.
+- User JWT: HS256, `Authorization: Bearer <jwt>`. Claims: `sub` (user id), `typ:"user"`, `jti`
+  (random, unique per token), `tv` (the user's `token_version` at issue time), `iat`, `exp`. Tokens
+  missing `jti`/`tv` are refused (see "Session revocation").
 
 ## REST API (prefix `/api/v1`, JSON everywhere)
 | Method & path | Auth | Body → Response |
@@ -37,6 +39,8 @@ Optional console: `MODEL_DIR` (default `/srv/models`, Tier 2/3 artifacts), `LOG_
 | `POST /auth/register` | none | `{email,password}` → 201 `{id,email,created_at}`; 409 if exists; 403 if registration disabled; 422 `{"detail":"password_too_short\|password_too_long\|password_is_email\|password_too_common"}` (see "Password policy") |
 | `POST /auth/login` | none | `{email,password}` → `{access_token,token_type:"bearer"}`; 401 bad creds |
 | `GET /auth/me` | user | → `{id,email,created_at}` |
+| `POST /auth/logout` | optional | → 204; revokes the presented token, clears the cookie (see "Session revocation") |
+| `POST /auth/logout-all` | user | → 204; invalidates every token of the user, clears the cookie |
 | `POST /agents/enrollment-tokens` | user | `{}` → 201 `{token,expires_at,install_command}` where install_command = `curl -fsSL {PUBLIC_URL}/install.sh \| sudo bash -s -- --console {PUBLIC_URL} --token {token}` |
 | `POST /agents/enroll` | none (token in body) | `{token,name,hostname?,os?,agent_version?}` → 201 `{agent_id,api_key,ingest_url}`; 401 invalid/used/expired token |
 | `GET /agents` | user | → `[{id,name,hostname,os,agent_version,key_prefix,created_at,last_seen_at,revoked_at,online}]` (`online` = last_seen within 120 s) |
@@ -73,7 +77,9 @@ ms between 2000-01-01T00:00:00Z and now + 1 day; ports 0–65535; `protocol`/`ip
 packet/byte counts and `duration_ms` 0 … 2^53−1; `features` has at most 256 entries with keys of
 1–64 characters; strings and feature names must not contain NUL (`\u0000`, unstorable in
 Postgres text). The 422 body is the usual validation-error list (non-finite inputs are echoed as
-strings).
+strings). `application_name` / `requested_server_name` are **sanitised**, not rejected (security
+round 2, CT2-02): C0/C1 control characters and Unicode bidi controls are stripped (see "Untrusted
+strings"), so one odd SNI never drops a batch.
 
 ## Ingest pipeline
 API validates → `XADD cybertron:flows` (MAXLEN ~200000) fields `user_id`, `agent_id`, `flows` (strict JSON array, `allow_nan=False`) → worker (`python -m app.worker`, consumer group `scorers`) inserts `flows` rows, runs detection, writes `alerts` for verdict `malicious`/`suspicious`, `XACK`s.
@@ -238,12 +244,46 @@ allow rule = "This is fine — stop warning me".
 - `POST /auth/login` also sets cookie `ct_session` = the JWT: `HttpOnly; SameSite=Strict; Path=/;
   Max-Age=JWT_EXPIRE_MINUTES*60`, plus `Secure` when `PUBLIC_URL` starts with `https://`.
   The JSON response still returns `access_token` (for scripts/tests), but the dashboard ignores it.
-- `POST /auth/logout` → 204 and clears the cookie.
+- Cookie name (CT2-04): `__Host-ct_session` when `PUBLIC_URL` is https (the prefix makes browsers
+  enforce `Secure`, `Path=/`, no `Domain` = locked to the console's exact host); `ct_session` on a
+  plain-http dev console. Only the name matching the console's scheme is read. Known dev-only
+  residual: on `http://localhost` cookies are not isolated by port (accepted; prod uses its own host).
+- `POST /auth/logout` → 204, revokes the presented token (bearer or cookie) and clears the cookie.
+  Always 204, also without a valid token. Other sessions stay valid.
+- `POST /auth/logout-all` (user; cookie needs CSRF header) → 204: signs out **every** session of
+  the user (bumps `token_version`) and clears the cookie.
 - Auth accepts **either** `Authorization: Bearer <jwt>` **or** the cookie.
 - **CSRF**: for cookie-authenticated requests with a state-changing method (POST/PUT/PATCH/DELETE)
   the header `X-CyberTron-CSRF: 1` is required, else 403 `{"detail":"csrf"}`. (Custom headers
   cannot be sent cross-site without CORS; the API sends no CORS headers.) Bearer requests are exempt.
 - Dashboard: every request uses `credentials: "same-origin"` and sends `X-CyberTron-CSRF: 1`.
+
+## Session revocation (CT2-03)
+- Single logout: `SET revoked_jti:<jti> 1 EX <seconds until exp>` in Redis; auth refuses a token
+  whose jti is listed (401 `Session has been signed out`).
+- Sign out everywhere: `users.token_version` (int, default 0, migration `0005_session_revocation`)
+  is incremented; auth refuses a token whose `tv` ≠ the user's current `token_version`. Durable
+  (Postgres). Future password/account changes must bump it too.
+- Redis down (trade-off): logout still clears the cookie and returns 204 but cannot record the jti
+  (WARNING `logout is cookie-only`); the jti check fails **open** (WARNING), like the rate limiter,
+  so a Redis outage never logs everyone out. `logout-all` does not depend on Redis.
+
+## Untrusted strings (CT2-01 / CT2-02)
+- **NUL** (`\u0000`) is refused with 422 in every request string field (auth email, invite code,
+  enrollment token, device name/hostname/os/agent_version, heartbeat, rule value/reason, flow fields).
+- **Person-chosen display text** — device `name` (enroll / `install.sh --name`), rule `reason`, rule
+  `value`, `email`, `invite_code`: 422 if it contains a C0/C1 control character (U+0000–U+001F,
+  U+007F–U+009F, incl. tab/CR/LF) or a bidi control (U+202A–U+202E, U+2066–U+2069, U+200E, U+200F,
+  U+061C). Device `name` must not be blank. Other Unicode (accents, CJK, emoji) is fine.
+- **Machine-reported text** — enroll/heartbeat `hostname`, `os`, `agent_version`; flow
+  `application_name`, `requested_server_name`: the same characters are **stripped**; a value that
+  is empty afterwards counts as absent (heartbeat keeps the previous value).
+- Any database `DataError` that still reaches the API → 422 `{"detail":"invalid_input"}` (never 500);
+  `get_db` rolls the session back explicitly on any exception.
+- Dashboard (defence in depth): strips the same characters from device names, hostnames, OS,
+  server/application names before display and renders them in `unicode-bidi: isolate` elements
+  (class `untrusted`). The label "your CyberTron server" comes only from `GET /console-info`
+  addresses, which take precedence over any address a device reports.
 
 ## Rate limiting (Redis, fixed windows)
 | Endpoint | Limit | On exceed |

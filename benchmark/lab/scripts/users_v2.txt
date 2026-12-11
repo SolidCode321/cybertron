@@ -1,0 +1,10 @@
+root
+admin
+support
+user
+guest
+ubnt
+supervisor
+service
+default
+operator

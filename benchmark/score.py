@@ -61,6 +61,8 @@ FAMILY_KINDS = {
     "beaconing": {"botnet"},
     "exfiltration": {"exfiltration"},
     "dns_tunnel": {"dns_tunnel"},
+    "lateral": {"port_scan", "network_sweep"},          # test_v2: internal scan from a compromised device
+    "dns_exfil": {"dns_tunnel", "exfiltration"},        # test_v2: file exfiltration over DNS
 }
 
 # scenario -> (family, plain-English description). Sets come from attack_log.csv (lib.sh).
@@ -99,8 +101,32 @@ SCENARIOS = {
     "dns_tunnel_short": ("dns_tunnel", "DNS tunnelling with short 20-char labels and mixed query types, 1 query/s"),
     "exfil_chunked": ("exfiltration", "60 MB exfiltrated in 2 MB HTTP POSTs over 5 min to port 8080"),
     "exfil_drip": ("exfiltration", "a slow drip: ~15 MB as 256 KB HTTPS-like uploads every ~4 s"),
+    # test_v2: blind held-out set (README "test_v2"; lib.sh scenario_meta has the expected kinds)
+    "t2_telnet_sweep": ("scan", "an infected device's masscan Telnet sweep of 4096 outside addresses (120 pps)"),
+    "t2_ping_sweep": ("scan", "a compromised device ping-sweeping the home /24"),
+    "t2_lateral_smb": ("lateral", "lateral movement: SMB/RDP/WinRM/SSH connect() scan of 79 LAN hosts"),
+    "t2_version_light": ("scan", "an nmap -sV --version-light scan of 8 ports"),
+    "t2_slow_scan": ("scan", "a low-and-slow connect() scan, one port every 10-40 s"),
+    "t2_telnet_brute": ("brute_force", "a medusa Telnet brute force with IoT default passwords"),
+    "t2_webadmin_brute": ("brute_force", "a medusa HTTP basic-auth brute force on a camera web admin page"),
+    "t2_imap_spray": ("brute_force", "an IMAP password spray, one login per minute across 8 accounts"),
+    "t2_udp_flood": ("dos", "an hping3 UDP flood on a game-server port (~333 pps)"),
+    "t2_slowloris": ("http_dos", "a slowloris attack holding 150 half-open HTTP requests"),
+    "t2_icmp_flood": ("dos", "an hping3 ICMP flood with 1200-byte pings (400 pps)"),
+    "t2_dns_beacon": ("beaconing", "DNS C2 check-ins via the home resolver every 20 s +-15 %"),
+    "t2_beacon_long": ("beaconing", "HTTPS-like beaconing to :8443 every 90 s +-30 %"),
+    "t2_beacon_jitter": ("beaconing", "HTTP beaconing to :8080 every 15 s +-50 %"),
+    "t2_exfil_dns": ("dns_exfil", "a 32 KB file exfiltrated in base64url DNS NULL queries via the home resolver"),
+    "t2_exfil_burst": ("exfiltration", "45 MB uploaded to TCP 9001 in 5 bursts"),
+    "t2_exfil_icmp": ("exfiltration", "a 768 KB file smuggled out in ping payloads"),
+    "b2_tv_stream": ("benign", "a smart TV streaming ~110 MB of video segments from a CDN"),
+    "b2_nas_sync": ("benign", "a NAS sync of 400 files (~85 MB) over an SMB-like port on the LAN"),
+    "b2_game_udp": ("benign", "a game console's UDP match traffic to a game server"),
+    "b2_phone_mail": ("benign", "a phone checking two IMAP mailboxes every 5 min"),
+    "b2_speaker_heartbeat": ("benign", "a smart speaker's cloud heartbeat every 60 s"),
+    "b2_update_download": ("benign", "a 100 MB software update download"),
 }
-SET_ORDER = ("dev", "test", "benign")
+SET_ORDER = ("dev", "test", "benign", "test_v2", "benign_v2")
 
 
 def scenario_family(name: str) -> str:
@@ -472,6 +498,8 @@ SET_TITLES = {
     "dev": "Dev variants (used for tuning - not a fair score)",
     "test": "Held-out test variants (the honest score)",
     "benign": "Benign traffic and look-alikes (false positives)",
+    "test_v2": "Blind held-out set test_v2 (built without looking at the detectors - the final score)",
+    "benign_v2": "Benign household look-alikes v2 (false positives)",
 }
 
 
@@ -517,7 +545,7 @@ def write_markdown(path: Path, summary: list[dict], sets: list[dict], meta: dict
     for st in sets:
         rows = [s for s in summary if s["set"] == st["set"]]
         lines += ["", f"## {SET_TITLES.get(st['set'], st['set'])}", ""]
-        if st["set"] != "benign":
+        if not st["set"].startswith("benign"):
             lines += [
                 "| Scenario | Detected | Correctly named (expected kind) | Time to detect | % flows flagged | rules / ml / anomaly % | Alerts (kinds) | Flows | Export lag p50 |",
                 "|---|---|---|---:|---:|---|---|---:|---:|",

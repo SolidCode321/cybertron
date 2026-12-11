@@ -105,7 +105,7 @@ services:
     logging: *logging
 
   # "Internet" hosts on ext. Each routes the lab back via the router.
-  c2:   # attacker infrastructure: HTTP :80/:8080, HTTPS-like :443, UDP beacon :4500, rogue DNS
+  c2:   # attacker infrastructure: HTTP :80/:8080, HTTPS-like :443 (+ :8443/:9001 for test_v2), UDP beacon :4500, rogue DNS
     image: cybertron-lab/tools:latest
     hostname: lab-c2
     cap_add: [NET_ADMIN]
@@ -113,7 +113,7 @@ services:
       ext: { ipv4_address: 100.66.0.99 }
     volumes:
       - ./scripts:/lab:ro
-    command: ["bash", "-c", "ip route replace 10.77.0.0/16 via 100.66.0.254 && exec python3 -u /lab/inet_host.py --http 80,8080 --tcp 443 --udp 4500 --dns nxdomain"]
+    command: ["bash", "-c", "ip route replace 10.77.0.0/16 via 100.66.0.254 && exec python3 -u /lab/inet_host.py --http 80,8080 --tcp 443,8443,9001 --udp 4500 --dns nxdomain"]
     init: true
     logging: *logging
 
@@ -138,5 +138,34 @@ services:
     volumes:
       - ./scripts:/lab:ro
     command: ["bash", "-c", "ip route replace 10.77.0.0/16 via 100.66.0.254 && exec python3 -u /lab/inet_host.py --http 80 --tcp 443 --udp 123"]
+    init: true
+    logging: *logging
+
+  # ---- test_v2 / benign_v2 hosts (../README.md "test_v2"). Same tools image; internal networks only.
+  household:   # the other home devices on the LAN, 10.77.0.30-.49 (one container, 20 addresses):
+    # .40 NAS (SMB-like :445 file sink), .41 printer (HTTP :80/:631), .42 Windows PC (:139/:445/:3389),
+    # .43 Raspberry Pi (:22), .44 work laptop (WinRM :5985); every address answers ping.
+    image: cybertron-lab/tools:latest
+    hostname: lab-household
+    cap_add: [NET_ADMIN]
+    networks:
+      lab: { ipv4_address: 10.77.0.30 }
+    volumes:
+      - ./scripts:/lab:ro
+    command: ["bash", "-c", "/lab/add_addrs.sh 10.77. 10.77.0.31-49 && exec python3 -u /lab/inet_host.py --smb 10.77.0.40:445 --http 10.77.0.41:80,10.77.0.41:631 --tcp 10.77.0.42:139,10.77.0.42:445,10.77.0.42:3389,10.77.0.43:22,10.77.0.44:5985"]
+    init: true
+    logging: *logging
+
+  isp:   # consumer services on the pretend internet, 100.66.0.120-.124: .120 video CDN, .121 game
+    # server (UDP 3074), .122 mail provider (IMAP 143/993, plaintext stub), .123 smart-speaker cloud
+    # (TCP 8883), .124 software-update CDN. inet_host/login_services listen on all five addresses.
+    image: cybertron-lab/tools:latest
+    hostname: lab-isp
+    cap_add: [NET_ADMIN]
+    networks:
+      ext: { ipv4_address: 100.66.0.120 }
+    volumes:
+      - ./scripts:/lab:ro
+    command: ["bash", "-c", "ip route replace 10.77.0.0/16 via 100.66.0.254 && /lab/add_addrs.sh 100.66. 100.66.0.121-124 && (python3 -u /lab/login_services.py --imap 143,993 --fail-delay 2 --users mum@home.lab:Tulip-Garden-58,dad@home.lab:blue.Kite.2019 &) && exec python3 -u /lab/inet_host.py --http 80 --tcp 8883 --udp 3074"]
     init: true
     logging: *logging

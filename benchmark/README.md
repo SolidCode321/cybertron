@@ -95,6 +95,8 @@ containers.
 ./benchmark/run_scenarios.sh --set dev,benign             # tuning + FP check
 ./benchmark/run_scenarios.sh                              # = --set all: benign, dev, test (about 70 min)
 ./benchmark/run_scenarios.sh --scenarios beacon_tls,exfil_drip --keep-lab
+./benchmark/run_scenarios.sh --set test_v2,benign_v2 --repeat 3   # blind held-out set: the final numbers (about 4.5 h)
+./benchmark/run_scenarios.sh --set test_v2,benign_v2 --no-score --traffic-check   # check traffic only, no scoring
 make scenarios BENCH_ARGS="--set test --repeat 3"
 ```
 
@@ -102,7 +104,7 @@ make scenarios BENCH_ARGS="--set test --repeat 3"
 |---|---|---|
 | `--console URL` | `http://localhost:8080` | console as seen from the Mac |
 | `--agent-console URL` | `localhost` → `host.docker.internal` | console as seen from the victim |
-| `--set S[,S]` | `all` | variant sets: `dev`, `test`, `benign`, `all` (= benign, dev, test in that order) |
+| `--set S[,S]` | `all` | variant sets: `dev`, `test`, `benign`, `test_v2`, `benign_v2`, `all` (= benign, dev, test in that order; the v2 sets run only when named) |
 | `--scenarios a,b` | – | explicit scenario names instead of sets (`all` = `--set all`) |
 | `--repeat N` | `1` | run the whole list N times (each repeat uses new source IPs); results show mean ± sd |
 | `--seed N` | `1` | base seed of the traffic scripts' jitter/payload RNGs (same seed → same schedule) |
@@ -112,6 +114,8 @@ make scenarios BENCH_ARGS="--set test --repeat 3"
 | `--source auto\|api\|db` | `auto` | where `score.py` reads flows from (see Scoring) |
 | `--email E --password P` | throwaway user | use an existing console account |
 | `--keep-lab`, `--no-build` | off | keep the containers running; skip the image build |
+| `--no-score` | off | run the traffic only: skip the flush wait and `score.py` (writes `attack_log.csv`, no results) |
+| `--traffic-check` | off | count each run's packets on the victim's lab NIC (`lab/scripts/pktcount.py`) into `traffic_check.jsonl`; console-independent proof that traffic happened |
 
 The lab is torn down at the end (`docker compose -p cybertron-lab down -v`) unless you pass `--keep-lab`.
 The benchmark console user is stored in `benchmark/lab/.bench-credentials` (gitignored, mode 600)
@@ -204,6 +208,88 @@ Each run's windows are logged to `attack_log.csv`:
 victim-side scenarios, `attacker_ip` is the outside peer (C2, backup, cloud, resolver) and
 `target_ip` is the victim's alias. `src_alias` is always the run's unique alias.
 
+## test_v2 — blind held-out set
+
+`test` was written next to the detectors, so its variants share authors and habits with them.
+`test_v2` (attacks) and `benign_v2` (look-alikes) are a second held-out set, built **blind**, to
+produce the project's final detection numbers.
+
+**How it was built (blindness rules).** The author designed every scenario from the attacker's or the
+household's point of view: realistic tools, techniques and rates for a home intruder or malware. While
+building it the author did **not** read `console/app/detection/*`, `console/app/core/config.py`, the
+detector-threshold parts of `docs/CONTRACT.md`, the behaviour tests, or any `RESULTS.md`/alerts.
+The author did not query console alerts or flow verdicts. Verification used `--no-score --traffic-check` and
+counted packets on the victim NIC; it never used the console's view. Each scenario differs from every dev/test scenario in
+tool, protocol, port, rate, payload size or timing. Two new families are covered: lateral movement and
+infected-device sweeps. **Rules for using it:** never tune detectors on test_v2/benign_v2 results. If you
+change a detector after seeing them, the set is no longer blind; say so in the report and build a test_v3.
+
+**New lab parts.** Both stay on the internal lab networks:
+- `household` (10.77.0.30–.49, one container, 20 addresses): other home devices. These are a NAS on .40 with an
+  SMB-like file sink on :445, a printer on .41 (:80/:631), a Windows PC on .42 (:139/:445/:3389), a Raspberry
+  Pi on .43 (:22) and a laptop on .44 (WinRM :5985). Every address answers ping.
+- `isp` (100.66.0.120–.124): a video CDN, a game server (UDP 3074), a mail provider (IMAP 143/993,
+  plaintext stub), a smart-speaker cloud (TCP 8883) and a software-update CDN.
+- `c2` also listens on TCP 8443 and 9001.
+- Victim: `lab/scripts/login_services.py` runs Telnet :23, IMAP :143 and a basic-auth "IP camera" admin
+  page on :8081. The harness starts it only while a v2 scenario runs (`v2_services` in `lib.sh`), so dev/test
+  runs see the same open ports as before. Accounts: `labuser`/`sunshine` and `admin`/`Cam-9f2k-Lab`. Neither is in the
+  v2 wordlists (`users_v2.txt`: 10 IoT default users; `passwords_v2.txt`: 25 Mirai-style default
+  passwords).
+- Tools: `medusa` (tools image) and `masscan` (victim image). masscan bypasses the kernel, so it is
+  always pinned to the victim's lab NIC (`--adapter`), the run's alias and the lab router's MAC (`--router-ip`).
+- New scripts: `sweep.py`, `slow_scan.py`, `slowloris.py`, `imap_client.py`, `dns_beacon.py`,
+  `icmp_exfil.py`, `download.py`, `nas_sync.py`, `game_udp.py`, `pktcount.py`, `add_addrs.sh`.
+  `dns_tunnel.py` gained `--encoding b64u` and `--total-bytes`. `exfil.py` gained `--burst`.
+  `inet_host.py` gained `--smb`, `IP:PORT` binding and `GET /blob?bytes=N`. Old defaults are unchanged.
+
+The lab agent sees only the victim's own traffic. So sweeps and lateral movement run **from the victim**
+(a compromised device): an intruder sweeping the LAN from another host would show the agent one probe.
+Sweep destinations are routed from the run's alias (`S_PEERS` may be a CIDR). On the LAN, probes to
+**absent** addresses never leave the victim as IP packets: ARP fails, so they appear as ARP only, which is not a flow. The agent therefore
+sees the sweeps of `t2_ping_sweep`/`t2_lateral_smb` only toward the ~22 live hosts (household, client,
+attacker, router), as it would on a real home LAN. `t2_telnet_sweep` goes via the router, so all 8192
+SYNs are visible. Expected kinds and
+descriptions are in `scenario_meta` (`lib.sh`). The families are in `score.py`. `lateral` names correctly as
+`port_scan`/`network_sweep`. `dns_exfil` names correctly as `dns_tunnel`/`exfiltration`.
+
+**test_v2** (attacks; traffic time is approximate)
+
+| Name | Family → expected kind | From → to | What it does | Time |
+|---|---|---|---|---:|
+| `t2_telnet_sweep` | scan → network_sweep | victim → 100.66.64.0/20 | infected IoT device, Mirai-style: `masscan` SYN sweep of 4096 addresses on 23/2323 at 120 pps | ~75 s |
+| `t2_ping_sweep` | scan → network_sweep | victim → 10.77.0.0/24 | ICMP echo sweep of 253 LAN addresses, 10/s (21 answer) | ~30 s |
+| `t2_lateral_smb` | lateral → port_scan / network_sweep | victim → 10.77.0.1–.80 | connect() scan of 79 hosts × 445/139/3389/5985/22, 12 probes/s | ~35 s |
+| `t2_version_light` | scan → port_scan | attacker → victim | `nmap -sV --version-light -T3` on 21,22,23,80,143,443,3306,8081 | ~35 s |
+| `t2_slow_scan` | scan → port_scan | attacker → victim | connect() probe of 20 ports, random order, 10–40 s random gaps | ~7.5 min |
+| `t2_telnet_brute` | brute_force → brute_force | attacker → victim:23 | `medusa -M telnet -t 2`, IoT default users × passwords, max 120 s | 120 s |
+| `t2_webadmin_brute` | brute_force → brute_force | attacker → victim:8081 | `medusa -M http` basic auth on `/admin`, 3 threads, max 90 s | ~1 min |
+| `t2_imap_spray` | brute_force → brute_force | attacker → victim:143 | password spray with `imaplib`: 1 login per 60 s ± 10 % over 8 accounts × 3 passwords | ~7.5 min |
+| `t2_udp_flood` | dos → dos | attacker → victim:27015/udp | `hping3 --udp`, 120 B payload, ~333 pps, varying source ports | 45 s |
+| `t2_slowloris` | http_dos → dos | attacker → victim:80 | 150 never-finished HTTP requests, a header line every ~12 s, dropped ones re-opened | 3 min |
+| `t2_icmp_flood` | dos → dos | attacker → victim | `hping3 --icmp`, 1200 B payload, 400 pps | 30 s |
+| `t2_dns_beacon` | beaconing → botnet | victim → router:53 | DNS C2 via the **home resolver**: A `<implant-id>.cdn-telemetry.example` every 20 s ± 15 %, TXT task fetch every 4th | 6 min |
+| `t2_beacon_long` | beaconing → botnet | victim → c2:8443 | HTTPS-like TCP session every **90 s ± 30 %** | 8 min |
+| `t2_beacon_jitter` | beaconing → botnet | victim → c2:8080 | HTTP GET `/wp-content/plugins/update.php` every 15 s **± 50 %** | 4 min |
+| `t2_exfil_dns` | dns_exfil → dns_tunnel / exfiltration | victim → router:53 | 32 KB file as **base64url** (iodine-style) 63-char labels, **NULL** queries, 4 q/s, via the home resolver | ~1 min |
+| `t2_exfil_burst` | exfiltration → exfiltration | victim → drop:**9001** | 45 MB in 5 bursts of 6 × 1.5 MB TCP uploads, ~55 s ± 20 % apart | ~4 min |
+| `t2_exfil_icmp` | exfiltration → exfiltration | victim → drop | 768 KB file in 1000-byte ICMP echo payloads, 6/s | ~2.2 min |
+
+**benign_v2** (household devices = the victim; every alert is a false positive)
+
+| Name | From → to | What it does | Look-alike of | Time |
+|---|---|---|---|---:|
+| `b2_tv_stream` | victim → cdn 100.66.0.120:80 | smart TV: ~2 MB ± 20 % video segment every ~4 s (77 segments, ~110 MB down in the verification run) | exfiltration (volume), beaconing (regular) | 5 min |
+| `b2_nas_sync` | victim → NAS 10.77.0.40:445 | 400 files (log-normal sizes, ~85 MB) in 12 SMB-like sessions, ~3 MB/s | exfiltration, lateral SMB | ~1 min |
+| `b2_game_udp` | victim → game 100.66.0.121:3074/udp | 25–45 s matches at ~30 pps (60–140 B), lobby pauses | UDP flood | 4 min |
+| `b2_phone_mail` | victim → mail 100.66.0.122:993 | 2 accounts checked every 5 min ± 5 % (correct logins, fetch) | IMAP spray | ~5 min |
+| `b2_speaker_heartbeat` | victim → 100.66.0.123:8883 | cloud heartbeat every 60 s ± 2 % | beaconing | 7 min |
+| `b2_update_download` | victim → 100.66.0.124:80 | update check + 100 MB image at ~4 MB/s | bulk transfer | ~30 s |
+
+**Runtime.** One repeat of `--set test_v2,benign_v2` was 72 min of traffic in the verification run (test_v2 ≈ 52,
+benign_v2 ≈ 21), plus 23 × 35 s of gaps, which comes to about 1 h 26 min. With `--repeat 3` it takes about 4.5 h, including warm-up,
+flush and scoring.
+
 ## Scoring (`score.py`)
 
 `score.py` reads `attack_log.csv`, then pulls the agent's flows and alerts:
@@ -265,6 +351,7 @@ The agent id of each run is also in that run's `results.json` under `meta.agent_
 1. Add the name to `ALL_SCENARIOS` in `lib.sh` (shared by both scripts). Append it at the end, so existing
    scenarios keep their source-IP index.
 2. Add it to exactly one of `DEV_SCENARIOS`, `TEST_SCENARIOS`, `BENIGN_SCENARIOS` (also in `lib.sh`).
+   Do not add to `TEST_V2_SCENARIOS`/`BENIGN_V2_SCENARIOS` unless you follow the blindness rules above.
    A new **test** variant should change at least one thing a detector could key on: the rate or
    interval, the port or protocol, the domain or encoding, the tool or wordlist. If you add a test
    variant *after* seeing test results, say so in your report.
@@ -342,8 +429,8 @@ Shared shell helpers (scenario specs, lab start + enrolment, API calls) live in 
   that change used a LAN-local C2.
 - **macvlan.** The lab networks became macvlan (see the top of this file). Packet timing on the
   victim's NIC differs a little from the older bridge-based runs.
-- **Single victim, single agent.** There are no horizontal sweeps across many hosts and no
-  multi-device correlation.
+- **Single victim, single agent.** There is no multi-device correlation. Horizontal sweeps exist only
+  from the victim itself (test_v2); a sweep by another LAN host is mostly invisible to this agent.
 - **Model domain gap.** The ML tiers are trained on CIC-IDS2017 (CICFlowMeter features from
   2017 enterprise traffic). Misses and anomaly false positives here are findings about that
   gap, not harness bugs. The harness deliberately does not tune the detector.

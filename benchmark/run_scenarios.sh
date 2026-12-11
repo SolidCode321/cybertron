@@ -2,11 +2,13 @@
 # CyberTron scenario harness: run real attacks + benign traffic in an isolated Docker lab,
 # log every attack window, then score the console's verdicts/alerts against that log.
 #
-#   benchmark/run_scenarios.sh [--console URL] [--set dev|test|benign|all[,..]] [--scenarios a,b,c]
-#                              [--repeat N] [--seed N] [--out DIR] [--keep-lab]
+#   benchmark/run_scenarios.sh [--console URL] [--set dev|test|benign|test_v2|benign_v2|all[,..]]
+#                              [--scenarios a,b,c] [--repeat N] [--seed N] [--out DIR] [--keep-lab]
 #                              [--email E --password P] [--gap S] [--flush-wait S]
-#                              [--source auto|api|db] [--no-build]
-#   --set picks variant sets (default all = benign + dev + test); --scenarios picks names instead.
+#                              [--source auto|api|db] [--no-build] [--no-score] [--traffic-check]
+#   --set picks variant sets (default all = benign + dev + test; test_v2/benign_v2 = blind held-out
+#   set, only when named); --scenarios picks names instead. --no-score skips score.py (and the flush
+#   wait); --traffic-check counts each run's packets on the victim NIC into traffic_check.jsonl.
 #
 # SAFETY: all attacks run inside the `cybertron-lab` Docker networks (internal, no gateway) and
 # only ever target the lab containers (10.77.0.0/16, pretend internet 100.66.0.0/24). Never change the targets to real hosts.
@@ -33,8 +35,10 @@ GAP=35                     # quiet seconds between scenarios (nfstream idle time
 FLUSH_WAIT=60              # seconds after the last scenario before scoring
 SOURCE="auto"              # where score.py reads flows from
 BUILD=1
+SCORE=1
+TRAFFIC_CHECK=0
 
-usage() { sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -52,6 +56,8 @@ while [[ $# -gt 0 ]]; do
     --flush-wait) FLUSH_WAIT="$2"; shift 2 ;;
     --source) SOURCE="$2"; shift 2 ;;
     --no-build) BUILD=0; shift ;;
+    --no-score) SCORE=0; shift ;;
+    --traffic-check) TRAFFIC_CHECK=1; shift ;;
     -h | --help) usage; exit 0 ;;
     *) usage; die "unknown argument: $1" ;;
   esac
@@ -75,7 +81,9 @@ else
       benign) SELECTED+=("${BENIGN_SCENARIOS[@]}") ;;
       dev) SELECTED+=("${DEV_SCENARIOS[@]}") ;;
       test) SELECTED+=("${TEST_SCENARIOS[@]}") ;;
-      *) die "unknown set '$st' (dev, test, benign, all)" ;;
+      test_v2) SELECTED+=("${TEST_V2_SCENARIOS[@]}") ;;
+      benign_v2) SELECTED+=("${BENIGN_V2_SCENARIOS[@]}") ;;
+      *) die "unknown set '$st' (dev, test, benign, test_v2, benign_v2, all)" ;;
     esac
   done
 fi
@@ -89,6 +97,8 @@ OUT="${OUT:-$BENCH_DIR/results/$TS}"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 ATTACK_LOG="$OUT/attack_log.csv"
+TRAFFIC_LOG="$OUT/traffic_check.jsonl"   # used by lib.sh when TRAFFIC_CHECK=1
+export TRAFFIC_CHECK TRAFFIC_LOG
 export LAB_STATE_DIR="$LAB_DIR/.state"
 LAB=(docker compose -f "$LAB_DIR/docker-compose.yml" -p cybertron-lab)
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/cybertron-bench.XXXXXX")"
@@ -141,6 +151,15 @@ for r in $(seq 1 "$REPEAT"); do
     fi
   done
 done
+
+if [[ $SCORE -eq 0 ]]; then
+  log "all scenarios done in $(( (SECONDS - RUN_T0) / 60 )) min; --no-score: not scoring"
+  "${LAB[@]}" logs --no-color victim >"$WORK/victim.log" 2>&1 || true
+  tail -n 200 "$WORK/victim.log" >"$OUT/victim_agent.log" || true
+  log "done: $ATTACK_LOG"
+  [[ $TRAFFIC_CHECK -eq 1 ]] && log "traffic check: $TRAFFIC_LOG"
+  exit 0
+fi
 
 log "all scenarios done in $(( (SECONDS - RUN_T0) / 60 )) min; waiting ${FLUSH_WAIT}s for flow export + scoring to flush"
 sleep "$FLUSH_WAIT"

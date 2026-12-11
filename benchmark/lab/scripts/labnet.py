@@ -62,3 +62,18 @@ def dns_query(qid: int, name: str, qtype: int) -> bytes:
 def jittered(rng, interval: float, jitter: float) -> float:
     """interval +- jitter (a fraction, e.g. 0.2 = +-20 %), uniformly."""
     return max(0.2, interval * (1 + rng.uniform(-jitter, jitter)))
+
+
+def icmp_checksum(b: bytes) -> int:
+    if len(b) % 2:
+        b += b"\0"
+    s = sum(struct.unpack(f"!{len(b) // 2}H", b))
+    s = (s >> 16) + (s & 0xFFFF)
+    s += s >> 16
+    return ~s & 0xFFFF
+
+
+def icmp_echo(ident: int, seq: int, payload: bytes) -> bytes:
+    """An ICMP echo request (type 8) with the given payload, for a SOCK_RAW/IPPROTO_ICMP socket."""
+    hdr = struct.pack("!BBHHH", 8, 0, 0, ident, seq)
+    return struct.pack("!BBHHH", 8, 0, icmp_checksum(hdr + payload), ident, seq) + payload

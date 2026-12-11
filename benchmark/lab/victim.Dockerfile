@@ -1,11 +1,15 @@
 # Lab victim: Ubuntu 24.04 with sshd + vsftpd + nginx + the CyberTron agent (built from ../../agent).
 # Build context is the repository root; victim.Dockerfile.dockerignore keeps it to agent/ + lab files.
+# test_v2: masscan for the "infected device" Telnet sweep (always pinned to the lab NIC and the lab
+# router's MAC); /lab/login_services.py (Telnet :23, IMAP :143, web admin :8081) is started on demand
+# by the harness, so the dev/test scenarios see the same open ports as before.
 FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
        openssh-server vsftpd nginx python3 python3-venv libpcap0.8 curl iproute2 ca-certificates procps \
+       masscan \
     && rm -rf /var/lib/apt/lists/*
 
 # Deliberately weak lab-only credential (it is in benchmark/lab/scripts/passwords.txt so the

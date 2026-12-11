@@ -246,7 +246,7 @@
 </tbody>
 </table>
 <p>The classifier transferred cleanly to live nfstream data: no false alarm. The anomaly model did not: every flagged flow was a fast bulk HTTPS download from a content-delivery network (0.5 to 1.9 MB in 40 to 400 ms, datacenter speeds) or an idle SSH session, shapes absent from the 2017 office network that defined "normal". Their scores were just past the threshold (−0.62 to −0.66 against −0.617). This is called <b>domain shift</b>: the data the model meets differs from the data it learned from. Aggregation kept it to 2 alerts instead of 16.</p>
-<p>The conclusion, recorded in the report, was that "normal" must be learned per network, which led to the <b>per-device baselines</b> of section 4.13. On a larger live evaluation (6,764 flows of the same cloud agent, section 8.6), the global model flagged 6.6% of unseen benign flows and the device's own baseline 2.4%.</p>
+<p>The conclusion, recorded in the report, was that "normal" must be learned per network, which led to the <b>per-device baselines</b> of section 4.13 (version 2 brought unseen-traffic false alarms down to 0.23%, section 8.11). On a larger live evaluation (6,764 flows of the same cloud agent, section 8.6), the global model flagged 6.6% of unseen benign flows and the device's own baseline 2.4%.</p>
 
 <h2>Artifacts, the model card and distribution</h2>
 <p>Training writes to <code>ml/artifacts/</code>:</p>

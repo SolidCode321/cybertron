@@ -1,28 +1,34 @@
 <section data-arabic="8">
 <h1 class="part" data-num="VIII" id="part-testing">Testing and evaluation</h1>
-<p class="part-intro">CyberTron is checked at four levels: automated tests of each function and endpoint, an end-to-end test of a running stack, a controlled attack lab with real attack tools, and measurements on real traffic in the cloud. This part describes each and reports the results honestly, including what failed.</p>
+<p class="part-intro">CyberTron is checked at five levels: automated tests of each function and endpoint, an end-to-end test of a running stack, a controlled attack lab with real attack tools, measurements on real traffic in the cloud, and attacks on CyberTron itself (three red-team/blue-team security rounds). This part describes each and reports the results honestly, including what failed. Sections 8.7 to 8.12 are new in version 1.1.</p>
 
 <h2>Unit and integration tests</h2>
-<p>The three Python packages have their own test suites (pytest). A <b>unit test</b> checks one function in isolation; an <b>integration test</b> checks several parts together (for example an HTTP request through the API into the database). The console tests run against an in-memory SQLite database and a fake Redis, so they need no external service; ML tests use small synthetic datasets. All suites were run while writing this report: <b>156 + 46 + 18 = 220 tests, all passing</b>.</p>
+<p>The three Python packages have their own test suites (pytest). A <b>unit test</b> checks one function in isolation; an <b>integration test</b> checks several parts together (for example an HTTP request through the API into the database). The console tests run against an in-memory SQLite database and a fake Redis, so they need no external service; ML tests use small synthetic datasets. All suites were run while writing version 1.1 of this report: <b>394 + 47 + 46 = 487 tests, all passing</b> (version 1.0: 220).</p>
 <table class="compact">
 <thead><tr><th>Test file</th><th class="num">Tests</th><th>What is checked</th></tr></thead>
 <tbody>
-<tr><td colspan="3"><b>console/tests</b> (156 collected; some tests are parametrised)</td></tr>
-<tr><td><code>test_auth.py</code></td><td class="num">6</td><td>register/login/me, duplicate email 409, short password 422, bad login 401, invalid token, registration disabled 403, prod refuses default secret</td></tr>
+<tr><td colspan="3"><b>console/tests</b> (394 collected; some tests are parametrised)</td></tr>
+<tr><td><code>test_auth.py</code></td><td class="num">6</td><td>register/login/me, duplicate email 409, password policy 422, bad login 401, invalid token, registration disabled 403, prod refuses default secret</td></tr>
 <tr><td><code>test_agents_ingest.py</code></td><td class="num">10</td><td>install command, enrol + ingest reaches the stream, validation, reused/expired token 401, revoked key 401, 503 when Redis is down, tenant isolation, health, download endpoints</td></tr>
 <tr><td><code>test_security.py</code></td><td class="num">25</td><td>invite-only registration (first user, single-use, expired, duplicate email keeps invite), HttpOnly/SameSite cookie, Secure flag, CSRF, Bearer exemption, logout, every rate limit and window reset, fail-open, account deletion, retention cleanup, migration 0003</td></tr>
-<tr><td><code>test_worker_detection.py</code></td><td class="num">7</td><td>flows stored, a vertical scan creates exactly one alert, horizontal scan and window expiry, allow/deny precedence, rule cache TTL, malformed message dropped, API-to-worker end to end</td></tr>
-<tr><td><code>test_ml_engine.py</code></td><td class="num">17</td><td>model loading and every validation failure (missing dir, feature mismatch, corrupt files, class order, XGBoost integer labels), cascade thresholds, rules beat models, batch scoring in one call, runtime model failure falls back, alert aggregation and severities</td></tr>
-<tr><td><code>test_rules_api.py</code></td><td class="num">9</td><td>value normalisation, invalid values, tenant isolation of rules, manual rule takes effect, promote deny/allow, promote errors, <code>/model</code>, flow tiers</td></tr>
-<tr><td><code>test_phase1c_ux.py</code></td><td class="num">19</td><td>alert kinds, device-scoped rules never leak to another agent, promote scope defaults and conflicts, heartbeat (32 IPs, validation, auth), console-info resolution and cache</td></tr>
-<tr><td><code>test_baseline.py</code></td><td class="num">16</td><td>flow row → record round trip gives identical features, training at 500 flows, eligibility excludes rule/ML flags, threshold = quantile, max flows, retrain after 24 h, revoked agents skipped, scoring uses the baseline, cache refresh on version bump, evaluation tool, migration 0004</td></tr>
-<tr><td><code>test_migrations_seed.py</code></td><td class="num">2</td><td>migrations produce exactly the models' schema; seed is idempotent</td></tr>
-<tr><td colspan="3"><b>agent/tests</b> (46)</td></tr>
+<tr><td><code>test_worker_detection.py</code></td><td class="num">7</td><td>flows stored, a vertical scan creates exactly one alert, horizontal scan and window expiry, deny/allow precedence, rule cache TTL, malformed message dropped, API-to-worker end to end</td></tr>
+<tr><td><code>test_ml_engine.py</code></td><td class="num">25</td><td>model loading and every validation failure (missing dir, feature mismatch, corrupt files, class order, XGBoost integer labels), cascade thresholds, rules beat models, batch scoring in one call, runtime model failure falls back, alert aggregation and severities</td></tr>
+<tr><td><code>test_rules_api.py</code></td><td class="num">27</td><td>value normalisation, invalid values, tenant isolation of rules, manual rule takes effect, promote deny/allow, promote errors, <code>/model</code>, flow tiers</td></tr>
+<tr><td><code>test_phase1c_ux.py</code></td><td class="num">38</td><td>alert kinds, device-scoped rules never leak to another agent, promote scope defaults and conflicts, heartbeat (32 IPs, validation, auth), console-info resolution and cache</td></tr>
+<tr><td><code>test_baseline.py</code></td><td class="num">27</td><td>flow row → record round trip, training thresholds, eligibility, oldest-first window, validation-slice threshold and q<sub>eff</sub>, seen services and the new-service flag, poisoning guard, retraining of old <code>iforest</code> rows, cache refresh, rolling-fold evaluation tool, migrations 0004 and 0008</td></tr>
+<tr><td><code>test_behaviour.py</code></td><td class="num">32</td><td>each behaviour detector fires on a synthetic attack and stays quiet on its look-alike; receive-time windows; alert aggregation v2 (occurrences, kind separation, sliding window, anomaly gate)</td></tr>
+<tr><td><code>test_behaviour_tuning.py</code></td><td class="num">19</td><td>tuning round 1: login-attempt estimation per protocol, flood and service-probe detectors, their benign look-alikes</td></tr>
+<tr><td><code>test_ct01_poison_pill.py</code> … <code>test_ct05_model_integrity.py</code></td><td class="num">24 + 9 + 12 + 6</td><td>security round 1 regressions: poison records, retries and dead-letter stream; per-(email, IP) limits and trusted proxies; password policy; model fingerprints</td></tr>
+<tr><td><code>test_round2.py</code>, <code>test_round3.py</code></td><td class="num">64 + 61</td><td>security rounds 2 and 3: NUL and unsafe characters (refused vs stripped, emoji), DataError → 422, token revocation and sign-out everywhere, <code>__Host-</code> cookie, allow-rule breadth and semantics, Redis memory ceiling, 503 and stream deletion</td></tr>
+<tr><td><code>test_migrations_seed.py</code></td><td class="num">2</td><td>migrations 0001 to 0008 produce exactly the models' schema; seed is idempotent</td></tr>
+<tr><td colspan="3"><b>agent/tests</b> (47)</td></tr>
 <tr><td><code>test_shipper.py</code></td><td class="num">9</td><td>2xx deletes, drain, 422 drops, 503 backs off exponentially, cap, connection errors keep data, 401 long backoff, success resets, final flush</td></tr>
 <tr><td><code>test_cli.py</code></td><td class="num">8</td><td>enrol saves the key and never prints it, heartbeat 404 tolerated, insecure/default name, bad token, tuning kept on re-enrolment, status, version, console-traffic filter</td></tr>
+<tr><td><code>test_dependencies.py</code></td><td class="num">1</td><td>the pinned <code>requests</code> is not a known-vulnerable version (CT2-05)</td></tr>
 <tr><td>others</td><td class="num">29</td><td>buffer (FIFO, trim, persistence, WAL, threads), config (mode 0640, unknown keys), heartbeat (scheduling, stop), netinfo (parsers, filters, fallbacks), schema mapping, synthetic generator</td></tr>
-<tr><td colspan="3"><b>ml/tests</b> (18)</td></tr>
-<tr><td><code>test_features.py</code>, <code>test_data.py</code>, <code>test_train.py</code></td><td class="num">9 + 4 + 3*</td><td>label repair, CIC frame shape and inf/NaN handling, derived formulas, zero duration, live record equals CIC row for the same flow, cleaning, cache, deduplication with conflicts, split and novel hold-out, full training run, threshold calibration and fallback (*plus parametrised cases)</td></tr>
+<tr><td colspan="3"><b>ml/tests</b> (46)</td></tr>
+<tr><td><code>test_features.py</code>, <code>test_data.py</code>, <code>test_train.py</code></td><td class="num">11 + 4 + 3</td><td>label repair, CIC frame shape and inf/NaN handling, derived formulas, zero duration, live record equals CIC row for the same flow, cleaning, cache, deduplication with conflicts, split and novel hold-out, full training run, threshold calibration and fallback</td></tr>
+<tr><td><code>test_baseline_models.py</code>, <code>test_baseline_research.py</code></td><td class="num">7 + 21</td><td>the Mahalanobis estimator and pipeline (scores, pickling, feature checks), service keys; the research harness (direction reconstruction, feature cross-check, labels, folds, candidates, alert counting, selection rule)</td></tr>
 </tbody>
 </table>
 
@@ -37,6 +43,7 @@
 <li><b>tenant isolation</b>: user B sees none of A's data;</li>
 <li>unauthenticated requests are rejected; the security headers are present;</li>
 <li>the session cookie is HttpOnly and works, and a cookie request without the CSRF header is refused;</li>
+<li>added in version 1.1: the password policy refuses weak passwords; ingest refuses poison values (NaN, out-of-range time stamps); NUL and text-direction characters are refused in names and stripped from device-reported names; a signed-out token gets 401 while another session still works, and "sign out everywhere" ends every session;</li>
 <li>last (because it locks the IP for up to a minute): 11 rapid wrong logins trigger 429.</li>
 </ol>
 
@@ -87,7 +94,7 @@
 <p><b>Scoring</b> (<code>score.py</code>, reading flows straight from the local Postgres): a scenario's flows are those on its address pair whose start lies in [start − 2 s, end + 5 s]; "% flagged" is the share judged suspicious or malicious, split by deciding tier. Its alerts are those on the pair created between start − 2 s and end + 900 s (flows, and so alerts, can arrive well after an attack ends). An attack is <b>detected</b> if it raised at least one alert; <b>time to detect</b> = first alert time − scenario start; <b>export lag</b> = time a flow row was stored − flow end. For benign scenarios, flagged flows and alerts are false positives.</p>
 
 <h2>Lab results</h2>
-<p>Run of 10 December 2026, 20:51 to 21:01 UTC, local console with model <code>2026.12.10-1</code> (<code>benchmark/results/20261210T205012Z/RESULTS.md</code>):</p>
+<p>This is the <b>first</b> lab run, with rules and machine learning only, before the behaviour detectors existed; the later runs are in sections 8.8 to 8.10. Run of 10 December 2026, 20:51 to 21:01 UTC, local console with model <code>2026.12.10-1</code> (<code>benchmark/results/20261210T205012Z/RESULTS.md</code>):</p>
 <div class="grid3">
 <div class="card"><div class="stat">5 / 8</div><div class="stat-label">attack scenarios detected (at least one alert)</div></div>
 <div class="card"><div class="stat">15.6 - 21.8 s</div><div class="stat-label">from attack start to first alert, for the detected ones</div></div>
@@ -161,7 +168,7 @@
 </ul></div>
 
 <h2>Live validation on AWS and the per-device evaluation</h2>
-<p>The first live check of the global models (140 flows from a cloud agent, section 5.13) showed 0% false positives for the classifier and 11.4% for the global anomaly model. After per-device baselines were added, the project lead ran the evaluation tool on the live AWS console against the same kind of real benign traffic: an Ubuntu cloud agent with about 75 minutes of ordinary browsing, system updates and DNS lookups.</p>
+<p>This section describes the evaluation of the <b>first</b> per-device baseline (IsolationForest, 1% training quantile); version 2 and its larger evaluation are in section 8.11. The first live check of the global models (140 flows from a cloud agent, section 5.13) showed 0% false positives for the classifier and 11.4% for the global anomaly model. After per-device baselines were added, the project lead ran the evaluation tool on the live AWS console against the same kind of real benign traffic: an Ubuntu cloud agent with about 75 minutes of ordinary browsing, system updates and DNS lookups.</p>
 <pre>python -m app.baseline_eval --agent &lt;aws-agent&gt; --split 0.7</pre>
 <table class="compact">
 <thead><tr><th>Measure</th><th class="num">Device baseline</th><th class="num">Global CIC-IDS2017 model</th></tr></thead>
@@ -175,4 +182,121 @@
 </table>
 <p>Since all these flows are normal traffic of the device, the flag rates are false-alarm rates. Learning the device's own behaviour cut anomaly false alarms by about <b>2.7×</b> on real, unseen traffic. It still stays above the 1% target, because traffic drifts between the training period and the later test period: new sites, different times of day. This supports the daily retraining built into the worker and is a target for future improvement. On the live console the device's baseline was active, trained on 1,508 flows at its first activation (version 1).</p>
 <div class="callout note"><span class="label">Scope of this evidence</span><p>One cloud server, about an hour of synthetic-but-real browsing; not a household with phones, TVs and many users. A real home measurement (laptop or Raspberry Pi agent over days) is still needed for a trustworthy false-positive rate.</p></div>
+
+<h2>Security testing: three red-team / blue-team rounds</h2>
+<p>CyberTron is itself a target: it stores every household's traffic metadata and accepts data from devices it does not control. On 11 December 2026 it went through three rounds of a <b>red team / blue team loop</b> (<code>docs/security/SUMMARY.md</code>, <code>round-1.md</code> to <code>round-3.md</code>) against the <b>local</b> Docker Compose stack and the source code; no cloud host was tested. In each round the red team (the attacker's role) reviewed the code, attacked the running stack with throwaway accounts and reported findings; the blue team (the defender's role) fixed each one with a <b>regression test</b> that failed before the fix and passes after it, re-ran the attacker's proof, and recorded a status. Each new round first tried to bypass every earlier fix.</p>
+<table class="compact">
+<thead><tr><th>Round</th><th>ID</th><th>Finding (plain words)</th><th>Severity</th><th>Status</th><th>Where the fix is described</th></tr></thead>
+<tbody>
+<tr><td>1</td><td style="white-space:nowrap">CT-01</td><td>one crafted flow record (an infinite number) stopped scoring for every user</td><td><b>High</b></td><td>fixed</td><td>4.7, 4.8</td></tr>
+<tr><td>1</td><td style="white-space:nowrap">CT-02</td><td>five wrong passwords from anywhere locked the account owner out</td><td>Low</td><td>fixed (residual: per-email ceiling)</td><td>4.5</td></tr>
+<tr><td>1</td><td style="white-space:nowrap">CT-03</td><td>the rate limiter believed the client-controlled left-most <code>X-Forwarded-For</code></td><td>Low</td><td>fixed</td><td>4.5</td></tr>
+<tr><td>1</td><td style="white-space:nowrap">CT-04</td><td>weak password policy (8 characters, no common-password list)</td><td>Low</td><td>fixed</td><td>4.5</td></tr>
+<tr><td>1</td><td style="white-space:nowrap">CT-05</td><td>model files (pickles) loaded without an integrity check</td><td>Low</td><td>mitigated (SHA-256 verified; still pickle)</td><td>4.16, 7.6</td></tr>
+<tr><td>1</td><td style="white-space:nowrap">CT-06</td><td>open sign-up reveals whether an email has an account (409)</td><td>Info</td><td>accepted (production is invite-only)</td><td>-</td></tr>
+<tr><td>2</td><td style="white-space:nowrap">CT2-01</td><td>a NUL character in a text field caused a server error (500)</td><td>Low</td><td>fixed</td><td>4.2, 4.5</td></tr>
+<tr><td>2</td><td style="white-space:nowrap">CT2-02</td><td>text-direction characters in a device name could fake "your CyberTron server"</td><td>Low</td><td>fixed (residual: look-alike letters)</td><td>4.5, 6.4</td></tr>
+<tr><td>2</td><td style="white-space:nowrap">CT2-03</td><td>"Sign out" did not invalidate the token on the server</td><td>Low</td><td>fixed</td><td>4.5</td></tr>
+<tr><td>2</td><td style="white-space:nowrap">CT2-04</td><td>on <code>localhost</code>, cookies are not separated by port (development only)</td><td>Info</td><td>accepted (production uses <code>__Host-</code>)</td><td>4.5</td></tr>
+<tr><td>2</td><td style="white-space:nowrap">CT2-05</td><td>the agent used <code>requests</code> 2.32.3, which has a known vulnerability</td><td>Low</td><td>fixed (2.34.2 + audit in CI)</td><td>3.1, 7.9</td></tr>
+<tr><td>3</td><td style="white-space:nowrap">CT3-01</td><td>an over-broad "This is fine" rule (e.g. <code>0.0.0.0/0</code>) blinded every detection tier</td><td>Low</td><td>fixed</td><td>4.9, 4.10</td></tr>
+<tr><td>3</td><td style="white-space:nowrap">CT3-02</td><td>line-separator and zero-width characters bypassed the round-2 name filter</td><td>Low</td><td>fixed</td><td>4.5</td></tr>
+<tr><td>3</td><td style="white-space:nowrap">CT3-03</td><td>Redis had no memory ceiling (and processed messages were never deleted)</td><td>Info</td><td>fixed</td><td>4.7, 4.8</td></tr>
+</tbody>
+</table>
+<table class="compact">
+<thead><tr><th>Round</th><th class="num">Critical</th><th class="num">High</th><th class="num">Medium</th><th class="num">Low</th><th class="num">Info</th></tr></thead>
+<tbody>
+<tr><td>1</td><td class="num">0</td><td class="num">1</td><td class="num">0</td><td class="num">4</td><td class="num">1</td></tr>
+<tr><td>2</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">4</td><td class="num">1</td></tr>
+<tr><td>3</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">2</td><td class="num">1</td></tr>
+</tbody>
+</table>
+<p><b>Stop criterion.</b> The loop stops after two consecutive rounds without a High or Critical finding; this was met in rounds 2 and 3, and every fix from rounds 1 and 2 held when round 3 tried to bypass it. Areas tested included login and session attacks, access to other users' data, injection, CSRF and XSS, token abuse, rate-limit bypass, malicious agent data, supply chain, container set-up, denial of service and detection evasion.</p>
+<p><b>Accepted residual risks</b> (from the summary): look-alike letters in device names; pickled model files (anyone who can write to <code>deploy/models/</code> on the server can run code); user enumeration on an open sign-up form; the per-email login ceiling (failures spread across many addresses can still rate-limit one email); rate limits and single sign-out fail open while Redis is down or full; emoji subdivision flags are refused in names; images are referenced by tag, not by digest; the development cookie on <code>localhost</code>.</p>
+<p><b>Detection gaps.</b> Round 3 also listed three gaps that are not vulnerabilities but weaknesses of detection: DG-1, novel attacks caught only about 43% of the time; DG-2, anomaly alerts grouped so coarsely (15 minutes per source) that a noisy anomaly could hide a later attack; DG-3, scan and aggregation windows timed by the agent-reported start time, which a compromised agent can forge. They started the model-improvement loop: the behaviour detectors and receive-time windows (section 4.11), alert aggregation v2 (section 4.15) and the per-device baseline v2 (section 4.13).</p>
+
+<h2>Lab variant sets: dev, test and benign</h2>
+<p>A detector tuned until the lab's attacks light up proves only that it learned <i>those</i> attacks. With the behaviour detectors, the lab (<code>benchmark/README.md</code>) was reorganised so that tuning cannot "teach to the test":</p>
+<ul>
+<li><b>dev</b> variants: the scenarios that may be looked at while tuning thresholds and rules (port scan, service scan, SSH brute force, SYN and HTTP floods, beaconing every 5 s, a 20 MB exfiltration, a hex DNS tunnel; tuning round 1 added a fast FTP brute force and a sustained HTTP flood);</li>
+<li><b>test</b> variants: the same families with <b>different parameters</b> (rate, interval, jitter, port, protocol, domain, encoding, wordlists, tool mode), used only for scoring: a slow SSH brute force, an FTP brute force against a real vsftpd, connect, slow and UDP scans, a SYN flood on port 22, a slower HTTP flood, beacons every 30 s over HTTP, TLS-like TCP and UDP, base32 DNS tunnels, a 60 MB chunked and a 15 MB slow "drip" exfiltration;</li>
+<li><b>benign</b> look-alikes: normal traffic shaped like each attack (clock sync every 64 s and update checks, an 80 MB cloud backup, 200 normal DNS names, SSH and FTP logins by the owner). Every alert on them is a false positive, so a detector cannot win by firing on everything.</li>
+</ul>
+<p>The lab also gained a simulated internet: a router container between the home network 10.77.0.0/16 and a fake internet 100.66.0.0/16 (command server, backup and cloud hosts), still with no route to the real internet. Every random choice is seeded (the seed is logged per scenario), and every scenario gets its own source address, so attribution stays exact and aggregation cannot merge two scenarios.</p>
+<p><b>First run with the behaviour detectors</b> (11 December 2026, 05:45 to 06:52 UTC, one repeat, <code>benchmark/results/20261211T054409Z/</code>):</p>
+<div class="grid3">
+<div class="card"><div class="stat">6 / 8</div><div class="stat-label">dev attacks detected (4 named correctly)</div></div>
+<div class="card"><div class="stat">12 / 14</div><div class="stat-label">held-out test attacks detected (10 named correctly), median 26.5 s</div></div>
+<div class="card"><div class="stat">23 / 442</div><div class="stat-label">benign flows flagged (5.2%), 3 false alerts, all "unusual activity"</div></div>
+</div>
+<p>The behaviour detectors named beacons, DNS tunnels and the chunked exfiltration correctly. The two misses were <code>ftp_bruteforce</code> and <code>http_flood_slow</code>; the SSH slow brute force was caught only by the anomaly tier; the 15 MB drip, below the 50 MB threshold by design, was caught only as a "regular check-in".</p>
+
+<h2>Tuning round 1</h2>
+<p>The first round of the model-improvement loop (<code>docs/CONTRACT.md</code>, "Tuning round 1") changed three things, tuned on the <b>dev</b> set only:</p>
+<ul>
+<li>the brute-force detector estimates <b>login attempts</b> instead of counting connections, only from completed, login-sized exchanges, with the failure-delay check (section 4.11): SYN floods on port 22 no longer count as brute force;</li>
+<li>a new <b>flood detector</b> (connection and SYN floods per service, kind <code>dos</code>);</li>
+<li>a new <b>service-probe detector</b> for small version scans (≥ 6 tiny ports, ≥ 3 half-open).</li>
+</ul>
+<p>Result on the dev and benign sets (11 December 2026, 07:07 to 07:38 UTC, <code>benchmark/results/20261211T070616Z/</code>): <b>10/10 dev attacks detected, 9/10 named correctly</b> (median 17.9 s; the 20 MB exfiltration, below the size threshold, was flagged only as unusual activity); benign: 22 of 464 flows flagged (4.7%) and 3 false alerts, all from the anomaly tier, none from the behaviour detectors.</p>
+<div class="callout warn"><span class="label">Contamination note</span><p>While diagnosing the misses of the first run, the results of three <b>test</b> scenarios were looked at: <code>syn_flood_ssh</code>, <code>ftp_bruteforce</code> and <code>http_flood_slow</code>. They are therefore no longer a fair held-out score (recorded in the round's commit message). The project's evaluation protocol says what to do in that case: build a new held-out set without looking at the detectors. That is the blind set of the next section.</p></div>
+
+<h2>The blind test set (test_v2)</h2>
+<p><code>test_v2</code> (17 attacks) and <code>benign_v2</code> (6 household look-alikes) were written <b>blind</b>: their author designed every scenario from the attacker's or the household's point of view, without reading the detection code, its thresholds, the behaviour tests or any earlier result, and verified the traffic only by counting packets on the victim's network card, never through the console. Each scenario differs from every dev/test scenario in tool, protocol, port, rate, payload size or timing, and two new families appear: lateral movement and infected-device sweeps. New lab parts: a "household" container with 20 addresses (NAS, printer, Windows PC, Raspberry Pi, laptop), an "ISP" with a video CDN, game server, mail provider, smart-speaker cloud and update server, and new tools (<code>medusa</code>, <code>masscan</code>). Run: 11 December 2026, 11:50 to 14:42 UTC, <b>2 repeats</b> (34 attack runs, 12 benign runs), <code>benchmark/results/20261211T114943Z/</code>.</p>
+<div class="grid3">
+<div class="card"><div class="stat">16 / 34 = 47%</div><div class="stat-label">attack runs detected by rules, behaviour detectors or the classifier</div></div>
+<div class="card"><div class="stat">30 / 34 = 88%</div><div class="stat-label">detected by any tier, including the anomaly tier (inflated, see below)</div></div>
+<div class="card"><div class="stat">14 / 34 = 41%</div><div class="stat-label">named with the right attack kind; median time to detect 30 s (16 to 162 s)</div></div>
+</div>
+<table class="compact">
+<thead><tr><th>Family</th><th>Caught by rules / behaviour / ML</th><th>Missed by them (caught only as "unusual", or not at all)</th></tr></thead>
+<tbody>
+<tr><td>scans and sweeps</td><td>Telnet sweep of 4,096 addresses (masscan), lateral SMB/RDP/SSH sweep of the LAN, light version scan</td><td>slow scan (one port every 10 to 40 s); ICMP ping sweep (not at all)</td></tr>
+<tr><td>brute force</td><td>Telnet brute force with IoT default passwords; IMAP password spray at 1 login per minute (but named "regular check-ins", not brute force)</td><td>web-admin login brute force (port 8081 is not a login port)</td></tr>
+<tr><td>denial of service</td><td>UDP flood on a game port; slowloris in 1 of 2 runs</td><td>ICMP flood (not at all)</td></tr>
+<tr><td>beaconing</td><td>HTTPS-like beacon every 90 s ± 30% in 1 of 2 runs</td><td>DNS beacon via the home resolver; HTTP beacon every 15 s ± 50%</td></tr>
+<tr><td>exfiltration</td><td>32 KB file in base64url DNS queries (named DNS tunnel)</td><td>45 MB in bursts (below 50 MB); 768 KB in ping payloads</td></tr>
+</tbody>
+</table>
+<p><b>False alarms.</b> The strong tiers raised 4 false alerts in 12 benign runs, all "regular check-ins" (kind <code>botnet</code>) for the smart TV's video segments and the smart speaker's 60-second heartbeat: legitimate devices really do behave like beacons. Counting the anomaly tier, 220 of 222 benign flows were flagged and 16 alerts raised.</p>
+<div class="callout warn"><span class="label">Why "any tier" is inflated: baseline poisoning, demonstrated</span><p>The lab victim's per-device baseline learned its "normal" during a period dominated by attack traffic (a lab machine is never used normally). Afterwards almost every ordinary flow looked unusual, so the anomaly tier flagged nearly everything, attacks and household traffic alike. This is the baseline-poisoning risk of Part IX happening for real, and it is why the 88% figure is not trusted and the anomaly tier is judged on real traffic instead (next section).</p></div>
+<p><b>The honest measure of generalisation</b> is the drop from <b>10/10</b> on the tuned dev set to <b>47%</b> on attacks the system was never tuned on. Concrete fixes for each miss are listed in the experiments report (E3) and in Part IX.</p>
+
+<h2>Per-device baseline research and the live re-evaluation</h2>
+<p>To get the anomaly tier's false alarms under the 1% target, 27 candidate configurations (IsolationForest, robust z-scores, Mahalanobis distance, Local Outlier Factor, context features, per-service models, agreement ensembles, a new-service flag) were compared offline on real traffic (<code>ml/reports/BASELINE_RESEARCH.md</code>, <code>ml/cybertron_ml/baseline_research.py</code>): one Ubuntu cloud agent, 11,016 flows over 13.3 hours, including a real outbound nmap scan of 988 ports. The protocol avoids peeking: <b>rolling-origin folds</b> train only on the past and test on the next 1.5 hours (7 folds); folds 0 to 3 are used to choose, folds 4 to 6 are held out and only reported. A candidate had to keep tuning false positives under 1% (also mean + 2 standard deviations) and catch at least 90% of the scan when trained only on the traffic before it.</p>
+<table class="compact">
+<thead><tr><th style="width:32%">Method</th><th class="num">Held-out benign flows flagged</th><th class="num">Benign alerts per day (2 in 5 min gate)</th><th class="num">Real scan caught</th><th class="num">Synthetic exfiltration ×50 / ×10</th><th class="num">Model size</th></tr></thead>
+<tbody>
+<tr><td>global IsolationForest (CIC-IDS2017)</td><td class="num">1.97 ± 0.93%</td><td class="num">n/a</td><td class="num">99.8%</td><td class="num">n/a</td><td class="num">1.2 MB</td></tr>
+<tr><td>baseline v1: IsolationForest, 1% training quantile</td><td class="num">1.91 ± 1.37%</td><td class="num">10.7</td><td class="num"><b>0%</b></td><td class="num">13% / 0%</td><td class="num">256 KB</td></tr>
+<tr class="hl"><td><b>chosen (M2): Mahalanobis, 0.25% validation quantile, + new-service flag</b></td><td class="num"><b>0.17 ± 0.30%</b></td><td class="num"><b>0.0</b></td><td class="num"><b>99.8%</b></td><td class="num">100% / 100%</td><td class="num">19 KB</td></tr>
+</tbody>
+</table>
+<p>Main findings: thresholds taken from validation scores cut held-out false alarms six-fold at no cost; 99.8% of the scan's one-packet probes are identical to some of the device's own failed connections, so no flow-statistics detector can see them, but "this device has never used this service" catches them all (0.0% of normal flows in all 7 folds); IsolationForest barely reacts to an unusual flow shape, while the Mahalanobis distance flags all synthetic exfiltration copies; and the "2 flagged flows within 5 minutes" gate removes most remaining alerts. A label leak was also found: 30 flows of the scan were flagged only by the anomaly tier and would have been learned as normal, which led to the poisoning guard (section 4.13). Limits: one cloud device, 13 hours, a single attack type, small held-out sample (3 flagged of 1,439; 95% upper bound about 0.54%).</p>
+<p><b>Live re-evaluation.</b> After M2 was built into the console, the anomaly tier was measured again on the live AWS console (experiments report, E4): an Ubuntu cloud agent over about 16.5 hours (about 10,000 ordinary connections: browsing about 20 popular sites, package updates, DNS, clock sync, plus one real nmap scan), trained only on past traffic and tested on later traffic in time-ordered folds:</p>
+<table class="compact">
+<thead><tr><th>Anomaly model</th><th class="num">False alarms on unseen real traffic</th><th class="num">Real port scan caught</th><th class="num">Size</th></tr></thead>
+<tbody>
+<tr><td>global model (CIC-IDS2017)</td><td class="num">2.10%</td><td class="num">99.8% (offline)</td><td class="num">1.2 MB</td></tr>
+<tr><td>per-device v1 (IsolationForest, single split of section 8.6)</td><td class="num">2.4%</td><td class="num">0%</td><td class="num">256 KB</td></tr>
+<tr class="hl"><td><b>per-device v2 (M2)</b></td><td class="num"><b>0.23%</b> (0 alerts)</td><td class="num"><b>99.8%</b></td><td class="num">19 KB</td></tr>
+</tbody>
+</table>
+<p>Learning each device's own behaviour with M2 cut false alarms about nine-fold versus the global model and met the under-1% target while still catching the real scan. The price is time: a baseline is active only after 500 eligible connections (about 35 minutes on this server; 2,000 recommended, about 2.5 hours), and the learning period must be clean, as the lab demonstrated.</p>
+<div class="callout note"><span class="label">Provenance</span><p>Like the 2.4% / 6.6% measurement of section 8.6, the live runs were made by the project lead with <code>app.baseline_eval</code> on the AWS console; their raw output is not committed. The table repeats the figures of <code>docs/experiments/CyberTron-Experiments.pdf</code>; the v1 figure comes from an earlier, different time window.</p></div>
+
+<h2>Experiments E1 to E5: cost, time and accuracy</h2>
+<p>A separate report, <code>docs/experiments/CyberTron-Experiments.pdf</code> (sources <code>docs/experiments/</code>), answers five practical questions with measurements from the repository:</p>
+<table class="compact">
+<thead><tr><th style="width:22%">Experiment</th><th>Result</th><th>Consequence</th></tr></thead>
+<tbody>
+<tr><td><b>E1</b> Does a bigger model help?</td><td>Eight classifier sizes on the same CIC-IDS2017 split (<code>ml/cybertron_ml/exp_cost_accuracy.py</code>): a 10-tree forest scores like 100 or 200 trees (macro-F1 0.957, recall 99.7%, 0.08% false alarms) and is 7 to 14 times cheaper; XGBoost catches slightly more attacks but raises 2 to 4 times more false alarms.</td><td>compute is not the limit; data and features are</td></tr>
+<tr><td><b>E2</b> Faster reporting?</td><td>The same dev attacks with nfstream idle timeouts of 5, 15 and 60 s (the new agent settings <code>idle_timeout_s</code>): median time to alert ≈ timeout + 3 s (8, 18, 65 s), same detection (9/10) and naming at every timeout.</td><td>a 5 s timeout halves alert delay for scans, floods and password guessing; slow attacks cannot be detected faster than they happen</td></tr>
+<tr><td><b>E3</b> Never-seen attacks?</td><td>The blind set: 47% by rules, behaviour and ML, 4 false alerts in 12 everyday runs (section 8.10).</td><td>tuning does not fully generalise; seven concrete fixes listed</td></tr>
+<tr><td><b>E4</b> Learn each device?</td><td>False alarms 2.1% → 0.23% on unseen real traffic, real scan still caught (section 8.11).</td><td>accurate after a clean learning period</td></tr>
+<tr><td><b>E5</b> What does it cost?</td><td>A real device produced about 20,000 flows per day at about 2.2 KB each in Postgres: about 1.3 GB per home per month with 30-day retention. Scoring could serve more than 200,000 homes per small server; storage limits a 30 GB disk to about 17 homes.</td><td>storage, not AI, drives cost: keep summaries instead of raw flows after a week</td></tr>
+</tbody>
+</table>
+<p>Its conclusion on "real time and perfect accuracy at once": not possible, because accuracy needs context and context needs time (several connections for a beacon or a brute force, a learning period for a baseline). CyberTron gets closest with layers: rules and the classifier react within seconds, behaviour detectors within minutes, per-device learning removes false alarms over hours, and user feedback adapts it to each home.</p>
 </section>

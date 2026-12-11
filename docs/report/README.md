@@ -62,4 +62,6 @@ cropped to the dialog box).
 
 The per-device baseline evaluation on the live AWS console (section 8.6) was run by the
 project lead with `python -m app.baseline_eval --agent <id> --split 0.7`; its output is not
-committed. All other measurements are read from `ml/reports/` and `benchmark/results/`.
+committed. The same holds for the live re-evaluation of baseline v2 in section 8.11 (2.10% / 0.23%), which repeats
+the figures of `docs/experiments/CyberTron-Experiments.pdf`. All other measurements are read from `ml/reports/`,
+`benchmark/results/` and `docs/security/`.

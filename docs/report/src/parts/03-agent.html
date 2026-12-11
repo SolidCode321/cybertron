@@ -3,7 +3,7 @@
 <p class="part-intro">The agent is the only CyberTron code that runs on a protected computer. It is deliberately simple and careful: capture flows, never lose them, never leak secrets, never use more rights than it needs. This part walks through every module and function, then the installer, the system service and the failure cases.</p>
 
 <h2>Overview and files</h2>
-<p>The agent (version <code>0.3.0</code>, <code>agent/cybertron_agent/__init__.py</code>) is a Python package with one command, <code>cybertron-agent</code>. Its only required dependency is <code>requests</code> (HTTP client); live capture needs the optional extra <code>capture</code> = <code>nfstream==6.6.0</code>, which needs the system library <b>libpcap</b> (the standard packet-capture library).</p>
+<p>The agent (version <code>0.3.0</code>, <code>agent/cybertron_agent/__init__.py</code>) is a Python package with one command, <code>cybertron-agent</code>. Its only required dependency is <code>requests</code> (HTTP client, pinned to 2.34.2: the earlier 2.32.3 had a published vulnerability, found by the dependency audit of security round 2, finding CT2-05); live capture needs the optional extra <code>capture</code> = <code>nfstream==6.6.0</code>, which needs the system library <b>libpcap</b> (the standard packet-capture library).</p>
 <figure>
 <svg viewBox="0 0 720 165" xmlns="http://www.w3.org/2000/svg">
 <defs><marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#0369a1"/></marker></defs>
@@ -48,6 +48,8 @@
 <tr><td><code>verify_tls</code></td><td><code>true</code></td><td>check the console's HTTPS certificate (false only with <code>--insecure</code>)</td></tr>
 <tr><td><code>batch_size</code></td><td>500</td><td>flows per upload (capped at 2,000 by the shipper, the console's limit)</td></tr>
 <tr><td><code>flush_interval_s</code></td><td>5</td><td>seconds between uploads</td></tr>
+<tr><td><code>idle_timeout_s</code></td><td>15</td><td>nfstream: a flow with no packet for this long is finished and exported (new in version 1.1 of this report; lower = faster alerts, see section 8.12)</td></tr>
+<tr><td><code>active_timeout_s</code></td><td>120</td><td>nfstream: a flow still active after this long is exported anyway</td></tr>
 <tr><td><code>buffer_path</code></td><td><code>/var/lib/cybertron/buffer.db</code></td><td>SQLite buffer file</td></tr>
 <tr><td><code>max_buffer_rows</code></td><td>200,000</td><td>buffer size limit; beyond it the oldest flows are dropped</td></tr>
 </tbody>
@@ -83,14 +85,14 @@
 <li>on Linux, <code>_linux_default_interface</code> reads <code>/proc/net/route</code>, keeps lines whose destination is <code>00000000</code> (the default route) and whose "up" flag is set, and picks the one with the lowest metric (priority);</li>
 <li>on macOS, <code>_macos_default_interface</code> runs <code>route -n get default</code> and reads the <code>interface:</code> line.</li>
 </ul>
-<p><code>capture_flows</code> then starts nfstream with these settings:</p>
+<p><code>capture_flows</code> then starts nfstream with these settings (the two timeouts come from the configuration file since version 1.1 of this report; the defaults are unchanged):</p>
 <table class="compact">
 <thead><tr><th>Setting</th><th>Value</th><th>Meaning and reason</th></tr></thead>
 <tbody>
 <tr><td><code>source</code></td><td>the interface</td><td>which network card to listen on</td></tr>
 <tr><td><code>statistical_analysis</code></td><td><code>True</code></td><td>compute the packet-size, timing and flag statistics the ML model needs</td></tr>
-<tr><td><code>idle_timeout</code></td><td>15 s</td><td>a flow with no packet for 15 s is finished and exported</td></tr>
-<tr><td><code>active_timeout</code></td><td>120 s</td><td>a flow still active after 120 s is exported anyway (and a new one starts), so long downloads are seen within 2 minutes</td></tr>
+<tr><td><code>idle_timeout</code></td><td>15 s (<code>idle_timeout_s</code>)</td><td>a flow with no packet for 15 s is finished and exported</td></tr>
+<tr><td><code>active_timeout</code></td><td>120 s (<code>active_timeout_s</code>)</td><td>a flow still active after 120 s is exported anyway (and a new one starts), so long downloads are seen within 2 minutes</td></tr>
 <tr><td><code>promiscuous_mode</code></td><td><code>True</code></td><td>ask the card to deliver packets not addressed to this computer too (useful on a mirror port; on a normal switched network only the computer's own traffic arrives anyway)</td></tr>
 <tr><td><code>accounting_mode</code></td><td>3</td><td>count only the transport <b>payload</b> bytes of each packet (not IP/TCP headers). The CIC-IDS2017 training data was produced by a tool (CICFlowMeter) that also counts payload bytes, so live and training sizes mean the same thing (section 5.4).</td></tr>
 </tbody>
@@ -148,7 +150,7 @@
 <p><code>stop()</code> sets the stop flag, wakes and joins the thread (up to 20 s), then, unless in backoff, tries up to 5 more batches; whatever remains is logged as "remain buffered for the next run".</p>
 
 <h2>Heartbeat and IP discovery (<code>heartbeat.py</code>, <code>netinfo.py</code>)</h2>
-<p>The <code>Heartbeat</code> thread sends <code>POST /api/v1/agents/heartbeat</code> immediately at start and then every 600 s (10 minutes), with the host name, OS string, agent version and the device's IP addresses. <code>send_heartbeat</code> never raises: network errors and HTTP errors are logged as warnings, and a 404 (an older console without this endpoint) is ignored quietly. The dashboard uses these IP addresses to replace raw numbers by device names (section 6.4).</p>
+<p>The <code>Heartbeat</code> thread sends <code>POST /api/v1/agents/heartbeat</code> immediately at start and then every 600 s (10 minutes), with the host name, OS string, agent version and the device's IP addresses. <code>send_heartbeat</code> never raises: network errors and HTTP errors are logged as warnings, and a 404 (an older console without this endpoint) is ignored quietly. The dashboard uses these IP addresses to replace raw numbers by device names (section 6.4). The console treats the host name, OS and version as untrusted machine-reported text: invisible control characters are removed before they are stored (section 4.5).</p>
 <p><code>local_ips()</code> tries three sources in order and uses the first that yields addresses: <code>ip -j addr show</code> (Linux, JSON output, parsed by <code>parse_ip_json</code>), then <code>ifconfig</code> (macOS/BSD, parsed with a regular expression by <code>parse_ifconfig</code>), then sockets (<code>_from_sockets</code>: the address the operating system would use to reach 1.1.1.1, found by "connecting" a UDP socket, which sends no packet, plus the addresses of the host name). <code>filter_ips</code> removes loopback (127.0.0.1, ::1), link-local (169.254.x.x, fe80::), multicast and unspecified addresses, converts IPv4-mapped IPv6 addresses back to IPv4, removes duplicates, puts IPv4 first and keeps at most 32 (the console's limit).</p>
 
 <h2>The synthetic flow generator (<code>synthetic.py</code>)</h2>

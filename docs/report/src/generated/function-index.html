@@ -1,4 +1,4 @@
-<p class="small muted">402 entries in 75 files, generated from the source code by <code>docs/report/tools/function_index.py</code> (Python <code>ast</code> for .py files, a regular expression for JavaScript). Methods are written <code>Class.method</code>; private helpers start with an underscore.</p>
+<p class="small muted">614 entries in 82 files, generated from the source code by <code>docs/report/tools/function_index.py</code> (Python <code>ast</code> for .py files, a regular expression for JavaScript). Methods are written <code>Class.method</code>; private helpers start with an underscore.</p>
 <h3 class="fi-mod" id="fi-console-app-api-agents-py"><code>console/app/api/agents.py</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
 <tr><td><code class="fi-name">install_command</code><code class="fi-sig">(public_base, token)</code></td><td>Builds the one-line install command shown in the dashboard: curl the console&#x27;s install.sh and pipe it to sudo bash with --console and --token.</td></tr>
@@ -11,18 +11,19 @@
 </tbody></table>
 <h3 class="fi-mod" id="fi-console-app-api-alerts-py"><code>console/app/api/alerts.py</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
-<tr><td><code class="fi-name">list_alerts</code><code class="fi-sig">(status_filter=Query(None, alias=&#x27;status&#x27;), limit=Query(100, ge=1, le=500), user=Depends...)</code></td><td>GET /alerts. The caller&#x27;s alerts, newest first, optionally filtered by status, at most 500.</td></tr>
+<tr><td><code class="fi-name">list_alerts</code><code class="fi-sig">(status_filter=Query(None, alias=&#x27;status&#x27;), limit=Query(100, ge=1, le=500), user=Depends...)</code></td><td>GET /alerts. The caller&#x27;s alerts, most recently active first (last_seen_at, else created_at), optionally filtered by status, at most 500.</td></tr>
 <tr><td><code class="fi-name">update_alert</code><code class="fi-sig">(alert_id, body, user=Depends(get_current_user), db=Depends(get_db))</code></td><td>PATCH /alerts/{id}. Changes the status (open, acknowledged, resolved, false_positive) of one of the caller&#x27;s alerts.</td></tr>
 </tbody></table>
 <h3 class="fi-mod" id="fi-console-app-api-auth-py"><code>console/app/api/auth.py</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
 <tr><td><code class="fi-name">_registration_open</code><code class="fi-sig">(db)</code></td><td>True when sign-up is open: ALLOW_REGISTRATION is true or there is no user at all yet (so the first account can always be created).</td></tr>
-<tr><td><code class="fi-name">_set_session_cookie</code><code class="fi-sig">(response, token)</code></td><td>Sets the ct_session cookie holding the JWT: HttpOnly, SameSite=Strict, path /, lifetime = JWT lifetime, Secure when the console uses HTTPS.</td></tr>
+<tr><td><code class="fi-name">_set_session_cookie</code><code class="fi-sig">(response, token)</code></td><td>Sets the session cookie holding the JWT (__Host-ct_session over HTTPS, ct_session on plain HTTP): HttpOnly, SameSite=Strict, path /, lifetime = JWT lifetime, Secure over HTTPS.</td></tr>
 <tr><td><code class="fi-name">_clear_session_cookie</code><code class="fi-sig">(response)</code></td><td>Deletes the ct_session cookie (same attributes as when it was set).</td></tr>
 <tr><td><code class="fi-name">registration</code><code class="fi-sig">(db=Depends(get_db))</code></td><td>GET /auth/registration. Tells the sign-up form whether an invite code is needed.</td></tr>
-<tr><td><code class="fi-name">register</code><code class="fi-sig">(body, request, db=Depends(get_db), rds=Depends(get_redis))</code></td><td>POST /auth/register. Rate-limited (5/h per IP). Refuses with 403 invite_required when closed and no valid invite; claims the invite atomically in the same transaction as the new user; 409 on duplicate email.</td></tr>
-<tr><td><code class="fi-name">login</code><code class="fi-sig">(body, request, response, db=Depends(get_db), rds=Depends(get_redis))</code></td><td>POST /auth/login. Checks the per-IP limit (10/min) and the per-email failure limit (5 per 15 min), verifies the Argon2 hash (against a dummy hash for unknown emails, to equalise timing), sets the session cookie and returns the JWT.</td></tr>
-<tr><td><code class="fi-name">logout</code><code class="fi-sig">()</code></td><td>POST /auth/logout. Clears the session cookie (204).</td></tr>
+<tr><td><code class="fi-name">register</code><code class="fi-sig">(body, request, db=Depends(get_db), rds=Depends(get_redis))</code></td><td>POST /auth/register. Rate-limited (5/h per IP). Refuses with 403 invite_required when closed and no valid invite, then applies the password policy (422 with a code), 409 on duplicate email; claims the invite atomically in the same transaction as the new user.</td></tr>
+<tr><td><code class="fi-name">login</code><code class="fi-sig">(body, request, response, db=Depends(get_db), rds=Depends(get_redis))</code></td><td>POST /auth/login. Limits: 10/min per client IP, 5 failures per (email, IP) and 50 failures per email from all IPs per 15 min. Verifies the Argon2 hash (a dummy hash for unknown emails, to equalise timing), clears only its own (email, IP) counter on success, issues a JWT carrying the user&#x27;s token_version and sets the session cookie.</td></tr>
+<tr><td><code class="fi-name">logout</code><code class="fi-sig">(request, creds=Depends(bearer), rds=Depends(get_redis))</code></td><td>POST /auth/logout. Revokes the presented token (its jti is denylisted in Redis until it expires) and clears the cookie; always 204, even without a valid token.</td></tr>
+<tr><td><code class="fi-name">logout_all</code><code class="fi-sig">(auth=Depends(get_current_claims), db=Depends(get_db), rds=Depends(get_redis))</code></td><td>POST /auth/logout-all. &#x27;Sign out on all devices&#x27;: increments the user&#x27;s token_version so every token issued so far stops working, revokes the current one too, and clears the cookie.</td></tr>
 <tr><td><code class="fi-name">me</code><code class="fi-sig">(user=Depends(get_current_user))</code></td><td>GET /auth/me. Returns the signed-in user&#x27;s id, email and creation date.</td></tr>
 <tr><td><code class="fi-name">delete_me</code><code class="fi-sig">(body, user=Depends(get_current_user), db=Depends(get_db))</code></td><td>DELETE /auth/me. After re-checking the password (403 if wrong) deletes the user&#x27;s alerts, flows, rules, tokens, invites, agents and the user itself, then clears the cookie.</td></tr>
 <tr><td><code class="fi-name">create_invite</code><code class="fi-sig">(user=Depends(get_current_user), db=Depends(get_db))</code></td><td>POST /auth/invites. Creates a single-use cti_ invite code valid 7 days (stored hashed) and returns it with a ready-made invite link.</td></tr>
@@ -39,8 +40,11 @@
 <h3 class="fi-mod" id="fi-console-app-api-deps-py"><code>console/app/api/deps.py</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
 <tr><td><code class="fi-name">_unauthorized</code><code class="fi-sig">(detail)</code></td><td>Builds a 401 error with the WWW-Authenticate: Bearer header.</td></tr>
-<tr><td><code class="fi-name">get_current_user</code><code class="fi-sig">(request, creds=Depends(_bearer), db=Depends(get_db))</code></td><td>Dependency that identifies the user from a Bearer JWT or the session cookie. Cookie requests that change data must carry X-CyberTron-CSRF: 1, otherwise 403 csrf.</td></tr>
-<tr><td><code class="fi-name">get_current_agent</code><code class="fi-sig">(creds=Depends(_bearer), db=Depends(get_db))</code></td><td>Dependency that identifies an agent from its ctk_ Bearer key by comparing SHA-256 hashes; revoked or unknown keys get 401.</td></tr>
+<tr><td><code class="fi-name">session_cookie_name</code><code class="fi-sig">()</code></td><td>__Host-ct_session when PUBLIC_URL is https (browser-enforced Secure, Path=/, no Domain), else ct_session.</td></tr>
+<tr><td><code class="fi-name">request_token</code><code class="fi-sig">(request, creds)</code></td><td>Returns the presented user token (Bearer first, else the session cookie) and whether it came from the cookie.</td></tr>
+<tr><td><code class="fi-name">get_current_claims</code><code class="fi-sig">(request, creds=Depends(bearer), db=Depends(get_db), rds=Depends(get_redis))</code></td><td>Dependency that authenticates a user: Bearer JWT or session cookie (cookie changes need X-CyberTron-CSRF: 1, else 403 csrf), valid signature, existing user, matching token_version and a jti not on the Redis denylist; returns the user and the token claims.</td></tr>
+<tr><td><code class="fi-name">get_current_user</code><code class="fi-sig">(auth=Depends(get_current_claims))</code></td><td>Dependency returning only the user part of get_current_claims (used by almost every endpoint).</td></tr>
+<tr><td><code class="fi-name">get_current_agent</code><code class="fi-sig">(creds=Depends(bearer), db=Depends(get_db))</code></td><td>Dependency that identifies an agent from its ctk_ Bearer key by comparing SHA-256 hashes; revoked or unknown keys get 401.</td></tr>
 </tbody></table>
 <h3 class="fi-mod" id="fi-console-app-api-flows-py"><code>console/app/api/flows.py</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
@@ -52,7 +56,7 @@
 </tbody></table>
 <h3 class="fi-mod" id="fi-console-app-api-ingest-py"><code>console/app/api/ingest.py</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
-<tr><td><code class="fi-name">_accept</code><code class="fi-sig">(flows, agent, db, redis_client)</code></td><td>Shared ingest step: publishes the validated flows to the Redis stream (503 if Redis is down so the agent retries) and refreshes last_seen_at at most every 10 s.</td></tr>
+<tr><td><code class="fi-name">_accept</code><code class="fi-sig">(flows, agent, db, redis_client)</code></td><td>Shared ingest step: publishes the validated flows to the Redis stream (503 with Retry-After: 30 if Redis is down or full, so the agent retries) and refreshes last_seen_at at most every 10 s.</td></tr>
 <tr><td><code class="fi-name">ingest_one</code><code class="fi-sig">(flow, agent=Depends(get_current_agent), db=Depends(get_db), redis_client=Depends(get_re...)</code></td><td>POST /ingest. Accepts a single FlowRecord (202).</td></tr>
 <tr><td><code class="fi-name">ingest_batch</code><code class="fi-sig">(batch, agent=Depends(get_current_agent), db=Depends(get_db), redis_client=Depends(get_r...)</code></td><td>POST /ingest/batch. Accepts 1 to 2000 FlowRecords in one request (202).</td></tr>
 </tbody></table>
@@ -64,12 +68,13 @@
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
 <tr><td><code class="fi-name">rule_out</code><code class="fi-sig">(rule)</code></td><td>Converts a Rule row to the API shape (adds &#x27;global&#x27; = rule has no owner).</td></tr>
 <tr><td><code class="fi-name">_own_rule</code><code class="fi-sig">(db, user, rule_id)</code></td><td>Fetches a rule owned by the caller or raises 404 (global rules are read-only).</td></tr>
+<tr><td><code class="fi-name">_check_breadth</code><code class="fi-sig">(action, field, value)</code></td><td>Raises 422 rule_too_broad for an allow rule wider than one /24 (IPv4) or /64 (IPv6), a wildcard broader than one registrable domain, or any port.</td></tr>
 <tr><td><code class="fi-name">_own_agent_id</code><code class="fi-sig">(db, user, agent_id)</code></td><td>Checks that an agent id belongs to the caller, else 404.</td></tr>
 <tr><td><code class="fi-name">list_rules</code><code class="fi-sig">(user=Depends(get_current_user), db=Depends(get_db))</code></td><td>GET /rules. The caller&#x27;s rules plus the global rules, newest first.</td></tr>
-<tr><td><code class="fi-name">create_rule</code><code class="fi-sig">(body, user=Depends(get_current_user), db=Depends(get_db))</code></td><td>POST /rules. Saves a validated manual allow/deny rule (optionally for one device) and drops this process&#x27;s rule cache.</td></tr>
+<tr><td><code class="fi-name">create_rule</code><code class="fi-sig">(body, user=Depends(get_current_user), db=Depends(get_db))</code></td><td>POST /rules. Refuses an over-broad allow rule (422 rule_too_broad), checks a device scope belongs to the caller, saves the validated manual rule and drops this process&#x27;s rule cache.</td></tr>
 <tr><td><code class="fi-name">patch_rule</code><code class="fi-sig">(rule_id, body, user=Depends(get_current_user), db=Depends(get_db))</code></td><td>PATCH /rules/{id}. Turns one of the caller&#x27;s rules on or off.</td></tr>
 <tr><td><code class="fi-name">delete_rule</code><code class="fi-sig">(rule_id, user=Depends(get_current_user), db=Depends(get_db))</code></td><td>DELETE /rules/{id}. Deletes one of the caller&#x27;s rules.</td></tr>
-<tr><td><code class="fi-name">promote_alert</code><code class="fi-sig">(alert_id, body, user=Depends(get_current_user), db=Depends(get_db))</code></td><td>POST /alerts/{id}/promote: the feedback loop. Turns an alert into a rule (deny = &#x27;always warn me&#x27;, allow = &#x27;this is fine&#x27;), with default scope all devices for deny and this device for allow; 409 if the same enabled rule exists; marks the alert resolved or false_positive.</td></tr>
+<tr><td><code class="fi-name">promote_alert</code><code class="fi-sig">(alert_id, body, user=Depends(get_current_user), db=Depends(get_db))</code></td><td>POST /alerts/{id}/promote: the feedback loop. Turns an alert into a rule (deny = &#x27;always warn me&#x27;, allow = &#x27;this is fine&#x27;; an over-broad allow gives 422 rule_too_broad), default scope all devices for deny and this device for allow; 409 if the same enabled rule exists; marks the alert resolved or false_positive.</td></tr>
 </tbody></table>
 <h3 class="fi-mod" id="fi-console-app-api-stats-py"><code>console/app/api/stats.py</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
@@ -80,25 +85,37 @@
 <tr><td><code class="fi-name">_ms</code><code class="fi-sig">(dt)</code></td><td>Converts a datetime to milliseconds since 1970 (UTC).</td></tr>
 <tr><td><code class="fi-name">flow_row_to_record</code><code class="fi-sig">(flow)</code></td><td>Rebuilds a FlowRecord dictionary from a stored flows row, so the exact same feature vector can be computed again later.</td></tr>
 <tr><td><code class="fi-name">eligible_condition</code><code class="fi-sig">(since)</code></td><td>SQL condition for flows a baseline may learn from: received since a date and either benign/unknown or flagged only by the anomaly tier.</td></tr>
-<tr><td><code class="fi-name">build_pipeline</code><code class="fi-sig">()</code></td><td>Creates the per-device model: arcsinh transform followed by an IsolationForest of 100 trees (random_state 42).</td></tr>
+<tr><td><code class="fi-name">current_algo</code><code class="fi-sig">()</code></td><td>Name of the current baseline method (&#x27;m2&#x27;).</td></tr>
+<tr><td><code class="fi-name">build_pipeline</code><code class="fi-sig">()</code></td><td>Creates the per-device model (method M2): arcsinh, then StandardScaler, then MahalanobisNovelty (Ledoit-Wolf covariance), from cybertron_ml.baseline_models.</td></tr>
 <tr><td><code class="fi-name">features_of</code><code class="fi-sig">(records)</code></td><td>Turns FlowRecords into the 42-column feature matrix using the shared cybertron_ml code.</td></tr>
-<tr><td><code class="fi-name">fit_baseline</code><code class="fi-sig">(records, fpr)</code></td><td>Trains a device baseline and sets its threshold to the 1% quantile (BASELINE_FPR) of the training scores.</td></tr>
+<tr><td><code class="fi-name">service_of</code><code class="fi-sig">(record)</code></td><td>The service a stored flow belongs to: (protocol, lower of the two ports).</td></tr>
+<tr><td><code class="fi-name">services_of</code><code class="fi-sig">(records)</code></td><td>Sorted list of every distinct service in a set of flows (stored as the seen-services list).</td></tr>
+<tr><td><code class="fi-name">FittedBaseline</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Result of fit_baseline: model, threshold, seen services, sizes of the fit and validation parts, effective quantile.</td></tr>
+<tr><td><code class="fi-name">fit_baseline</code><code class="fi-sig">(records, fpr, val_fraction=0.2)</code></td><td>Fits the pipeline on the oldest 80% of the (oldest-first) training flows and sets the threshold to the q_eff = max(BASELINE_FPR, 1/n_val) quantile of the scores of the newest 20%; also returns the seen-services list of the whole window.</td></tr>
 <tr><td><code class="fi-name">dump_model</code><code class="fi-sig">(model)</code></td><td>Serialises a trained model to compressed joblib bytes for storage in Postgres.</td></tr>
 <tr><td><code class="fi-name">load_model</code><code class="fi-sig">(blob)</code></td><td>Deserialises a stored baseline model (trusted: produced by this console).</td></tr>
 <tr><td><code class="fi-name">feature_version</code><code class="fi-sig">()</code></td><td>The current feature-space version from cybertron_ml (&#x27;1&#x27;).</td></tr>
 <tr><td><code class="fi-name">baseline_view</code><code class="fi-sig">(row, min_flows)</code></td><td>Builds the &#x27;baseline&#x27; object of GET /agents: status, eligible flows, the 500 needed, progress 0..1, trained_at and version.</td></tr>
-<tr><td><code class="fi-name">TrainResult</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Small record of one training run: agent, number of flows, threshold, version, duration.</td></tr>
-<tr><td><code class="fi-name">needs_training</code><code class="fi-sig">(row, eligible, s, now)</code></td><td>Decides if an agent&#x27;s baseline is due: at least 500 eligible flows and (never trained, feature version changed, or older than 24 h).</td></tr>
-<tr><td><code class="fi-name">train_agent</code><code class="fi-sig">(sessions, agent_id, settings=None, now=None)</code></td><td>Reads the newest eligible flows (at most 20,000) of one agent, closes the session, trains, then writes the model, threshold, status=active and version+1.</td></tr>
+<tr><td><code class="fi-name">TrainResult</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Small record of one training run: agent, number of flows, threshold, version, duration, flows removed by the poisoning guard and number of seen services.</td></tr>
+<tr><td><code class="fi-name">needs_training</code><code class="fi-sig">(row, eligible, s, now)</code></td><td>Decides if an agent&#x27;s baseline is due: at least BASELINE_MIN_FLOWS eligible flows and (never trained, feature version or method changed, or older than 24 h).</td></tr>
+<tr><td><code class="fi-name">poisoned_mask</code><code class="fi-sig">(rows, flagged, margin_s)</code></td><td>The poisoning guard: marks every window flow whose address pair (either direction) had a rule- or ML-flagged flow within +-BASELINE_POISON_MARGIN_S (300 s) of its receive time.</td></tr>
+<tr><td><code class="fi-name">load_training_records</code><code class="fi-sig">(session, agent_id, s, now)</code></td><td>Reads the agent&#x27;s newest eligible flows (at most BASELINE_MAX_FLOWS), puts them oldest first, removes those caught by the poisoning guard and returns the records plus how many were removed.</td></tr>
+<tr><td><code class="fi-name">train_agent</code><code class="fi-sig">(sessions, agent_id, settings=None, now=None)</code></td><td>Loads the agent&#x27;s training window (newest 20,000 eligible flows, oldest first, after the poisoning guard), trains outside any database session, then stores model, threshold, seen services, algo m2, status active and version+1. Fewer than 10 usable flows: no training.</td></tr>
 <tr><td><code class="fi-name">run_baseline_cycle</code><code class="fi-sig">(sessions, settings=None, now=None)</code></td><td>Worker cycle: counts eligible flows per active agent, creates missing baseline rows, and (re)trains every baseline that is due; one failing device never stops the others.</td></tr>
 </tbody></table>
 <h3 class="fi-mod" id="fi-console-app-baseline_eval-py"><code>console/app/baseline_eval.py</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
-<tr><td><code class="fi-name">load_records</code><code class="fi-sig">(session, agent_id, days)</code></td><td>Loads an agent&#x27;s eligible flows of the last N days in time order.</td></tr>
+<tr><td><code class="fi-name">load_records</code><code class="fi-sig">(session, agent_id, days)</code></td><td>Loads an agent&#x27;s eligible flows of the last N days, ordered by flow start.</td></tr>
 <tr><td><code class="fi-name">_rate</code><code class="fi-sig">(flags)</code></td><td>Fraction of True values in a boolean array, rounded.</td></tr>
-<tr><td><code class="fi-name">evaluate</code><code class="fi-sig">(records, split=0.7, bundle=None, fpr=0.01)</code></td><td>Time-ordered split (default 70/30): trains a baseline on the first part and reports how many held-out flows it flags, next to the global anomaly model.</td></tr>
-<tr><td><code class="fi-name">summary</code><code class="fi-sig">(result)</code></td><td>Formats the evaluation as three plain-text lines.</td></tr>
-<tr><td><code class="fi-name">main</code><code class="fi-sig">(argv=None)</code></td><td>Command line: python -m app.baseline_eval --agent ID [--split] [--days]; prints JSON and the summary.</td></tr>
+<tr><td><code class="fi-name">Fold</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>One evaluation fold: train on hours [0, t0), test on [t0, t1).</td></tr>
+<tr><td><code class="fi-name">make_folds</code><code class="fi-sig">(hours_max, first, step)</code></td><td>Rolling-origin folds starting at --first hours, one every --step hours, while inside the data&#x27;s span.</td></tr>
+<tr><td><code class="fi-name">default_folds</code><code class="fi-sig">(hours_max, n=3)</code></td><td>Three folds over the second half of the data&#x27;s time span (so each trains on at least the first half).</td></tr>
+<tr><td><code class="fi-name">count_alerts</code><code class="fi-sig">(times_s, keys, flags, gate_flows=2, gate_s=300.0, window_s=900.0)</code></td><td>Replays flagged flows through the console&#x27;s anomaly alert rules (2 flagged flows of one source within 5 min open an alert; repeats within 15 min join it) and counts alerts.</td></tr>
+<tr><td><code class="fi-name">_score_window</code><code class="fi-sig">(train, test, fpr, val_fraction, gate)</code></td><td>Trains a baseline exactly like the worker on one training window and scores the test window: flag rate, shape-only and new-service parts, threshold, alerts per day, training time.</td></tr>
+<tr><td><code class="fi-name">_global</code><code class="fi-sig">(bundle, test)</code></td><td>Flag rate of the global anomaly model on the same test flows (None if no global model is loaded).</td></tr>
+<tr><td><code class="fi-name">evaluate</code><code class="fi-sig">(records, split=None, bundle=None, fpr=0.0025, val_fraction=0.2, folds=None, min_train=5...)</code></td><td>Evaluates the device baseline on time-ordered flows: rolling-origin folds by default (train on everything before each origin, test on the next window), or one --split; reports flag rate, shape part, new-service rate, threshold, alerts (with the gate) and the global model&#x27;s flag rate.</td></tr>
+<tr><td><code class="fi-name">summary</code><code class="fi-sig">(result)</code></td><td>Formats the evaluation as plain text: one line per fold plus pooled device-baseline and global-model lines (or the three lines of a single split).</td></tr>
+<tr><td><code class="fi-name">main</code><code class="fi-sig">(argv=None)</code></td><td>Command line: python -m app.baseline_eval --agent ID [--first H --step H | --split F] [--days N]; prints JSON and the summary.</td></tr>
 </tbody></table>
 <h3 class="fi-mod" id="fi-console-app-core-config-py"><code>console/app/core/config.py</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
@@ -113,11 +130,19 @@
 <tr><td><code class="fi-name">Base</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>SQLAlchemy base class every table model inherits from.</td></tr>
 <tr><td><code class="fi-name">get_engine</code><code class="fi-sig">()</code></td><td>Creates the database engine on first use (with pre-ping to survive dropped connections).</td></tr>
 <tr><td><code class="fi-name">get_sessionmaker</code><code class="fi-sig">()</code></td><td>Returns the session factory (creating the engine if needed).</td></tr>
-<tr><td><code class="fi-name">get_db</code><code class="fi-sig">()</code></td><td>FastAPI dependency giving each request its own database session, always closed afterwards.</td></tr>
+<tr><td><code class="fi-name">get_db</code><code class="fi-sig">()</code></td><td>FastAPI dependency giving each request its own database session; rolls it back explicitly on any exception and always closes it.</td></tr>
+</tbody></table>
+<h3 class="fi-mod" id="fi-console-app-core-passwords-py"><code>console/app/core/passwords.py</code></h3>
+<table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
+<tr><td><code class="fi-name">common_passwords</code><code class="fi-sig">()</code></td><td>Loads the bundled list of the 10,000 most common passwords (lower-cased) once per process.</td></tr>
+<tr><td><code class="fi-name">password_problem</code><code class="fi-sig">(password, email)</code></td><td>The password policy for new accounts: returns password_too_short (&lt; 10), password_too_long (&gt; 256), password_is_email or password_too_common, or None.</td></tr>
 </tbody></table>
 <h3 class="fi-mod" id="fi-console-app-core-ratelimit-py"><code>console/app/core/ratelimit.py</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
-<tr><td><code class="fi-name">client_ip</code><code class="fi-sig">(request)</code></td><td>The real client address: left-most X-Forwarded-For entry set by Caddy, else the TCP peer.</td></tr>
+<tr><td><code class="fi-name">_trusted_networks</code><code class="fi-sig">(spec)</code></td><td>Parses TRUSTED_PROXIES into network objects (cached; invalid entries are logged and ignored).</td></tr>
+<tr><td><code class="fi-name">_parse_ip</code><code class="fi-sig">(value)</code></td><td>Parses an address, reducing an IPv4-mapped IPv6 address to IPv4; None if invalid.</td></tr>
+<tr><td><code class="fi-name">_trusted</code><code class="fi-sig">(ip, nets)</code></td><td>True if an address lies in one of the trusted proxy networks.</td></tr>
+<tr><td><code class="fi-name">client_ip</code><code class="fi-sig">(request)</code></td><td>The client address used for rate limits: X-Forwarded-For is believed only when the direct peer is a trusted proxy; then the right-most untrusted hop is the client. Otherwise the socket address.</td></tr>
 <tr><td><code class="fi-name">_identity</code><code class="fi-sig">(value)</code></td><td>Hashes an identity (IP or email) so Redis keys never contain personal data.</td></tr>
 <tr><td><code class="fi-name">_window</code><code class="fi-sig">(window_s)</code></td><td>Index of the current fixed time window and the seconds until it ends (for Retry-After).</td></tr>
 <tr><td><code class="fi-name">_key</code><code class="fi-sig">(name, ident, idx)</code></td><td>Builds the Redis key rl:&lt;name&gt;:&lt;hashed identity&gt;:&lt;window index&gt;.</td></tr>
@@ -131,39 +156,109 @@
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
 <tr><td><code class="fi-name">hash_password</code><code class="fi-sig">(password)</code></td><td>Hashes a password with Argon2id (argon2-cffi defaults, random salt).</td></tr>
 <tr><td><code class="fi-name">verify_password</code><code class="fi-sig">(password, password_hash)</code></td><td>Checks a password against its Argon2 hash; any error counts as &#x27;wrong&#x27;.</td></tr>
-<tr><td><code class="fi-name">create_access_token</code><code class="fi-sig">(user_id)</code></td><td>Creates an HS256-signed JWT with the user id (sub), type &#x27;user&#x27;, issue time and expiry.</td></tr>
-<tr><td><code class="fi-name">decode_access_token</code><code class="fi-sig">(token)</code></td><td>Verifies a JWT&#x27;s signature and expiry and returns the user id, or None.</td></tr>
+<tr><td><code class="fi-name">TokenClaims</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>The verified parts of a user JWT: user id, jti, token_version and expiry.</td></tr>
+<tr><td><code class="fi-name">create_access_token</code><code class="fi-sig">(user_id, token_version=0)</code></td><td>Creates an HS256-signed JWT with the user id (sub), type &#x27;user&#x27;, a random jti, the user&#x27;s token_version (tv), issue time and expiry.</td></tr>
+<tr><td><code class="fi-name">decode_access_token</code><code class="fi-sig">(token)</code></td><td>Verifies a JWT&#x27;s signature and expiry, requires sub, exp, jti and tv, and returns its TokenClaims, or None. Revocation is checked by the caller.</td></tr>
 <tr><td><code class="fi-name">new_secret</code><code class="fi-sig">(prefix)</code></td><td>Generates a random secret with a prefix (cte_, ctk_): 32 random bytes in URL-safe base64.</td></tr>
 <tr><td><code class="fi-name">hash_secret</code><code class="fi-sig">(secret)</code></td><td>SHA-256 of a secret, in hex: what the database stores instead of the secret.</td></tr>
 </tbody></table>
+<h3 class="fi-mod" id="fi-console-app-core-sessions-py"><code>console/app/core/sessions.py</code></h3>
+<table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
+<tr><td><code class="fi-name">_key</code><code class="fi-sig">(jti)</code></td><td>Redis key revoked_jti:&lt;jti&gt; of a revoked token.</td></tr>
+<tr><td><code class="fi-name">revoke</code><code class="fi-sig">(client, claims)</code></td><td>Denylists one token&#x27;s jti in Redis until the token would expire; returns False if Redis is unavailable (logout is then cookie-only).</td></tr>
+<tr><td><code class="fi-name">is_revoked</code><code class="fi-sig">(client, jti)</code></td><td>True if the token&#x27;s jti is denylisted; fails open (False, with a warning) when Redis is unavailable.</td></tr>
+</tbody></table>
 <h3 class="fi-mod" id="fi-console-app-detection-baselines-py"><code>console/app/detection/baselines.py</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
-<tr><td><code class="fi-name">ActiveBaseline</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>A loaded, usable device baseline: agent, version, threshold and model.</td></tr>
+<tr><td><code class="fi-name">ActiveBaseline</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>A loaded, usable device baseline: agent, version, threshold, model, and (m2 only) its seen-services set and method name.</td></tr>
 <tr><td><code class="fi-name">BaselineCache</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Worker-side cache of device baselines; re-checks the database at most every 60 s and reloads the model only when its version changes.</td></tr>
 <tr><td><code class="fi-name">BaselineCache.__init__</code><code class="fi-sig">(ttl=60.0, clock=time.monotonic)</code></td><td>Sets the cache lifetime and clock.</td></tr>
 <tr><td><code class="fi-name">BaselineCache.invalidate</code><code class="fi-sig">(agent_id=None)</code></td><td>Forgets one agent&#x27;s (or every) cached baseline.</td></tr>
 <tr><td><code class="fi-name">BaselineCache.get</code><code class="fi-sig">(session, agent_id)</code></td><td>Returns the agent&#x27;s active baseline or None, using the cache when it is fresh.</td></tr>
-<tr><td><code class="fi-name">BaselineCache._load</code><code class="fi-sig">(session, agent_id, previous)</code></td><td>Reads the baseline row; returns None if not active, of another feature version, or unloadable (so the global model is used).</td></tr>
+<tr><td><code class="fi-name">BaselineCache._load</code><code class="fi-sig">(session, agent_id, previous)</code></td><td>Reads the baseline row; returns None if not active, of another feature version, or unloadable (so the global model is used). Loads the seen-services set of an m2 row.</td></tr>
+</tbody></table>
+<h3 class="fi-mod" id="fi-console-app-detection-behaviour-py"><code>console/app/detection/behaviour.py</code></h3>
+<table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
+<tr><td><code class="fi-name">BehaviourConfig</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>All behaviour-detector thresholds with their contract defaults (brute force, beaconing, DNS tunnel, exfiltration, flood, service probe, memory limits).</td></tr>
+<tr><td><code class="fi-name">BehaviourConfig.from_settings</code><code class="fi-sig">(settings=None)</code></td><td>Builds the configuration from the console settings (environment variables).</td></tr>
+<tr><td><code class="fi-name">parse_ports</code><code class="fi-sig">(value)</code></td><td>Comma-separated port list to a set of integers.</td></tr>
+<tr><td><code class="fi-name">parse_networks</code><code class="fi-sig">(value)</code></td><td>Comma-separated CIDR list (DETECT_LOCAL_NETWORKS) to network objects.</td></tr>
+<tr><td><code class="fi-name">is_local</code><code class="fi-sig">(ip, networks=())</code></td><td>True if an address is inside the home: DETECT_LOCAL_NETWORKS when set, else private/CGNAT/ULA ranges; loopback, link-local, multicast and broadcast always.</td></tr>
+<tr><td><code class="fi-name">registrable_domain</code><code class="fi-sig">(name)</code></td><td>The &#x27;owner&#x27; domain of a name: last two labels, or three under a two-label suffix such as co.uk.</td></tr>
+<tr><td><code class="fi-name">shannon_entropy</code><code class="fi-sig">(s)</code></td><td>Shannon entropy of a string in bits per character (how random it looks).</td></tr>
+<tr><td><code class="fi-name">fmt_duration</code><code class="fi-sig">(seconds)</code></td><td>Seconds to plain words (&#x27;2 min&#x27;, &#x27;45 s&#x27;).</td></tr>
+<tr><td><code class="fi-name">fmt_bytes</code><code class="fi-sig">(n)</code></td><td>Byte count to plain units (&#x27;52 MB&#x27;).</td></tr>
+<tr><td><code class="fi-name">_int</code><code class="fi-sig">(v)</code></td><td>Converts to int, or None.</td></tr>
+<tr><td><code class="fi-name">BoundedKeys</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Ordered key store with a maximum size: the least recently updated key is evicted first.</td></tr>
+<tr><td><code class="fi-name">BoundedKeys.__init__</code><code class="fi-sig">(max_keys)</code></td><td>Sets the maximum number of keys.</td></tr>
+<tr><td><code class="fi-name">BoundedKeys.__len__</code><code class="fi-sig">()</code></td><td>Number of keys.</td></tr>
+<tr><td><code class="fi-name">BoundedKeys.__contains__</code><code class="fi-sig">(key)</code></td><td>True if a key is present.</td></tr>
+<tr><td><code class="fi-name">BoundedKeys.peek</code><code class="fi-sig">(key)</code></td><td>Value of a key without refreshing it.</td></tr>
+<tr><td><code class="fi-name">BoundedKeys.touch</code><code class="fi-sig">(key, now, factory)</code></td><td>Returns a key&#x27;s value (creating it with a factory if new), marks it as most recent and evicts the oldest key if over the limit.</td></tr>
+<tr><td><code class="fi-name">BoundedKeys.gc</code><code class="fi-sig">(horizon)</code></td><td>Deletes keys not updated since a given time.</td></tr>
+<tr><td><code class="fi-name">BoundedKeys.items</code><code class="fi-sig">()</code></td><td>Iterates over the keys and values.</td></tr>
+<tr><td><code class="fi-name">_FlowView</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>The few flow fields the detectors use (addresses, ports, protocol, packets, payload bytes each way, names, duration).</td></tr>
+<tr><td><code class="fi-name">_FlowView.client_packets</code><code class="fi-sig">()</code></td><td>Client-to-server packets (half the total if the agent did not report directions).</td></tr>
+<tr><td><code class="fi-name">_FlowView.empty</code><code class="fi-sig">()</code></td><td>True if no payload went either way.</td></tr>
+<tr><td><code class="fi-name">_FlowView.half_open</code><code class="fi-sig">()</code></td><td>True for an empty TCP flow of at most 4 packets: a handshake that never completed.</td></tr>
+<tr><td><code class="fi-name">_FlowView.two_way_payload</code><code class="fi-sig">()</code></td><td>True if both sides sent data (the server answered).</td></tr>
+<tr><td><code class="fi-name">_duration_s</code><code class="fi-sig">(flow)</code></td><td>Flow duration in seconds, from duration_ms or the start/end times.</td></tr>
+<tr><td><code class="fi-name">_view</code><code class="fi-sig">(agent_id, flow)</code></td><td>Builds a _FlowView from a flow dictionary (None if the essentials are missing).</td></tr>
+<tr><td><code class="fi-name">_Detector</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Common base of the detectors: configuration, bounded key store, events per key and periodic clean-up.</td></tr>
+<tr><td><code class="fi-name">_Detector.__init__</code><code class="fi-sig">(cfg, max_events=None)</code></td><td>Creates the bounded key store and sets the per-key event limit.</td></tr>
+<tr><td><code class="fi-name">_Detector._maybe_gc</code><code class="fi-sig">(now)</code></td><td>At most once per window, forgets keys that have been idle longer than the window.</td></tr>
+<tr><td><code class="fi-name">LoginProfile</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>What a failed-login session of one protocol family looks like: client packets for one attempt, packets per extra attempt, attempts allowed per connection, size of a real working session.</td></tr>
+<tr><td><code class="fi-name">LoginProfile.attempts</code><code class="fi-sig">(client_packets)</code></td><td>Estimated attempts in one session: 1 + extra client packets / packets per attempt, capped.</td></tr>
+<tr><td><code class="fi-name">BruteForceDetector</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Password guessing: estimated login attempts from one source to one login port of one target within 120 s.</td></tr>
+<tr><td><code class="fi-name">BruteForceDetector.__init__</code><code class="fi-sig">(cfg)</code></td><td>Sets the window and the generic profile for login ports without a built-in one.</td></tr>
+<tr><td><code class="fi-name">BruteForceDetector.profile</code><code class="fi-sig">(port)</code></td><td>The login profile of a port (SSH, text protocols, TLS text protocols, one-credential protocols, or generic).</td></tr>
+<tr><td><code class="fi-name">BruteForceDetector.session_attempts</code><code class="fi-sig">(f)</code></td><td>Estimated login attempts in one flow: 0 unless TCP to a login port with payload both ways and login-sized; extra attempts must be &#x27;paid&#x27; with 1 s of duration each.</td></tr>
+<tr><td><code class="fi-name">BruteForceDetector.observe</code><code class="fi-sig">(f, now)</code></td><td>Adds the flow&#x27;s attempts to its (source, target, port) window; suspicious at &gt;= 10 attempts over &gt;= 3 connections in 120 s, malicious at &gt;= 50.</td></tr>
+<tr><td><code class="fi-name">BeaconDetector</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Beaconing: clockwork-regular new connections from one source to one (destination, port, protocol).</td></tr>
+<tr><td><code class="fi-name">BeaconDetector.__init__</code><code class="fi-sig">(cfg)</code></td><td>Sets the window (2 h) and the per-key event limit.</td></tr>
+<tr><td><code class="fi-name">BeaconDetector._excluded</code><code class="fi-sig">(f)</code></td><td>True for naturally periodic traffic: NTP, mDNS, SSDP, DHCP, NetBIOS, LLMNR, multicast/broadcast, and DNS to a local or well-known public resolver.</td></tr>
+<tr><td><code class="fi-name">BeaconDetector._event_time</code><code class="fi-sig">(flow, now)</code></td><td>Time used for spacing: the agent&#x27;s flow start if it lies within 300 s before receipt, else the receive time.</td></tr>
+<tr><td><code class="fi-name">BeaconDetector.observe</code><code class="fi-sig">(f, flow, now)</code></td><td>Ignores re-exports of the same connection (same source port); with &gt;= 6 connections over &gt;= 3 min, gaps with coefficient of variation &lt;= 0.25 and median &lt;= 15 min give suspicious (malicious at &gt;= 20 with CV &lt;= 0.10).</td></tr>
+<tr><td><code class="fi-name">_NameStats</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Distinct sub-names seen under one domain, with time, label length and entropy.</td></tr>
+<tr><td><code class="fi-name">DnsTunnelDetector</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>DNS tunnelling: many, or long random-looking, names under one registrable domain from one source.</td></tr>
+<tr><td><code class="fi-name">DnsTunnelDetector.__init__</code><code class="fi-sig">(cfg)</code></td><td>Sets the window (120 s) and the per-key name limit.</td></tr>
+<tr><td><code class="fi-name">DnsTunnelDetector.is_dns</code><code class="fi-sig">(f)</code></td><td>True for port 53 either way or an nDPI DNS application.</td></tr>
+<tr><td><code class="fi-name">DnsTunnelDetector.observe</code><code class="fi-sig">(f, now)</code></td><td>Counts distinct sub-names per (source, domain) in 120 s: &gt;= 30, or &gt;= 10 with average leftmost label &gt;= 25 characters and entropy &gt;= 3.5 bits, is suspicious; &gt;= 100, or both, malicious.</td></tr>
+<tr><td><code class="fi-name">ExfilDetector</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Exfiltration: a large one-way upload from one source to one outside address, to a new destination by default.</td></tr>
+<tr><td><code class="fi-name">ExfilDetector.__init__</code><code class="fi-sig">(cfg)</code></td><td>Sets the window (10 min) split into 20 buckets, and the stores of familiar destinations and flagged uploads.</td></tr>
+<tr><td><code class="fi-name">ExfilDetector._seen</code><code class="fi-sig">(f, now)</code></td><td>Records contact with a destination and returns when the current contact streak began (silent more than 24 h = new again).</td></tr>
+<tr><td><code class="fi-name">ExfilDetector.observe</code><code class="fi-sig">(f, now)</code></td><td>Sums uploaded and downloaded bytes per (source, destination) over 10 min; &gt;= 50 MB up with up/down &gt;= 10 to a destination not contacted in the 24 h before is suspicious, &gt;= 200 MB malicious.</td></tr>
+<tr><td><code class="fi-name">FloodDetector</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Floods: many new connections, or many half-open ones, from one source to one service.</td></tr>
+<tr><td><code class="fi-name">FloodDetector.__init__</code><code class="fi-sig">(cfg)</code></td><td>Sets the window (30 s) and one bucket per second.</td></tr>
+<tr><td><code class="fi-name">FloodDetector.observe</code><code class="fi-sig">(f, now)</code></td><td>Per (source, destination, port, protocol) in 30 s: &gt;= 200 connections (&#x27;Connection flood&#x27;) or &gt;= 100 half-open ones (&#x27;SYN flood&#x27;) is suspicious, &gt;= 1000 malicious; DNS and periodic local services ignored.</td></tr>
+<tr><td><code class="fi-name">ServiceProbeDetector</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Small version scans below the 20-port scan threshold: a few ports probed with tiny or refused exchanges.</td></tr>
+<tr><td><code class="fi-name">ServiceProbeDetector.__init__</code><code class="fi-sig">(cfg)</code></td><td>Sets the window (60 s).</td></tr>
+<tr><td><code class="fi-name">ServiceProbeDetector.observe</code><code class="fi-sig">(f, now)</code></td><td>Per (source, target) over TCP in 60 s: &gt;= 6 ports where every flow was tiny and &gt;= 3 of them half-open gives a suspicious port_scan verdict.</td></tr>
+<tr><td><code class="fi-name">BehaviourDetectors</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>All six behaviour detectors; returns the strongest hit for a flow.</td></tr>
+<tr><td><code class="fi-name">BehaviourDetectors.__init__</code><code class="fi-sig">(config=None, clock=time.time)</code></td><td>Creates the six detectors from the configuration (default: the console settings) and the clock.</td></tr>
+<tr><td><code class="fi-name">BehaviourDetectors.detectors</code><code class="fi-sig">()</code></td><td>The six detectors as a tuple.</td></tr>
+<tr><td><code class="fi-name">BehaviourDetectors.observe</code><code class="fi-sig">(agent_id, flow, now=None)</code></td><td>Feeds one flow to every detector at receive time and returns the strongest verdict (malicious over suspicious), or None.</td></tr>
 </tbody></table>
 <h3 class="fi-mod" id="fi-console-app-detection-engine-py"><code>console/app/detection/engine.py</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
-<tr><td><code class="fi-name">Verdict</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>The engine&#x27;s answer for one flow: verdict, confidence, reason, tier, whether to alert, aggregation key and alert kind.</td></tr>
+<tr><td><code class="fi-name">service_label</code><code class="fi-sig">(service)</code></td><td>Plain words for a service: (6, 3306) becomes &#x27;TCP port 3306&#x27;; ICMP, ICMPv6 or &#x27;IP protocol N&#x27; otherwise.</td></tr>
+<tr><td><code class="fi-name">_service_of</code><code class="fi-sig">(flow)</code></td><td>The service of a flow dictionary: (protocol, lower of the two ports), or None.</td></tr>
 <tr><td><code class="fi-name">_CompiledRule</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>A rule prepared for fast matching (CIDR networks pre-parsed).</td></tr>
 <tr><td><code class="fi-name">_CompiledRule.applies_to</code><code class="fi-sig">(agent_id)</code></td><td>True if the rule covers this device (rule for all devices, or for exactly this agent).</td></tr>
 <tr><td><code class="fi-name">_CompiledRule.matches</code><code class="fi-sig">(flow)</code></td><td>Tests one flow: port equality, IP equality or CIDR membership, or host name equality / *.domain suffix match.</td></tr>
 <tr><td><code class="fi-name">_compile</code><code class="fi-sig">(rule)</code></td><td>Converts a Rule row into a _CompiledRule.</td></tr>
 <tr><td><code class="fi-name">invalidate_rule_caches</code><code class="fi-sig">(user_id=None)</code></td><td>Drops cached rules in every engine of the current process (the worker, a separate process, refreshes within 30 s).</td></tr>
-<tr><td><code class="fi-name">RuleTier</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Tier 1a: user and global allow/deny rules, cached per user for 30 s.</td></tr>
+<tr><td><code class="fi-name">RuleTier</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Tier 1a: user and global allow/deny rules, cached per user for 30 s. Deny beats allow.</td></tr>
 <tr><td><code class="fi-name">RuleTier.__init__</code><code class="fi-sig">(ttl=30.0, clock=time.monotonic)</code></td><td>Sets the cache lifetime and registers the tier for cache invalidation.</td></tr>
 <tr><td><code class="fi-name">RuleTier.invalidate</code><code class="fi-sig">(user_id=None)</code></td><td>Forgets cached rules for one user or everyone.</td></tr>
-<tr><td><code class="fi-name">RuleTier._rules_for</code><code class="fi-sig">(session, user_id)</code></td><td>Returns the user&#x27;s and the global enabled rules, from cache or from the database.</td></tr>
-<tr><td><code class="fi-name">RuleTier.evaluate</code><code class="fi-sig">(session, user_id, flow, agent_id=None)</code></td><td>Finds the first matching rule in the order user allow, user deny, global allow, global deny; allow gives benign (no alert), deny gives malicious with kind flagged_by_rule.</td></tr>
-<tr><td><code class="fi-name">PortScanDetector</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Tier 1b: sliding-window scan heuristics kept in memory per agent.</td></tr>
-<tr><td><code class="fi-name">PortScanDetector.__init__</code><code class="fi-sig">(threshold=20, window_s=60.0, cooldown_s=300.0)</code></td><td>Sets threshold (20), window (60 s) and alert cooldown (300 s).</td></tr>
-<tr><td><code class="fi-name">PortScanDetector._touch</code><code class="fi-sig">(windows, key, item, ts, horizon)</code></td><td>Records an item (port or host) with its time in an ordered window, drops entries older than the window and returns how many distinct items remain.</td></tr>
+<tr><td><code class="fi-name">RuleTier._rules_for</code><code class="fi-sig">(session, user_id)</code></td><td>Returns the user&#x27;s and the global enabled rules, from cache or from the database; an over-broad allow rule stored before the breadth check is ignored (logged).</td></tr>
+<tr><td><code class="fi-name">RuleTier.evaluate</code><code class="fi-sig">(session, user_id, flow, agent_id=None)</code></td><td>Finds the first matching rule in the order user deny, global deny, user allow, global allow. Deny gives a final malicious verdict (kind flagged_by_rule); allow gives only a marker (allowed=True): the flow is still scored but never alerts.</td></tr>
+<tr><td><code class="fi-name">PortScanDetector</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Tier 1b scan heuristics: sliding windows per agent kept in memory, timed by the console&#x27;s receive time, with a bounded number of keys.</td></tr>
+<tr><td><code class="fi-name">PortScanDetector.__init__</code><code class="fi-sig">(threshold=20, window_s=60.0, cooldown_s=300.0, clock=time.time, max_keys=20000)</code></td><td>Sets threshold (20), window (60 s), alert cooldown (300 s), the clock and the maximum number of windows (20,000).</td></tr>
+<tr><td><code class="fi-name">PortScanDetector._touch</code><code class="fi-sig">(windows, key, item, ts, horizon)</code></td><td>Records an item (port or host) with its time in an ordered window (evicting the oldest window when there are too many), drops entries older than the window and returns how many distinct items remain.</td></tr>
 <tr><td><code class="fi-name">PortScanDetector._gc</code><code class="fi-sig">(ts)</code></td><td>At most once per window, deletes empty or stale windows and old cooldown entries to bound memory.</td></tr>
-<tr><td><code class="fi-name">PortScanDetector._verdict</code><code class="fi-sig">(agent_id, src, kind, ts, reason)</code></td><td>Builds the suspicious verdict (confidence 0.8 vertical, 0.7 horizontal) and decides if an alert is allowed by the cooldown.</td></tr>
-<tr><td><code class="fi-name">PortScanDetector.observe</code><code class="fi-sig">(agent_id, flow)</code></td><td>Feeds one TCP/UDP flow: vertical check (more than 20 ports on one host in 60 s), then horizontal check (same port on more than 20 hosts, probe-sized flows only, infrastructure ports ignored).</td></tr>
+<tr><td><code class="fi-name">PortScanDetector._verdict</code><code class="fi-sig">(agent_id, src, kind, ts, reason)</code></td><td>Builds the suspicious verdict (confidence 0.8 vertical, 0.7 horizontal) with its alert group (the scanning source) and decides if an alert is allowed by the cooldown.</td></tr>
+<tr><td><code class="fi-name">PortScanDetector.observe</code><code class="fi-sig">(agent_id, flow, now=None)</code></td><td>Feeds one TCP/UDP flow at receive time: vertical check (more than 20 ports on one host in 60 s), then horizontal check (same port on more than 20 hosts, probe-sized flows only, infrastructure ports ignored).</td></tr>
 <tr><td><code class="fi-name">ModelTiers</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Tiers 2 and 3 run on a whole batch at once.</td></tr>
 <tr><td><code class="fi-name">ModelTiers.__init__</code><code class="fi-sig">(bundle)</code></td><td>Keeps the loaded model bundle.</td></tr>
 <tr><td><code class="fi-name">ModelTiers.enabled</code><code class="fi-sig">()</code></td><td>True if at least one global model is loaded.</td></tr>
@@ -171,14 +266,23 @@
 <tr><td><code class="fi-name">ModelTiers._proba</code><code class="fi-sig">(X)</code></td><td>Runs the classifier&#x27;s predict_proba and checks the output shape; a failure is logged and disables Tier 2 for that batch.</td></tr>
 <tr><td><code class="fi-name">ModelTiers._baseline_scores</code><code class="fi-sig">(baseline, X)</code></td><td>Scores the batch with the device&#x27;s own baseline; None on failure (falls back to the global model).</td></tr>
 <tr><td><code class="fi-name">ModelTiers._anomaly_scores</code><code class="fi-sig">(X)</code></td><td>Scores the batch with the global IsolationForest; None on failure.</td></tr>
-<tr><td><code class="fi-name">ModelTiers.predict</code><code class="fi-sig">(flows, baseline=None)</code></td><td>The Tier 2 then Tier 3 cascade for each flow: attack class with p &gt;= 0.8 is malicious, &gt;= 0.5 suspicious; else an anomaly score below threshold is suspicious; else benign with p(BENIGN).</td></tr>
-<tr><td><code class="fi-name">AlertAggregator</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Alert de-duplication: one alert per (agent, source, destination, tier, family) per 5 min; anomaly alerts one per (agent, source) per 15 min.</td></tr>
-<tr><td><code class="fi-name">AlertAggregator.__init__</code><code class="fi-sig">(window_s=300.0, anomaly_window_s=900.0)</code></td><td>Sets the two windows (300 s and 900 s).</td></tr>
-<tr><td><code class="fi-name">AlertAggregator._gc</code><code class="fi-sig">(ts)</code></td><td>Periodically forgets keys older than the longest window.</td></tr>
-<tr><td><code class="fi-name">AlertAggregator.admit</code><code class="fi-sig">(agent_id, flow, verdict)</code></td><td>Says whether this verdict may raise an alert now (and remembers it), using the flow&#x27;s own start time as the clock.</td></tr>
-<tr><td><code class="fi-name">DetectionEngine</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>The whole detection engine: rules, scan detector, model tiers, baselines and aggregator.</td></tr>
-<tr><td><code class="fi-name">DetectionEngine.__init__</code><code class="fi-sig">(model_dir=None, rule_ttl=30.0, scan_detector=None, models=None, alert_window_s=300.0, b...)</code></td><td>Creates the tiers and loads models from MODEL_DIR (unless a bundle is passed in).</td></tr>
-<tr><td><code class="fi-name">DetectionEngine.score_batch</code><code class="fi-sig">(session, user_id, agent_id, flows, aggregate=True)</code></td><td>Scores a batch: Tier 1 per flow; the undecided flows go to Tiers 2/3 in one vectorised call with the device baseline; then alert aggregation.</td></tr>
+<tr><td><code class="fi-name">ModelTiers.predict</code><code class="fi-sig">(flows, baseline=None)</code></td><td>The Tier 2 then Tier 3 cascade for each flow: attack class with p &gt;= 0.8 is malicious, &gt;= 0.5 suspicious; else an anomaly score below threshold, or (with an m2 device baseline) a never-seen service, is suspicious; else benign with p(BENIGN).</td></tr>
+<tr><td><code class="fi-name">_AlertSlot</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>State of one open alert: time of the latest occurrence, its window and the alert row id.</td></tr>
+<tr><td><code class="fi-name">AlertAggregator</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Alert aggregation v2: one alert per ongoing activity, repeats counted as occurrences; a different kind always gets its own alert; anomaly alerts need 2 flagged flows within 5 min to open.</td></tr>
+<tr><td><code class="fi-name">AlertAggregator.__init__</code><code class="fi-sig">(window_s=300.0, anomaly_window_s=900.0, max_keys=100000, clock=time.time, anomaly_gate_...)</code></td><td>Sets the default window (300 s), the anomaly window (900 s), the key limit, the clock and the anomaly gate (2 flows in 300 s).</td></tr>
+<tr><td><code class="fi-name">AlertAggregator.__len__</code><code class="fi-sig">()</code></td><td>Number of open alert slots.</td></tr>
+<tr><td><code class="fi-name">AlertAggregator.key_for</code><code class="fi-sig">(agent_id, flow, v)</code></td><td>The aggregation key: (agent, tier, kind, group) for detectors with a group, (agent, source, tier, kind) for the anomaly tier, else (agent, source, destination, tier, kind, key).</td></tr>
+<tr><td><code class="fi-name">AlertAggregator.window_for</code><code class="fi-sig">(v)</code></td><td>The quiet period for a verdict: the detector&#x27;s own cooldown, else 900 s for anomaly and 300 s otherwise.</td></tr>
+<tr><td><code class="fi-name">AlertAggregator._gc</code><code class="fi-sig">(now)</code></td><td>Periodically forgets alert slots whose window has passed and gate entries that went quiet.</td></tr>
+<tr><td><code class="fi-name">AlertAggregator._gate_passes</code><code class="fi-sig">(k, ts)</code></td><td>Records one flagged anomaly flow of a key; True once 2 of them fall within 300 s.</td></tr>
+<tr><td><code class="fi-name">AlertAggregator.admit_status</code><code class="fi-sig">(agent_id, flow, verdict, now=None)</code></td><td>Returns &#x27;repeat&#x27; if the key&#x27;s alert is still open (sliding window, measured from the previous occurrence), &#x27;gated&#x27; for an anomaly below the gate, else &#x27;new&#x27; (and opens a slot).</td></tr>
+<tr><td><code class="fi-name">AlertAggregator.admit</code><code class="fi-sig">(agent_id, flow, verdict, now=None)</code></td><td>True if admit_status says &#x27;new&#x27; (a new alert should be raised).</td></tr>
+<tr><td><code class="fi-name">AlertAggregator.bind</code><code class="fi-sig">(key, alert_id)</code></td><td>Remembers which alert row holds the occurrences of a key.</td></tr>
+<tr><td><code class="fi-name">AlertAggregator.alert_id</code><code class="fi-sig">(key)</code></td><td>The alert row id bound to a key, if any.</td></tr>
+<tr><td><code class="fi-name">_stronger</code><code class="fi-sig">(b, v)</code></td><td>True if a behaviour verdict should replace the cascade&#x27;s verdict: higher, or equally strong but over an ML/anomaly verdict. Never downgrades.</td></tr>
+<tr><td><code class="fi-name">DetectionEngine</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>The whole detection engine: rules, scan heuristics, behaviour detectors, model tiers, device baselines and the alert aggregator, all timed by one clock (receive time).</td></tr>
+<tr><td><code class="fi-name">DetectionEngine.__init__</code><code class="fi-sig">(model_dir=None, rule_ttl=30.0, scan_detector=None, models=None, alert_window_s=300.0, b...)</code></td><td>Creates the tiers (rules, scan heuristics, behaviour detectors, model tiers, baseline cache, aggregator with the anomaly gate) and loads models from MODEL_DIR unless a bundle is passed in.</td></tr>
+<tr><td><code class="fi-name">DetectionEngine.score_batch</code><code class="fi-sig">(session, user_id, agent_id, flows, aggregate=True)</code></td><td>Scores a batch at one receive time: deny rule, then scan heuristics, then Tiers 2/3 for undecided flows in one call; behaviour detectors watch every flow and replace a weaker verdict; allow-marked flows never alert; then alert aggregation v2 (new / repeat / gated).</td></tr>
 <tr><td><code class="fi-name">DetectionEngine.score</code><code class="fi-sig">(session, user_id, agent_id, flow)</code></td><td>Scores one flow without alert aggregation (used by tests and tools).</td></tr>
 </tbody></table>
 <h3 class="fi-mod" id="fi-console-app-detection-models-py"><code>console/app/detection/models.py</code></h3>
@@ -188,11 +292,16 @@
 <tr><td><code class="fi-name">ModelBundle.info</code><code class="fi-sig">()</code></td><td>The JSON payload of GET /model.</td></tr>
 <tr><td><code class="fi-name">_fail</code><code class="fi-sig">(bundle, msg)</code></td><td>Logs a model-loading problem and records it in the bundle.</td></tr>
 <tr><td><code class="fi-name">_float_threshold</code><code class="fi-sig">(thresholds, name)</code></td><td>Reads one threshold from the card as a finite number, else None.</td></tr>
+<tr><td><code class="fi-name">sha256_file</code><code class="fi-sig">(path)</code></td><td>SHA-256 of a file, read in 1 MB chunks.</td></tr>
 <tr><td><code class="fi-name">_load_joblib</code><code class="fi-sig">(path)</code></td><td>Loads a joblib artifact from disk.</td></tr>
 <tr><td><code class="fi-name">_check_classifier</code><code class="fi-sig">(bundle, clf, n_features)</code></td><td>Validates the classifier: has predict_proba, expects 42 features, has as many classes as the card, and (for string labels) in the same order.</td></tr>
-<tr><td><code class="fi-name">load_models</code><code class="fi-sig">(model_dir)</code></td><td>Loads and validates the model directory; never raises, so a bad model can only turn the console into rules-only mode.</td></tr>
+<tr><td><code class="fi-name">load_models</code><code class="fi-sig">(model_dir)</code></td><td>Loads and validates the model directory; first records the sha256 of every artifact file (logged, shown in GET /model) before anything is unpickled. Never raises, so a bad model can only turn the console into rules-only mode.</td></tr>
 <tr><td><code class="fi-name">_load</code><code class="fi-sig">(bundle, base)</code></td><td>The detailed loading steps: feature version and list must match, thresholds read, then classifier and anomaly model loaded and checked independently.</td></tr>
 <tr><td><code class="fi-name">get_model_bundle</code><code class="fi-sig">()</code></td><td>The process-wide model bundle, loaded once.</td></tr>
+</tbody></table>
+<h3 class="fi-mod" id="fi-console-app-detection-verdict-py"><code>console/app/detection/verdict.py</code></h3>
+<table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
+<tr><td><code class="fi-name">Verdict</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>The engine&#x27;s answer for one flow: verdict, confidence, reason, tier, plus alert metadata (alert, key, kind, allowed, group, cooldown, aggregation key, repeat).</td></tr>
 </tbody></table>
 <h3 class="fi-mod" id="fi-console-app-ingest-stream-py"><code>console/app/ingest/stream.py</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
@@ -203,6 +312,9 @@
 <h3 class="fi-mod" id="fi-console-app-main-py"><code>console/app/main.py</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
 <tr><td><code class="fi-name">_dist_file</code><code class="fi-sig">(name)</code></td><td>Path of a file in the agent download folder, or 404 if missing.</td></tr>
+<tr><td><code class="fi-name">_json_safe</code><code class="fi-sig">(value)</code></td><td>Turns NaN/Infinity inside validation-error details into strings so the 422 answer is valid JSON.</td></tr>
+<tr><td><code class="fi-name">_validation_error</code><code class="fi-sig">(_request, exc)</code></td><td>422 handler for request validation errors, using _json_safe.</td></tr>
+<tr><td><code class="fi-name">_data_error</code><code class="fi-sig">(_request, exc)</code></td><td>Last line of defence: a value the database refuses (DataError) becomes 422 invalid_input instead of 500; the SQL is logged, never returned.</td></tr>
 <tr><td><code class="fi-name">_lifespan</code><code class="fi-sig">(_app)</code></td><td>Startup hook: loads the models once so GET /model is ready.</td></tr>
 <tr><td><code class="fi-name">create_app</code><code class="fi-sig">()</code></td><td>Builds the FastAPI app: validates settings, mounts /api/v1, /install.sh and the agent tarball download.</td></tr>
 </tbody></table>
@@ -223,7 +335,7 @@
 </tbody></table>
 <h3 class="fi-mod" id="fi-console-app-models-baseline-py"><code>console/app/models/baseline.py</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
-<tr><td><code class="fi-name">DeviceBaseline</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Table device_baselines: one per agent; status, counts, threshold, model bytes, version.</td></tr>
+<tr><td><code class="fi-name">DeviceBaseline</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Table device_baselines: one per agent; status, counts, threshold, model bytes, version, method (algo) and seen services.</td></tr>
 </tbody></table>
 <h3 class="fi-mod" id="fi-console-app-models-flow-py"><code>console/app/models/flow.py</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
@@ -246,7 +358,16 @@
 </tbody></table>
 <h3 class="fi-mod" id="fi-console-app-schemas-py"><code>console/app/schemas.py</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
-<tr><td><code class="fi-name">Credentials</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Request body with email and password; the email is trimmed, lower-cased and checked loosely.</td></tr>
+<tr><td><code class="fi-name">_is_emoji_char</code><code class="fi-sig">(ch)</code></td><td>Coarse emoji test: Unicode &#x27;Symbol, other&#x27; or a skin-tone modifier.</td></tr>
+<tr><td><code class="fi-name">_emoji_joiner</code><code class="fi-sig">(v, i)</code></td><td>True if a zero-width joiner sits between two emoji (allowed, so family/profession emoji keep working).</td></tr>
+<tr><td><code class="fi-name">_unsafe_positions</code><code class="fi-sig">(v)</code></td><td>Positions of unsafe characters: Unicode categories Cc, Cf, Zl, Zp, except an emoji joiner.</td></tr>
+<tr><td><code class="fi-name">has_unsafe</code><code class="fi-sig">(v)</code></td><td>True if a string contains an unsafe character.</td></tr>
+<tr><td><code class="fi-name">reject_nul</code><code class="fi-sig">(v)</code></td><td>Refuses a string containing NUL (Postgres text cannot store it).</td></tr>
+<tr><td><code class="fi-name">reject_unsafe</code><code class="fi-sig">(v)</code></td><td>For text a person chooses (device name, rule reason, email, invite code): NFC-normalises, then refuses control, bidi, invisible and line-separator characters (422).</td></tr>
+<tr><td><code class="fi-name">strip_unsafe</code><code class="fi-sig">(v)</code></td><td>For text a device reports (hostname, OS, server and app names): refuses NUL, silently removes the other unsafe characters.</td></tr>
+<tr><td><code class="fi-name">_empty_to_none</code><code class="fi-sig">(v)</code></td><td>An empty string after cleaning counts as &#x27;not sent&#x27;.</td></tr>
+<tr><td><code class="fi-name">_machine_str</code><code class="fi-sig">(max_length)</code></td><td>Builds the type of a machine-reported string: maximum length, unsafe characters stripped, empty = absent.</td></tr>
+<tr><td><code class="fi-name">Credentials</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Request body with email and password; the email must be safe text (no control or invisible characters), is trimmed, lower-cased and checked loosely.</td></tr>
 <tr><td><code class="fi-name">Credentials._normalise_email</code><code class="fi-sig">(v)</code></td><td>Trims and lower-cases the email and checks it looks like x@y.</td></tr>
 <tr><td><code class="fi-name">RegisterRequest</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Sign-up body: email, password and optional invite code (the password policy is checked in the endpoint).</td></tr>
 <tr><td><code class="fi-name">RegistrationOut</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>{open: bool} for GET /auth/registration.</td></tr>
@@ -257,22 +378,28 @@
 <tr><td><code class="fi-name">UserOut</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Public view of a user: id, email, created_at.</td></tr>
 <tr><td><code class="fi-name">TokenOut</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Login response: the JWT and token_type &#x27;bearer&#x27;.</td></tr>
 <tr><td><code class="fi-name">EnrollmentTokenOut</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Response with the enrollment token, expiry and install command.</td></tr>
-<tr><td><code class="fi-name">EnrollRequest</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Agent enrollment body: token, display name, optional hostname, OS and version.</td></tr>
+<tr><td><code class="fi-name">EnrollRequest</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Agent enrollment body: token (NUL refused), display name (control, bidi and invisible characters refused, not blank), optional hostname, OS and version (such characters stripped).</td></tr>
+<tr><td><code class="fi-name">EnrollRequest._name_not_blank</code><code class="fi-sig">(v)</code></td><td>Refuses a device name made only of spaces.</td></tr>
 <tr><td><code class="fi-name">EnrollResponse</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Enrollment answer: agent id, API key (shown once) and ingest URL.</td></tr>
 <tr><td><code class="fi-name">BaselineOut</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Baseline status object inside each agent of GET /agents.</td></tr>
 <tr><td><code class="fi-name">AgentOut</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>One agent as returned by GET /agents.</td></tr>
-<tr><td><code class="fi-name">HeartbeatRequest</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Heartbeat body: optional host details and up to 32 IPs.</td></tr>
+<tr><td><code class="fi-name">HeartbeatRequest</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Heartbeat body: optional host details (unsafe characters stripped; empty after cleaning = not sent) and up to 32 IPs.</td></tr>
 <tr><td><code class="fi-name">HeartbeatRequest._valid_ips</code><code class="fi-sig">(v)</code></td><td>Checks every reported IP is valid, normalises and de-duplicates them.</td></tr>
 <tr><td><code class="fi-name">HeartbeatOut</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>{ok: true}.</td></tr>
 <tr><td><code class="fi-name">ConsoleInfoOut</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Response of GET /console-info.</td></tr>
-<tr><td><code class="fi-name">FlowRecord</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>The agent-to-console flow record: the stable contract, with range checks (ports 0-65535, counts &gt;= 0); unknown fields are ignored.</td></tr>
+<tr><td><code class="fi-name">_now_ms</code><code class="fi-sig">()</code></td><td>Current time in milliseconds since 1970.</td></tr>
+<tr><td><code class="fi-name">FlowRecord</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>The agent-to-console flow record (the stable contract): finite numbers only, timestamps between 2000 and now + 1 day, ports 0-65535, protocol 0-255, counts 0 to 2^53-1, at most 256 features, NUL refused, device-reported names sanitised; unknown fields ignored.</td></tr>
+<tr><td><code class="fi-name">FlowRecord._no_nul</code><code class="fi-sig">(v)</code></td><td>Refuses NUL in the address and MAC fields.</td></tr>
+<tr><td><code class="fi-name">FlowRecord._no_nul_keys</code><code class="fi-sig">(v)</code></td><td>Refuses NUL in feature names.</td></tr>
+<tr><td><code class="fi-name">FlowRecord._sane_timestamp</code><code class="fi-sig">(v)</code></td><td>Refuses timestamps before 2000-01-01 or more than one day in the future.</td></tr>
 <tr><td><code class="fi-name">IngestBatch</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>{flows: [...]} with 1 to 2000 FlowRecords.</td></tr>
 <tr><td><code class="fi-name">IngestAccepted</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>{accepted: n}.</td></tr>
-<tr><td><code class="fi-name">FlowOut</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>One flow as returned by GET /flows.</td></tr>
-<tr><td><code class="fi-name">AlertOut</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>One alert as returned by GET /alerts.</td></tr>
+<tr><td><code class="fi-name">FlowOut</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>One flow as returned by GET /flows (including allowed_by_rule).</td></tr>
+<tr><td><code class="fi-name">AlertOut</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>One alert as returned by GET /alerts (including occurrences and last_seen_at).</td></tr>
 <tr><td><code class="fi-name">AlertPatch</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Body of PATCH /alerts/{id}: the new status.</td></tr>
-<tr><td><code class="fi-name">normalize_rule_value</code><code class="fi-sig">(field, value)</code></td><td>Validates and canonicalises a rule value: IP or CIDR for addresses, 0-65535 for ports, a host name or *.domain for server_name.</td></tr>
-<tr><td><code class="fi-name">RuleCreate</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Body of POST /rules (action, field, value, reason, optional agent).</td></tr>
+<tr><td><code class="fi-name">normalize_rule_value</code><code class="fi-sig">(field, value)</code></td><td>Validates and canonicalises a rule value (unsafe characters refused): IP or CIDR for addresses, 0-65535 for ports, a host name or *.domain for server_name.</td></tr>
+<tr><td><code class="fi-name">allow_rule_too_broad</code><code class="fi-sig">(field, value)</code></td><td>True if an allow rule would cover too much: a network wider than /24 (IPv4) or /64 (IPv6), &#x27;*&#x27;, &#x27;*.tld&#x27; or &#x27;*.co.uk&#x27;-style suffixes, or any port.</td></tr>
+<tr><td><code class="fi-name">RuleCreate</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Body of POST /rules (action, field, value, reason as safe text, optional agent).</td></tr>
 <tr><td><code class="fi-name">RuleCreate._check_value</code><code class="fi-sig">()</code></td><td>Runs normalize_rule_value on the submitted value.</td></tr>
 <tr><td><code class="fi-name">RulePatch</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>{enabled: bool}.</td></tr>
 <tr><td><code class="fi-name">RuleOut</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>One rule as returned by the API (with &#x27;global&#x27;).</td></tr>
@@ -290,13 +417,21 @@
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
 <tr><td><code class="fi-name">_ms_to_dt</code><code class="fi-sig">(ms)</code></td><td>Milliseconds since 1970 to a UTC datetime.</td></tr>
 <tr><td><code class="fi-name">_flow_row</code><code class="fi-sig">(user_id, agent_id, rec)</code></td><td>Builds a Flow row from a FlowRecord dictionary.</td></tr>
-<tr><td><code class="fi-name">process_message</code><code class="fi-sig">(session, engine, fields)</code></td><td>Handles one stream message: checks the agent belongs to the user, builds Flow rows, scores them in one batch, writes alerts (anomaly = low severity) and commits.</td></tr>
+<tr><td><code class="fi-name">_count_occurrence</code><code class="fi-sig">(alert, verdict, severity, now)</code></td><td>Counts one more occurrence of an open alert: occurrences+1, last_seen_at = now; a higher severity replaces severity, verdict, confidence and reason (never appended).</td></tr>
+<tr><td><code class="fi-name">process_message</code><code class="fi-sig">(session, engine, fields)</code></td><td>Handles one stream message: checks the agent belongs to the user, re-validates every record against FlowRecord (invalid ones skipped and counted), scores them in one batch, then for each alerting verdict either adds an alert or counts one more occurrence of the open one; commits once.</td></tr>
 <tr><td><code class="fi-name">Worker</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>The Redis Streams consumer loop.</td></tr>
-<tr><td><code class="fi-name">Worker.__init__</code><code class="fi-sig">(client, engine, consumer)</code></td><td>Stores the Redis client, engine, stream, group and consumer name.</td></tr>
+<tr><td><code class="fi-name">Worker.__init__</code><code class="fi-sig">(client, engine, consumer)</code></td><td>Stores the Redis client, engine, stream, group, consumer name, dead-letter stream and delivery limit, and the in-memory failure counts.</td></tr>
 <tr><td><code class="fi-name">Worker.ensure_group</code><code class="fi-sig">()</code></td><td>Creates the &#x27;scorers&#x27; consumer group (and the stream) if it does not exist.</td></tr>
-<tr><td><code class="fi-name">Worker.handle</code><code class="fi-sig">(entries)</code></td><td>Processes entries one by one and XACKs each only after its database commit (at-least-once).</td></tr>
+<tr><td><code class="fi-name">Worker.trim_processed</code><code class="fi-sig">()</code></td><td>Removes stream entries the group already processed (XTRIM up to the oldest pending entry, or past the last delivered one), e.g. left by an older worker that did not XDEL.</td></tr>
+<tr><td><code class="fi-name">Worker._db_alive</code><code class="fi-sig">()</code></td><td>True if the database answers SELECT 1 (tells a poison message from a database outage).</td></tr>
+<tr><td><code class="fi-name">Worker._attempts</code><code class="fi-sig">(entry_id)</code></td><td>Failed attempts of an entry so far: the larger of the in-memory count and Redis&#x27;s delivery count (so restarts count too).</td></tr>
+<tr><td><code class="fi-name">Worker._done</code><code class="fi-sig">(entry_id)</code></td><td>XACK and XDEL of a finished entry, so the stream holds only the unprocessed backlog.</td></tr>
+<tr><td><code class="fi-name">Worker.dead_letter</code><code class="fi-sig">(entry_id, fields, exc, attempts)</code></td><td>Copies a failing entry (payload, error, attempts, user, agent, time) to the cybertron:flows:dead stream (about 10,000 kept), logs an error and finishes the entry.</td></tr>
+<tr><td><code class="fi-name">Worker.handle</code><code class="fi-sig">(entries)</code></td><td>Processes entries one by one; a finished entry is XACKed and XDELed after its commit. A failing entry is retried (up to FLOW_MAX_DELIVERIES) or dead-lettered, never blocking later ones; a database outage re-raises so everything stays pending. Returns True if some entries wait for a retry.</td></tr>
+<tr><td><code class="fi-name">Worker._failed</code><code class="fi-sig">(entry_id, fields, exc)</code></td><td>Records one failed attempt; at FLOW_MAX_DELIVERIES (5) dead-letters the entry, otherwise logs a warning and asks for a retry.</td></tr>
 <tr><td><code class="fi-name">Worker.reclaim</code><code class="fi-sig">()</code></td><td>Uses XAUTOCLAIM to take over entries left pending more than 60 s by a dead consumer.</td></tr>
-<tr><td><code class="fi-name">Worker.run</code><code class="fi-sig">()</code></td><td>Main loop: first re-reads its own pending entries, then blocks up to 2 s for new ones (50 at a time), reclaiming every 30 s.</td></tr>
+<tr><td><code class="fi-name">Worker.step</code><code class="fi-sig">()</code></td><td>One read/process iteration: reclaim every 30 s, read pending (&#x27;0&#x27;) or new (&#x27;&gt;&#x27;) entries, handle them, and go back to the pending ones after 2 s if a retry is needed.</td></tr>
+<tr><td><code class="fi-name">Worker.run</code><code class="fi-sig">()</code></td><td>Main loop: trims already-processed entries once, then repeats step() (re-reading its own pending entries first, then new ones), reconnecting after errors.</td></tr>
 <tr><td><code class="fi-name">cleanup_loop</code><code class="fi-sig">(stop, interval_s)</code></td><td>Background thread running the retention cleanup at start and every hour.</td></tr>
 <tr><td><code class="fi-name">baseline_loop</code><code class="fi-sig">(stop, interval_s)</code></td><td>Background thread running the baseline training cycle at start and every 15 minutes.</td></tr>
 <tr><td><code class="fi-name">main</code><code class="fi-sig">()</code></td><td>Entry point python -m app.worker: logging, engine, threads, signal handling, reconnect loop.</td></tr>
@@ -321,7 +456,7 @@
 <tr><td><code class="fi-name">_macos_default_interface</code><code class="fi-sig">()</code></td><td>Runs &#x27;route -n get default&#x27; and reads the interface line.</td></tr>
 <tr><td><code class="fi-name">default_interface</code><code class="fi-sig">()</code></td><td>Picks the default-route interface on Linux or macOS.</td></tr>
 <tr><td><code class="fi-name">_import_streamer</code><code class="fi-sig">()</code></td><td>Imports NFStreamer lazily, with a helpful error if nfstream is not installed.</td></tr>
-<tr><td><code class="fi-name">capture_flows</code><code class="fi-sig">(interface)</code></td><td>Starts nfstream on the interface (statistics on, idle 15 s, active 120 s, promiscuous, accounting_mode 3) and yields FlowRecords.</td></tr>
+<tr><td><code class="fi-name">capture_flows</code><code class="fi-sig">(interface, idle_timeout=15, active_timeout=120)</code></td><td>Starts nfstream on the interface (statistics on, configurable idle and active timeouts, default 15 s and 120 s, promiscuous, accounting_mode 3) and yields FlowRecords.</td></tr>
 </tbody></table>
 <h3 class="fi-mod" id="fi-agent-cybertron_agent-cli-py"><code>agent/cybertron_agent/cli.py</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
@@ -400,6 +535,83 @@
 <tr><td><code class="fi-name">scan_burst</code><code class="fi-sig">(rng, now_ms, n_ports=30)</code></td><td>A vertical port scan: one source probing 30 different ports on one target with tiny flows.</td></tr>
 <tr><td><code class="fi-name">generate</code><code class="fi-sig">(rate=20.0, seed=None, scan_every_s=60.0, scan_ports=30, first_scan_after_s=5.0, clock=t...)</code></td><td>Endless (or limited) stream of synthetic flows at ~20/s, with a scan burst after 5 s and then every 60 s.</td></tr>
 </tbody></table>
+<h3 class="fi-mod" id="fi-ml-cybertron_ml-baseline_models-py"><code>ml/cybertron_ml/baseline_models.py</code></h3>
+<table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
+<tr><td><code class="fi-name">MahalanobisNovelty</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Novelty detector used by the device baselines: score = minus the squared Mahalanobis distance to the training mean under a Ledoit-Wolf covariance (higher = more normal).</td></tr>
+<tr><td><code class="fi-name">MahalanobisNovelty.__init__</code><code class="fi-sig">(threshold=None)</code></td><td>Optional threshold (only used by predict).</td></tr>
+<tr><td><code class="fi-name">MahalanobisNovelty.fit</code><code class="fi-sig">(X, y=None)</code></td><td>Fits the Ledoit-Wolf covariance on at least 2 samples.</td></tr>
+<tr><td><code class="fi-name">MahalanobisNovelty.score_samples</code><code class="fi-sig">(X)</code></td><td>Minus the Mahalanobis distance of each row (checks the feature count).</td></tr>
+<tr><td><code class="fi-name">MahalanobisNovelty.decision_function</code><code class="fi-sig">(X)</code></td><td>Score minus the threshold (0 if none).</td></tr>
+<tr><td><code class="fi-name">MahalanobisNovelty.predict</code><code class="fi-sig">(X)</code></td><td>+1 normal / -1 outlier with the threshold; everything normal without one.</td></tr>
+<tr><td><code class="fi-name">build_baseline_pipeline</code><code class="fi-sig">()</code></td><td>Unfitted Pipeline: arcsinh, StandardScaler, MahalanobisNovelty.</td></tr>
+<tr><td><code class="fi-name">service_key</code><code class="fi-sig">(protocol, src_port, dst_port)</code></td><td>(protocol, lower of the two ports): the service a flow belongs to, or None.</td></tr>
+</tbody></table>
+<h3 class="fi-mod" id="fi-ml-cybertron_ml-baseline_research-py"><code>ml/cybertron_ml/baseline_research.py</code></h3>
+<table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
+<tr><td><code class="fi-name">_ms</code><code class="fi-sig">(ts)</code></td><td>Timestamp to milliseconds since 1970.</td></tr>
+<tr><td><code class="fi-name">_flags</code><code class="fi-sig">(features, direction)</code></td><td>Lower bound on a direction&#x27;s packets from its TCP flag counters.</td></tr>
+<tr><td><code class="fi-name">split_directions</code><code class="fi-sig">(packets, nbytes, features)</code></td><td>Estimates the per-direction packet and byte counts missing from an export, consistently with the totals.</td></tr>
+<tr><td><code class="fi-name">load_csv</code><code class="fi-sig">(path)</code></td><td>Reads a flows export of one agent.</td></tr>
+<tr><td><code class="fi-name">load_csv_frame</code><code class="fi-sig">(df)</code></td><td>Parses the features, sorts by receive time and fills or estimates the directional columns.</td></tr>
+<tr><td><code class="fi-name">flow_row_to_record</code><code class="fi-sig">(row)</code></td><td>Same as the console&#x27;s flow_row_to_record, on a CSV row.</td></tr>
+<tr><td><code class="fi-name">frame_features</code><code class="fi-sig">(df)</code></td><td>Feature matrix of an export, computed exactly as the console does.</td></tr>
+<tr><td><code class="fi-name">_vectorised_features</code><code class="fi-sig">(df)</code></td><td>Independent re-implementation of the feature formulas, used only as a cross-check.</td></tr>
+<tr><td><code class="fi-name">verify_features</code><code class="fi-sig">(df, sample=500, seed=0)</code></td><td>Largest difference between the console path and the independent formulas on a sample (0 expected).</td></tr>
+<tr><td><code class="fi-name">label_flows</code><code class="fi-sig">(df)</code></td><td>Labels each flow attack (Tier-1 flagged), excluded (other Tier 1/2 flags) or benign (eligible).</td></tr>
+<tr><td><code class="fi-name">relabel_attack_window</code><code class="fi-sig">(d, margin_s=30.0)</code></td><td>Marks eligible flows of the same address pair within +-30 s of a Tier-1 attack burst as attack (the label leak).</td></tr>
+<tr><td><code class="fi-name">device_ips</code><code class="fi-sig">(df)</code></td><td>The agent&#x27;s own addresses: the most frequent private address(es).</td></tr>
+<tr><td><code class="fi-name">Data</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Everything a candidate needs, aligned with the flows: features, times, labels, ports, direction, remote, application.</td></tr>
+<tr><td><code class="fi-name">Data.take</code><code class="fi-sig">(idx)</code></td><td>Subset of the rows.</td></tr>
+<tr><td><code class="fi-name">Data.__len__</code><code class="fi-sig">()</code></td><td>Number of flows.</td></tr>
+<tr><td><code class="fi-name">build_data</code><code class="fi-sig">(df)</code></td><td>Builds Data from an export frame.</td></tr>
+<tr><td><code class="fi-name">service_keys</code><code class="fi-sig">(d)</code></td><td>(protocol, lower port) of every flow.</td></tr>
+<tr><td><code class="fi-name">ContextEncoder</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Context features learned from the training window only: protocol, direction and port-bucket flags plus how often the service, remote, application were seen.</td></tr>
+<tr><td><code class="fi-name">ContextEncoder.fit</code><code class="fi-sig">(d)</code></td><td>Counts services, remotes, applications and remote+service pairs in the training window.</td></tr>
+<tr><td><code class="fi-name">ContextEncoder._keys</code><code class="fi-sig">(d, kind)</code></td><td>The keys of one context kind for every flow.</td></tr>
+<tr><td><code class="fi-name">ContextEncoder.transform</code><code class="fi-sig">(d, loo=False)</code></td><td>Builds the context columns (leave-one-out counts for training rows).</td></tr>
+<tr><td><code class="fi-name">Scorer</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Interface of a candidate detector: fit and score (lower = more unusual).</td></tr>
+<tr><td><code class="fi-name">Scorer.fit</code><code class="fi-sig">(Z)</code></td><td>Learns from training rows.</td></tr>
+<tr><td><code class="fi-name">Scorer.score</code><code class="fi-sig">(Z)</code></td><td>Scores rows.</td></tr>
+<tr><td><code class="fi-name">Scorer.model</code><code class="fi-sig">()</code></td><td>The object whose size is measured.</td></tr>
+<tr><td><code class="fi-name">IForestScorer</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>IsolationForest candidate.</td></tr>
+<tr><td><code class="fi-name">IForestScorer.__init__</code><code class="fi-sig">(n_estimators=100, max_samples=&#x27;auto&#x27;)</code></td><td>Number of trees and samples per tree.</td></tr>
+<tr><td><code class="fi-name">IForestScorer.fit</code><code class="fi-sig">(Z)</code></td><td>Fits an IsolationForest (random_state 42).</td></tr>
+<tr><td><code class="fi-name">IForestScorer.score</code><code class="fi-sig">(Z)</code></td><td>IsolationForest score_samples.</td></tr>
+<tr><td><code class="fi-name">IForestScorer.model</code><code class="fi-sig">()</code></td><td>The fitted forest.</td></tr>
+<tr><td><code class="fi-name">RobustZScorer</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Robust z-score candidate: minus the RMS of median/MAD z-scores, clipped at 50.</td></tr>
+<tr><td><code class="fi-name">RobustZScorer.fit</code><code class="fi-sig">(Z)</code></td><td>Learns medians and robust scales.</td></tr>
+<tr><td><code class="fi-name">RobustZScorer.score</code><code class="fi-sig">(Z)</code></td><td>Minus the root-mean-square robust z-score.</td></tr>
+<tr><td><code class="fi-name">MahalanobisScorer</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Mahalanobis candidate with a Ledoit-Wolf covariance (the one chosen as M2).</td></tr>
+<tr><td><code class="fi-name">MahalanobisScorer.fit</code><code class="fi-sig">(Z)</code></td><td>Standardises and fits the Ledoit-Wolf covariance.</td></tr>
+<tr><td><code class="fi-name">MahalanobisScorer.score</code><code class="fi-sig">(Z)</code></td><td>Minus the Mahalanobis distance.</td></tr>
+<tr><td><code class="fi-name">LOFScorer</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Local Outlier Factor candidate (20 neighbours, novelty mode).</td></tr>
+<tr><td><code class="fi-name">LOFScorer.__init__</code><code class="fi-sig">(n_neighbors=20)</code></td><td>Number of neighbours.</td></tr>
+<tr><td><code class="fi-name">LOFScorer.fit</code><code class="fi-sig">(Z)</code></td><td>Standardises and fits LOF.</td></tr>
+<tr><td><code class="fi-name">LOFScorer.score</code><code class="fi-sig">(Z)</code></td><td>LOF score_samples.</td></tr>
+<tr><td><code class="fi-name">Spec</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>One candidate configuration: detector, quantile, calibration (training scores or validation slice), context, per-service, novelty flag.</td></tr>
+<tr><td><code class="fi-name">_calib_split</code><code class="fi-sig">(n, calib, val_frac)</code></td><td>Indices for fitting and for setting the threshold (the same rows, or the newest share).</td></tr>
+<tr><td><code class="fi-name">Baseline</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>A fitted candidate: transforms, scorers, thresholds, optional per-service sub-baselines and seen services.</td></tr>
+<tr><td><code class="fi-name">Baseline.__init__</code><code class="fi-sig">(spec)</code></td><td>Keeps the candidate&#x27;s Spec.</td></tr>
+<tr><td><code class="fi-name">Baseline._inputs</code><code class="fi-sig">(d, loo)</code></td><td>arcsinh features, plus context columns if enabled.</td></tr>
+<tr><td><code class="fi-name">Baseline._make</code><code class="fi-sig">()</code></td><td>Creates the scorer(s) named by the Spec (&#x27;A&amp;B&#x27; = agreement of two).</td></tr>
+<tr><td><code class="fi-name">Baseline.fit</code><code class="fi-sig">(d)</code></td><td>Fits the scorers, sets the thresholds from the calibration rows, and builds per-service sub-baselines and the seen-services set if asked.</td></tr>
+<tr><td><code class="fi-name">Baseline.flags</code><code class="fi-sig">(d)</code></td><td>Flags flows below every threshold (per-service where available), OR never-seen services when novelty is on.</td></tr>
+<tr><td><code class="fi-name">Baseline.novel</code><code class="fi-sig">(d)</code></td><td>Flows of a service never used in the training window.</td></tr>
+<tr><td><code class="fi-name">Baseline.size_bytes</code><code class="fi-sig">()</code></td><td>Size of everything the candidate would store, saved with joblib.</td></tr>
+<tr><td><code class="fi-name">default_specs</code><code class="fi-sig">()</code></td><td>The list of candidates compared (B0, T1-T5, C1-C4, S1-S2, N0-N4, M1-M3, D1-D4, E1-E3).</td></tr>
+<tr><td><code class="fi-name">count_alerts</code><code class="fi-sig">(t, key, flags, k=1, m_s=300.0, window_s=900.0)</code></td><td>Alerts the console would raise with a k-of-m gate in front of its anomaly aggregation.</td></tr>
+<tr><td><code class="fi-name">exfil_probe</code><code class="fi-sig">(d, up=50.0, slow=5.0)</code></td><td>Synthetic exfiltration variants of real benign flows (x10 or x50 upload over a longer flow), to test sensitivity to flow shape.</td></tr>
+<tr><td><code class="fi-name">Fold</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>One time fold: test window and role (tuning or held-out).</td></tr>
+<tr><td><code class="fi-name">make_folds</code><code class="fi-sig">(hours_max, first, step, holdout)</code></td><td>Rolling-origin folds; the last N are held out.</td></tr>
+<tr><td><code class="fi-name">Result</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Per-candidate results: fold false-positive rates, recalls, alerts, exfil probe, training time and size.</td></tr>
+<tr><td><code class="fi-name">_mean_sd</code><code class="fi-sig">(xs)</code></td><td>Mean and sample standard deviation.</td></tr>
+<tr><td><code class="fi-name">evaluate</code><code class="fi-sig">(data, specs, folds, min_train=500, log=lambda s: None)</code></td><td>Runs every candidate on every fold (training only on the past) plus the strict scan recall and the exfil probe.</td></tr>
+<tr><td><code class="fi-name">global_reference</code><code class="fi-sig">(data, folds, model_dir)</code></td><td>Flag rates of the global CIC-IDS2017 anomaly model on the same test windows.</td></tr>
+<tr><td><code class="fi-name">summarise</code><code class="fi-sig">(results, folds)</code></td><td>Aggregates results into tuning and held-out means for the report table.</td></tr>
+<tr><td><code class="fi-name">choose</code><code class="fi-sig">(rows, fp_max=0.01, recall_min=0.9)</code></td><td>Selects a candidate using tuning folds only: FP mean (and mean + 2 sd) under 1%, strict recall &gt;= 0.9, simplest first, then largest quantile.</td></tr>
+<tr><td><code class="fi-name">_pct</code><code class="fi-sig">(ms)</code></td><td>Formats a mean +- sd as percentages.</td></tr>
+<tr><td><code class="fi-name">main</code><code class="fi-sig">(argv=None)</code></td><td>Command line python -m cybertron_ml.baseline_research --csv EXPORT: runs the study and writes baseline_research.json.</td></tr>
+</tbody></table>
 <h3 class="fi-mod" id="fi-ml-cybertron_ml-data-py"><code>ml/cybertron_ml/data.py</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
 <tr><td><code class="fi-name">find_csv_dir</code><code class="fi-sig">(data_dir)</code></td><td>Finds the folder holding the CIC-IDS2017 TrafficLabelling CSV files.</td></tr>
@@ -427,6 +639,15 @@
 <tr><td><code class="fi-name">render_report</code><code class="fi-sig">(m)</code></td><td>Writes the Markdown benchmark report from the metrics.</td></tr>
 <tr><td><code class="fi-name">main</code><code class="fi-sig">(argv=None)</code></td><td>Command line to re-run only the benchmark from saved artifacts.</td></tr>
 </tbody></table>
+<h3 class="fi-mod" id="fi-ml-cybertron_ml-exp_cost_accuracy-py"><code>ml/cybertron_ml/exp_cost_accuracy.py</code></h3>
+<table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
+<tr><td><code class="fi-name">_metrics</code><code class="fi-sig">(y_true, y_pred, benign)</code></td><td>Macro-F1, attack recall, attack precision and benign false-positive rate.</td></tr>
+<tr><td><code class="fi-name">_latency</code><code class="fi-sig">(model, X, n_single=300, n_batch=30)</code></td><td>Times predict_proba for single flows and batches of 500 (median, 95th percentile, flows per second).</td></tr>
+<tr><td><code class="fi-name">_size_mb</code><code class="fi-sig">(model, tmp)</code></td><td>Size of a model saved with joblib (compress 3).</td></tr>
+<tr><td><code class="fi-name">configs</code><code class="fi-sig">(seed)</code></td><td>The eight model sizes of experiment E1: RandomForest 10/25/50/100/200 trees, XGBoost 50/200/500 rounds.</td></tr>
+<tr><td><code class="fi-name">run</code><code class="fi-sig">(data_dir, out_dir, seed=42)</code></td><td>Experiment E1: trains every size on the same CIC-IDS2017 split and records training time, size, latency and accuracy.</td></tr>
+<tr><td><code class="fi-name">main</code><code class="fi-sig">(argv=None)</code></td><td>Command line of experiment E1; writes the results JSON.</td></tr>
+</tbody></table>
 <h3 class="fi-mod" id="fi-ml-cybertron_ml-features-py"><code>ml/cybertron_ml/features.py</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
 <tr><td><code class="fi-name">normalize_label</code><code class="fi-sig">(raw)</code></td><td>Repairs CIC-IDS2017&#x27;s broken dash character in labels and collapses spaces.</td></tr>
@@ -444,6 +665,8 @@
 <tr><td><code class="fi-name">_dump_size_mb</code><code class="fi-sig">(obj, path)</code></td><td>Saves a model and returns its size in MB.</td></tr>
 <tr><td><code class="fi-name">_val_scores</code><code class="fi-sig">(clf, X, y_int, n_classes)</code></td><td>Validation probabilities plus macro-F1, weighted-F1 and accuracy.</td></tr>
 <tr><td><code class="fi-name">calibrate_thresholds</code><code class="fi-sig">(proba, y_int, benign_idx, target_mal=0.99, target_sus=0.9, floor_mal=FLOOR_MALICIOUS, f...)</code></td><td>Picks the smallest probability thresholds (&gt;= 0.80 and &gt;= 0.50) giving 99% and 90% validation precision on attack predictions; falls back to 0.9/0.6.</td></tr>
+<tr><td><code class="fi-name">_sha256</code><code class="fi-sig">(path)</code></td><td>SHA-256 of a file in hex.</td></tr>
+<tr><td><code class="fi-name">write_sha256sums</code><code class="fi-sig">(out, names)</code></td><td>Writes SHA256SUMS (sha256sum format) for the release tarball and the three artifacts; fetch-model.sh verifies it.</td></tr>
 <tr><td><code class="fi-name">write_tarball</code><code class="fi-sig">(out)</code></td><td>Packs classifier, anomaly model and card into cybertron-model.tar.gz.</td></tr>
 <tr><td><code class="fi-name">model_version</code><code class="fi-sig">(now)</code></td><td>Version string YYYY.MM.DD-1.</td></tr>
 <tr><td><code class="fi-name">run</code><code class="fi-sig">(data_dir, out_dir, reports_dir, *, seed=42, sample_frac=None, max_benign_train=None, fa...)</code></td><td>The training pipeline: prepare data, train and compare RF and XGBoost, calibrate thresholds, train the anomaly model, save artifacts, evaluate.</td></tr>
@@ -454,17 +677,21 @@
 <h3 class="fi-mod" id="fi-frontend-src-alerts-js"><code>frontend/src/alerts.js</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
 <tr><td><code class="fi-name">sides</code><code class="fi-sig">(alert, directory)</code></td><td>Resolves an alert&#x27;s source and destination addresses to plain names.</td></tr>
-<tr><td><code class="fi-name">describeAlert</code><code class="fi-sig">(alert, directory)</code> <span class="fi-kind">export</span></td><td>Plain-language view of an alert: kind, headline with resolved names, explanation, advice, device name.</td></tr>
-<tr><td><code class="fi-name">isUrgent</code><code class="fi-sig">(alert, now = Date.now())</code> <span class="fi-kind">export</span></td><td>True for an open, high-severity alert from the last 24 h (turns the Home banner red).</td></tr>
+<tr><td><code class="fi-name">describeAlert</code><code class="fi-sig">(alert, directory)</code> <span class="fi-kind">export</span></td><td>Plain-language view of an alert: kind, headline with resolved names, explanation (a special one for a device baseline&#x27;s &#x27;new service&#x27; reason), advice, device name.</td></tr>
+<tr><td><code class="fi-name">explainFor</code><code class="fi-sig">(kind, K, reason)</code></td><td>Picks the explanation: for a device baseline&#x27;s &#x27;First time this device used ...&#x27; or &#x27;; new service&#x27; reason, a sentence about a never-used service.</td></tr>
+<tr><td><code class="fi-name">isUrgent</code><code class="fi-sig">(alert, now = Date.now())</code> <span class="fi-kind">export</span></td><td>True for an open, high-severity alert whose activity was last seen in the last 24 h (turns the Home banner red).</td></tr>
+<tr><td><code class="fi-name">lastSeen</code><code class="fi-sig">(alert)</code> <span class="fi-kind">export</span></td><td>When the activity behind an alert was last seen (last_seen_at, else created_at).</td></tr>
+<tr><td><code class="fi-name">repeatLine</code><code class="fi-sig">(alert, now = Date.now())</code> <span class="fi-kind">export</span></td><td>&#x27;Seen 14 times · last 2 minutes ago&#x27; for an alert counted more than once, else empty.</td></tr>
 </tbody></table>
 <h3 class="fi-mod" id="fi-frontend-src-api-js"><code>frontend/src/api.js</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
 <tr><td><code class="fi-name">signedOut</code><code class="fi-sig">()</code> <span class="fi-kind">export</span></td><td>Broadcasts the &#x27;cybertron:logout&#x27; event so the app returns to the sign-in page.</td></tr>
 <tr><td><code class="fi-name">logout</code><code class="fi-sig">()</code> <span class="fi-kind">export</span></td><td>Calls POST /auth/logout and leaves the dashboard.</td></tr>
+<tr><td><code class="fi-name">logoutAll</code><code class="fi-sig">()</code> <span class="fi-kind">export</span></td><td>Calls POST /auth/logout-all (sign out on every device) and leaves the dashboard.</td></tr>
 <tr><td><code class="fi-name">plainMessage</code><code class="fi-sig">(status)</code></td><td>Maps an HTTP status to a friendly error sentence from copy.js.</td></tr>
 <tr><td><code class="fi-name">request</code><code class="fi-sig">(method, path, body)</code> <span class="fi-kind">export</span></td><td>The single fetch wrapper: same-origin cookies, CSRF header, JSON, automatic sign-out on 401, friendly errors.</td></tr>
 <tr><td><code class="fi-name">LOGOUT_EVENT</code><code class="fi-sig"></code> <span class="fi-kind">export const</span></td><td>Name of the sign-out browser event.</td></tr>
-<tr><td><code class="fi-name">api</code><code class="fi-sig"></code> <span class="fi-kind">export const</span></td><td>One function per API endpoint used by the dashboard.</td></tr>
+<tr><td><code class="fi-name">api</code><code class="fi-sig"></code> <span class="fi-kind">export const</span></td><td>One function per API endpoint used by the dashboard; device lists and flows are passed through cleanAgent / cleanFlow first.</td></tr>
 </tbody></table>
 <h3 class="fi-mod" id="fi-frontend-src-copy-js"><code>frontend/src/copy.js</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
@@ -487,11 +714,14 @@
 </tbody></table>
 <h3 class="fi-mod" id="fi-frontend-src-people-js"><code>frontend/src/people.js</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
+<tr><td><code class="fi-name">cleanText</code><code class="fi-sig">(value)</code> <span class="fi-kind">export</span></td><td>NFC-normalises a device-supplied string and removes control, bidi, invisible and line-separator characters (keeps a joiner between two emoji).</td></tr>
+<tr><td><code class="fi-name">cleanAgent</code><code class="fi-sig">(agent)</code> <span class="fi-kind">export</span></td><td>A device from GET /agents with name, hostname, OS and version cleaned.</td></tr>
+<tr><td><code class="fi-name">cleanFlow</code><code class="fi-sig">(flow)</code> <span class="fi-kind">export</span></td><td>A flow from GET /flows with the server and application names cleaned.</td></tr>
 <tr><td><code class="fi-name">v4ToInt</code><code class="fi-sig">(ip)</code></td><td>IPv4 text to a 32-bit number.</td></tr>
 <tr><td><code class="fi-name">inV4</code><code class="fi-sig">(n, base, bits)</code></td><td>Checks whether an IPv4 number lies in a network (base/bits).</td></tr>
 <tr><td><code class="fi-name">normIp</code><code class="fi-sig">(ip)</code> <span class="fi-kind">export</span></td><td>Lower-cases an address and strips the IPv4-mapped IPv6 prefix.</td></tr>
 <tr><td><code class="fi-name">isPrivateIp</code><code class="fi-sig">(ip)</code> <span class="fi-kind">export</span></td><td>True for private, link-local, loopback (and IPv6 unique-local/link-local) addresses.</td></tr>
-<tr><td><code class="fi-name">buildDirectory</code><code class="fi-sig">(agents = [], consoleInfo = null)</code> <span class="fi-kind">export</span></td><td>Builds the name resolver: own device (from heartbeat IPs), CyberTron server, a device on your network, or an outside computer.</td></tr>
+<tr><td><code class="fi-name">buildDirectory</code><code class="fi-sig">(agents = [], consoleInfo = null)</code> <span class="fi-kind">export</span></td><td>Builds the name resolver from cleaned device data: the CyberTron server (from console-info, checked first so a device can&#x27;t pose as it), own device (from heartbeat IPs), a device on your network, or an outside computer.</td></tr>
 <tr><td><code class="fi-name">deviceIcon</code><code class="fi-sig">(agent)</code> <span class="fi-kind">export</span></td><td>Guesses an icon (Pi, router, TV, phone, server, desktop, laptop) from the device&#x27;s name and OS.</td></tr>
 </tbody></table>
 <h3 class="fi-mod" id="fi-frontend-src-usePoll-js"><code>frontend/src/usePoll.js</code></h3>
@@ -507,7 +737,7 @@
 <h3 class="fi-mod" id="fi-frontend-src-components-AlertItem-jsx"><code>frontend/src/components/AlertItem.jsx</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
 <tr><td><code class="fi-name">StatusActions</code><code class="fi-sig">({ alert, onStatus, busy })</code></td><td>Buttons to mark a warning seen, handled or new again.</td></tr>
-<tr><td><code class="fi-name">AlertItem</code><code class="fi-sig">({ alert, info, onPromote, onStatus, busy })</code> <span class="fi-kind">export</span></td><td>One warning card: headline, severity, device, time, &#x27;Always warn me&#x27; / &#x27;This is fine&#x27;, expandable explanation and technical details.</td></tr>
+<tr><td><code class="fi-name">AlertItem</code><code class="fi-sig">({ alert, info, onPromote, onStatus, busy })</code> <span class="fi-kind">export</span></td><td>One warning card: headline, severity, device, time, &#x27;Always warn me&#x27; / &#x27;This is fine&#x27;, expandable explanation and technical details. Shows &#x27;Seen N times · last ...&#x27; for a repeated alert and its last-seen time in the technical details.</td></tr>
 </tbody></table>
 <h3 class="fi-mod" id="fi-frontend-src-components-Chips-jsx"><code>frontend/src/components/Chips.jsx</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
@@ -560,7 +790,7 @@
 <h3 class="fi-mod" id="fi-frontend-src-components-Nav-jsx"><code>frontend/src/components/Nav.jsx</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
 <tr><td><code class="fi-name">NavLinks</code><code class="fi-sig">({ view, newCount, className })</code></td><td>The five navigation links with the new-warnings badge.</td></tr>
-<tr><td><code class="fi-name">AccountMenu</code><code class="fi-sig">({ email })</code></td><td>Account menu: signed-in email, invite someone, delete account, sign out.</td></tr>
+<tr><td><code class="fi-name">AccountMenu</code><code class="fi-sig">({ email })</code></td><td>Account menu: signed-in email, invite someone, delete account, sign out, and sign out on all devices.</td></tr>
 <tr><td><code class="fi-name">Nav</code><code class="fi-sig">({ view, email, newCount })</code> <span class="fi-kind">export</span></td><td>Top bar on desktop, bottom tab bar on phones.</td></tr>
 <tr><td><code class="fi-name">NAV</code><code class="fi-sig"></code> <span class="fi-kind">export const</span></td><td>List of the five pages with labels and icons.</td></tr>
 </tbody></table>
@@ -593,8 +823,9 @@
 </tbody></table>
 <h3 class="fi-mod" id="fi-frontend-src-views-Activity-jsx"><code>frontend/src/views/Activity.jsx</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
+<tr><td><code class="fi-name">AllowedChip</code><code class="fi-sig">({ flow })</code></td><td>The quiet &#x27;Marked as fine by you&#x27; chip on flows matched by a &#x27;This is fine&#x27; rule.</td></tr>
 <tr><td><code class="fi-name">remoteLabel</code><code class="fi-sig">(flow, side)</code></td><td>Prefers the website name a device asked for, else the resolved plain name.</td></tr>
-<tr><td><code class="fi-name">Activity</code><code class="fi-sig">()</code> <span class="fi-kind">export</span></td><td>Activity page: the 150 latest connections in plain words (polled every 10 s), with &#x27;Only flagged&#x27; and a technical table.</td></tr>
+<tr><td><code class="fi-name">Activity</code><code class="fi-sig">()</code> <span class="fi-kind">export</span></td><td>Activity page: the 150 latest connections in plain words (polled every 10 s), with &#x27;Only flagged&#x27; and a technical table. Device-supplied names are shown in isolated (unicode-bidi) elements; flows matched by a &#x27;This is fine&#x27; rule get a &#x27;Marked as fine by you&#x27; chip.</td></tr>
 <tr><td><code class="fi-name">TechTable</code><code class="fi-sig">({ flows, directory })</code></td><td>Technical table: time, device, endpoints, protocol, app, size, verdict, tier, confidence.</td></tr>
 </tbody></table>
 <h3 class="fi-mod" id="fi-frontend-src-views-Devices-jsx"><code>frontend/src/views/Devices.jsx</code></h3>
@@ -610,7 +841,9 @@
 </tbody></table>
 <h3 class="fi-mod" id="fi-frontend-src-views-Login-jsx"><code>frontend/src/views/Login.jsx</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
-<tr><td><code class="fi-name">authError</code><code class="fi-sig">(err, isRegister, hadInvite)</code></td><td>Maps sign-in/sign-up errors (401, 409, 403, 422, 429) to friendly sentences.</td></tr>
+<tr><td><code class="fi-name">authError</code><code class="fi-sig">(err, isRegister, hadInvite)</code></td><td>Maps sign-in/sign-up errors (401, 409, 403, 422 with the password-policy code, 429) to friendly sentences.</td></tr>
+<tr><td><code class="fi-name">passwordError</code><code class="fi-sig">(detail)</code></td><td>Maps a password-policy code (too short, too long, is the email, too common) to a friendly sentence.</td></tr>
+<tr><td><code class="fi-name">localPasswordProblem</code><code class="fi-sig">(password, email)</code></td><td>Checks length and &#x27;not the email address&#x27; in the browser before sending (the server checks again, plus the common-password list).</td></tr>
 <tr><td><code class="fi-name">inviteFromHash</code><code class="fi-sig">()</code></td><td>Reads the invite code from a #/register?invite=... link.</td></tr>
 <tr><td><code class="fi-name">Login</code><code class="fi-sig">({ onLoggedIn })</code> <span class="fi-kind">export</span></td><td>Sign-in / sign-up form; asks for an invite code when registration is closed; signs in right after sign-up.</td></tr>
 </tbody></table>
@@ -619,7 +852,7 @@
 <tr><td><code class="fi-name">ruleSentence</code><code class="fi-sig">(rule, directory)</code> <span class="fi-kind">export</span></td><td>Turns a rule into a sentence (&#x27;Always warn me about 203.0.113.66 - on all devices&#x27;).</td></tr>
 <tr><td><code class="fi-name">isIp</code><code class="fi-sig">(v)</code></td><td>Front-end check that text looks like an IP or CIDR (the server decides).</td></tr>
 <tr><td><code class="fi-name">Rules</code><code class="fi-sig">()</code> <span class="fi-kind">export</span></td><td>Rules page: your rules with on/off switches and delete, built-in rules, &#x27;Add a rule&#x27;.</td></tr>
-<tr><td><code class="fi-name">AddRuleDialog</code><code class="fi-sig">({ onClose, onCreated })</code></td><td>Form to add a rule by website, address or port, for all devices or one.</td></tr>
+<tr><td><code class="fi-name">AddRuleDialog</code><code class="fi-sig">({ onClose, onCreated })</code></td><td>Form to add a rule by website, address or port, for all devices or one; for &#x27;This is fine&#x27; the port option is hidden and the hints state how narrow an address or site must be; rule_too_broad gets its own sentence.</td></tr>
 </tbody></table>
 <h3 class="fi-mod" id="fi-frontend-src-views-Warnings-jsx"><code>frontend/src/views/Warnings.jsx</code></h3>
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>

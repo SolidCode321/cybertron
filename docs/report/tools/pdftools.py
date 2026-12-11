@@ -18,7 +18,7 @@ import sys
 import pymupdf
 
 TITLE = "CyberTron - Technical Report"
-VERSION = "v1.0 - 2026-12-10"
+VERSION = "v1.1 - 2026-12-11"
 GREY = (0.39, 0.45, 0.55)
 LINE = (0.89, 0.91, 0.94)
 

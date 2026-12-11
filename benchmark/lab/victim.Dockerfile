@@ -1,19 +1,22 @@
-# Lab victim: Ubuntu 24.04 with sshd + nginx + the CyberTron agent (built from ../../agent).
+# Lab victim: Ubuntu 24.04 with sshd + vsftpd + nginx + the CyberTron agent (built from ../../agent).
 # Build context is the repository root; victim.Dockerfile.dockerignore keeps it to agent/ + lab files.
 FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-       openssh-server nginx python3 python3-venv libpcap0.8 curl iproute2 ca-certificates procps \
+       openssh-server vsftpd nginx python3 python3-venv libpcap0.8 curl iproute2 ca-certificates procps \
     && rm -rf /var/lib/apt/lists/*
 
 # Deliberately weak lab-only credential (it is in benchmark/lab/scripts/passwords.txt so the
-# brute-force scenario can find it). This container is only reachable on the isolated lab network.
+# brute-force scenarios - SSH and FTP - can find it). This container is only reachable on the isolated lab network.
 RUN useradd -m -s /bin/bash labuser && echo 'labuser:sunshine' | chpasswd \
     && mkdir -p /run/sshd \
     && printf 'PasswordAuthentication yes\nKbdInteractiveAuthentication no\nPermitRootLogin no\nUseDNS no\nMaxStartups 100:30:200\nMaxAuthTries 3\n' \
-       > /etc/ssh/sshd_config.d/10-lab.conf
+       > /etc/ssh/sshd_config.d/10-lab.conf \
+    && mkdir -p /var/run/vsftpd/empty \
+    && printf 'listen=YES\nlisten_ipv6=NO\nbackground=YES\nanonymous_enable=NO\nlocal_enable=YES\nwrite_enable=NO\npam_service_name=vsftpd\nseccomp_sandbox=NO\nsecure_chroot_dir=/var/run/vsftpd/empty\npasv_enable=YES\npasv_min_port=30000\npasv_max_port=30020\nmax_login_fails=3\ndelay_failed_login=1\nmax_clients=50\nmax_per_ip=20\n' \
+       > /etc/vsftpd.conf
 
 COPY benchmark/lab/victim/site/ /var/www/html/
 RUN head -c 2000000 /dev/urandom > /var/www/html/video.bin  # a 'large' download for benign_web

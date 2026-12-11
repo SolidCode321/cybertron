@@ -1,9 +1,18 @@
 # CyberTron controlled attack lab.  Driven by ../run_scenarios.sh; see ../README.md.
 #
-# SAFETY: every attack runs on the `lab` network, which is `internal: true` (no gateway, no
-# route to the Mac's LAN or the internet). Only the victim has a second NIC (`uplink`) so its
-# agent can reach the CyberTron console at host.docker.internal; the agent captures on the
-# lab NIC only. Never point any scenario at an address outside 10.77.0.0/16.
+# SAFETY: every attack runs on the `lab` (10.77.0.0/16) and `ext` (100.66.0.0/16) networks. Both
+# are `internal: true` macvlan networks: Docker gives them a dummy parent link, no gateway and no
+# route to the Mac's LAN or the internet. `ext` is the lab's pretend "internet" (C2, backup,
+# cloud/NTP hosts; per-run exfiltration drop addresses 100.66.<repeat>.<100+i> are
+# added to the c2 container during a run), reachable only through the `router` container. 100.66.0.0/16 is carrier-grade
+# NAT space (RFC 6598): never routed on the internet. The console counts CGNAT as local by default,
+# so run it with DETECT_LOCAL_NETWORKS=10.77.0.0/16 (deploy/.env) to make ext "external". Only the victim has a third NIC (`uplink`) so its agent
+# can reach the CyberTron console at host.docker.internal; the agent captures on the lab NIC only.
+# Never point any scenario at an address outside 10.77.0.0/16 and 100.66.0.0/16.
+#
+# Why macvlan and not a plain bridge: Docker's iptables rules for an internal *bridge* drop every
+# packet whose source/destination is outside the bridge's own subnet, so a routed second subnet
+# cannot work there. Internal macvlan networks are not filtered by Docker and are still isolated.
 name: cybertron-lab
 
 x-logging: &logging
@@ -12,12 +21,19 @@ x-logging: &logging
 
 networks:
   lab:
-    driver: bridge
+    driver: macvlan
     internal: true
     enable_ipv6: false
     ipam:
       config:
         - subnet: 10.77.0.0/16
+  ext:   # pretend internet, behind `router`
+    driver: macvlan
+    internal: true
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: 100.66.0.0/16
   uplink:
     driver: bridge
 
@@ -72,12 +88,55 @@ services:
     init: true
     logging: *logging
 
-  c2:
-    image: python:3.12-slim
-    hostname: lab-c2
+  # Home router: forwards lab <-> ext (no NAT) and is the home DNS resolver (answers everything
+  # with fake addresses; nothing is forwarded anywhere).
+  router:
+    image: cybertron-lab/tools:latest
+    hostname: lab-router
+    cap_add: [NET_ADMIN]
+    sysctls: { net.ipv4.ip_forward: "1" }
     networks:
-      lab: { ipv4_address: 10.77.0.99 }
+      lab: { ipv4_address: 10.77.0.254 }
+      ext: { ipv4_address: 100.66.0.254 }
     volumes:
       - ./scripts:/lab:ro
-    command: ["python", "-u", "/lab/c2.py"]
+    command: ["python3", "-u", "/lab/inet_host.py", "--dns", "answer"]
+    init: true
+    logging: *logging
+
+  # "Internet" hosts on ext. Each routes the lab back via the router.
+  c2:   # attacker infrastructure: HTTP :80/:8080, HTTPS-like :443, UDP beacon :4500, rogue DNS
+    image: cybertron-lab/tools:latest
+    hostname: lab-c2
+    cap_add: [NET_ADMIN]
+    networks:
+      ext: { ipv4_address: 100.66.0.99 }
+    volumes:
+      - ./scripts:/lab:ro
+    command: ["bash", "-c", "ip route replace 10.77.0.0/16 via 100.66.0.254 && exec python3 -u /lab/inet_host.py --http 80,8080 --tcp 443 --udp 4500 --dns nxdomain"]
+    init: true
+    logging: *logging
+
+  backup:   # the household's cloud-backup provider (benign bulk upload target)
+    image: cybertron-lab/tools:latest
+    hostname: lab-backup
+    cap_add: [NET_ADMIN]
+    networks:
+      ext: { ipv4_address: 100.66.0.50 }
+    volumes:
+      - ./scripts:/lab:ro
+    command: ["bash", "-c", "ip route replace 10.77.0.0/16 via 100.66.0.254 && exec python3 -u /lab/inet_host.py --http 80 --tcp 443"]
+    init: true
+    logging: *logging
+
+  cloud:   # vendor cloud: NTP (UDP 123) and the software-update check (HTTPS-like :443)
+    image: cybertron-lab/tools:latest
+    hostname: lab-cloud
+    cap_add: [NET_ADMIN]
+    networks:
+      ext: { ipv4_address: 100.66.0.80 }
+    volumes:
+      - ./scripts:/lab:ro
+    command: ["bash", "-c", "ip route replace 10.77.0.0/16 via 100.66.0.254 && exec python3 -u /lab/inet_host.py --http 80 --tcp 443 --udp 123"]
+    init: true
     logging: *logging

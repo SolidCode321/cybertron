@@ -2,12 +2,14 @@
 # CyberTron scenario harness: run real attacks + benign traffic in an isolated Docker lab,
 # log every attack window, then score the console's verdicts/alerts against that log.
 #
-#   benchmark/run_scenarios.sh [--console URL] [--scenarios all|a,b,c] [--repeat N]
-#                              [--out DIR] [--keep-lab] [--email E --password P]
-#                              [--gap S] [--flush-wait S] [--source auto|api|db] [--no-build]
+#   benchmark/run_scenarios.sh [--console URL] [--set dev|test|benign|all[,..]] [--scenarios a,b,c]
+#                              [--repeat N] [--seed N] [--out DIR] [--keep-lab]
+#                              [--email E --password P] [--gap S] [--flush-wait S]
+#                              [--source auto|api|db] [--no-build]
+#   --set picks variant sets (default all = benign + dev + test); --scenarios picks names instead.
 #
-# SAFETY: all attacks run inside the `cybertron-lab` Docker network (internal, no gateway) and
-# only ever target the lab containers (10.77.0.0/16). Never change the targets to real hosts.
+# SAFETY: all attacks run inside the `cybertron-lab` Docker networks (internal, no gateway) and
+# only ever target the lab containers (10.77.0.0/16, pretend internet 100.66.0.0/24). Never change the targets to real hosts.
 # See benchmark/README.md.
 set -euo pipefail
 
@@ -20,7 +22,8 @@ source "$BENCH_DIR/lib.sh"   # scenarios, lab IPs, api/lab helpers, scenario spe
 
 CONSOLE="http://localhost:8080"
 AGENT_CONSOLE=""           # console URL as seen from the victim container (derived if empty)
-SCENARIOS="all"
+SCENARIOS=""
+SETS="all"
 REPEAT=1
 OUT=""
 KEEP_LAB=0
@@ -31,13 +34,15 @@ FLUSH_WAIT=60              # seconds after the last scenario before scoring
 SOURCE="auto"              # where score.py reads flows from
 BUILD=1
 
-usage() { sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --console) CONSOLE="${2%/}"; shift 2 ;;
     --agent-console) AGENT_CONSOLE="${2%/}"; shift 2 ;;
     --scenarios) SCENARIOS="$2"; shift 2 ;;
+    --set) SETS="$2"; shift 2 ;;
+    --seed) SEED="$2"; shift 2 ;;
     --repeat) REPEAT="$2"; shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
     --keep-lab) KEEP_LAB=1; shift ;;
@@ -53,14 +58,26 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ "$REPEAT" =~ ^[1-9][0-9]?$ ]] || die "--repeat must be 1..99"
+[[ "$SEED" =~ ^[0-9]{1,6}$ ]] || die "--seed must be an integer (0..999999)"
 [[ "$GAP" =~ ^[0-9]+$ && "$FLUSH_WAIT" =~ ^[0-9]+$ ]] || die "--gap/--flush-wait must be integers"
 case "$SOURCE" in auto | api | db) ;; *) die "--source must be auto, api or db" ;; esac
 
-if [[ "$SCENARIOS" == "all" ]]; then
-  SELECTED=("${ALL_SCENARIOS[@]}")
-else
+SELECTED=()
+if [[ -n "$SCENARIOS" && "$SCENARIOS" != "all" ]]; then
   IFS=',' read -r -a SELECTED <<<"$SCENARIOS"
   check_scenarios "${SELECTED[@]}"
+else
+  [[ "$SCENARIOS" == "all" ]] && SETS=all
+  IFS=',' read -r -a set_list <<<"$SETS"
+  for st in "${set_list[@]}"; do
+    case "$st" in
+      all) SELECTED+=("${BENIGN_SCENARIOS[@]}" "${DEV_SCENARIOS[@]}" "${TEST_SCENARIOS[@]}") ;;
+      benign) SELECTED+=("${BENIGN_SCENARIOS[@]}") ;;
+      dev) SELECTED+=("${DEV_SCENARIOS[@]}") ;;
+      test) SELECTED+=("${TEST_SCENARIOS[@]}") ;;
+      *) die "unknown set '$st' (dev, test, benign, all)" ;;
+    esac
+  done
 fi
 
 if [[ -z "$AGENT_CONSOLE" ]]; then
@@ -92,14 +109,27 @@ trap 'exit 130' INT TERM
 
 # ------------------------------------------------------------------------------ preflight
 preflight
-log "scenarios: ${SELECTED[*]} x$REPEAT  ->  $OUT"
+# The pretend internet (100.66.0.0/16) is CGNAT space, which the console counts as local unless
+# DETECT_LOCAL_NETWORKS says what "home" is. Without it the exfiltration detector never fires here.
+if [[ "$CONSOLE" =~ ://(localhost|127\.0\.0\.1)([:/]|$) ]]; then
+  local_nets="$(docker compose -f "$REPO_ROOT/deploy/docker-compose.yml" exec -T worker printenv DETECT_LOCAL_NETWORKS 2>/dev/null || true)"
+  if [[ "$local_nets" != *10.77.* ]]; then
+    log "WARNING: the console worker has DETECT_LOCAL_NETWORKS='${local_nets}'. Set DETECT_LOCAL_NETWORKS=10.77.0.0/16"
+    log "         in deploy/.env and restart (docker compose -f deploy/docker-compose.yml up -d), or the lab's"
+    log "         outside hosts (100.66.0.0/16) count as local and exfiltration scenarios cannot be detected."
+  else
+    log "console DETECT_LOCAL_NETWORKS=$local_nets"
+  fi
+fi
+log "scenarios (${#SELECTED[@]}): ${SELECTED[*]} x$REPEAT, seed $SEED  ->  $OUT"
 
 # ------------------------------------------------------------------------- console user + lab
 console_login
 lab_up_and_enroll
 
 # --------------------------------------------------------------------------- scenarios
-echo "scenario,label,start_utc,end_utc,attacker_ip,target_ip,command" >"$ATTACK_LOG"
+echo "$ATTACK_LOG_HEADER" >"$ATTACK_LOG"
+RUN_T0=$SECONDS
 total=$(( ${#SELECTED[@]} * REPEAT )); n=0
 for r in $(seq 1 "$REPEAT"); do
   for name in "${SELECTED[@]}"; do
@@ -112,7 +142,7 @@ for r in $(seq 1 "$REPEAT"); do
   done
 done
 
-log "all scenarios done; waiting ${FLUSH_WAIT}s for flow export + scoring to flush"
+log "all scenarios done in $(( (SECONDS - RUN_T0) / 60 )) min; waiting ${FLUSH_WAIT}s for flow export + scoring to flush"
 sleep "$FLUSH_WAIT"
 
 # ------------------------------------------------------------------------------ score

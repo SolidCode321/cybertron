@@ -1,0 +1,6 @@
+oracle
+test
+guest
+support
+deploy
+labuser

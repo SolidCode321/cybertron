@@ -16,7 +16,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-C2_IP = "10.77.0.99"
+C2_IP = "100.66.0.99"
 C2_SCENARIOS = {"beaconing", "exfiltration", "dns_tunnel"}
 DEVICE_REASON = "Unusual for this device"
 

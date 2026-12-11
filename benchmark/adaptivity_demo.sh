@@ -7,7 +7,7 @@
 #
 #   Phase A (before)  benign_web, beaconing, dns_tunnel, exfiltration, ssh_bruteforce, benign_web
 #   Step 1 (feedback) as the user: promote phase A's exfiltration alert (traffic to the fake C2
-#                     10.77.0.99) to a deny rule: POST /alerts/{id}/promote
+#                     100.66.0.99) to a deny rule: POST /alerts/{id}/promote
 #                     {action: deny, field: dst_ip, scope: all}  ("Always warn me about this computer")
 #   Step 2 (learning) benign web + SSH traffic on the victim until >= 500 eligible flows, then one
 #                     device-baseline cycle (app.baseline.run_baseline_cycle) run now instead of at
@@ -16,7 +16,7 @@
 #
 # Output: benchmark/results/adaptivity-<ts>/ (before.csv, after.csv, ADAPTIVITY.md, charts).
 # SAFETY: all attacks run inside the `cybertron-lab` Docker network (internal, no gateway) and
-# only target the lab containers (10.77.0.0/16). Never change the targets to real hosts.
+# only target the lab containers (10.77.0.0/16, pretend internet 100.66.0.0/24). Never change the targets to real hosts.
 set -euo pipefail
 
 BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -38,6 +38,9 @@ LEARN_SECONDS=300          # minimum benign learning traffic before the baseline
 BUILD=1
 # Separate console user so the promoted deny rule never leaks into run_scenarios.sh results.
 CRED_FILE="$LAB_DIR/.adaptivity-credentials"
+# The demo promotes a rule on the C2's address, so its exfiltration also goes to the C2 itself
+# (run_scenarios.sh uses a fresh per-run drop address instead; see lib.sh).
+export EXFIL_TO_C2=1
 
 # Scenario order per phase. "name:octet" -> source alias 10.77.<octet>.<100+index>; the second
 # benign_web gets its own octet so each run keeps a unique source IP. Phase B adds 2 to the octet.
@@ -121,7 +124,7 @@ PY
 # run_phase <attack_log> <octet-offset> <title>
 run_phase() {
   local log_file="$1" off="$2" title="$3" n=0 item name octet
-  echo "scenario,label,start_utc,end_utc,attacker_ip,target_ip,command" >"$log_file"
+  echo "$ATTACK_LOG_HEADER" >"$log_file"
   for item in "${PHASE[@]}"; do
     n=$(( n + 1 ))
     name="${item%%:*}"; octet=$(( ${item##*:} + off ))

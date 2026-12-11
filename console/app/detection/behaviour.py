@@ -1,10 +1,12 @@
 """Tier 1b behaviour detectors: patterns over time that per-flow ML cannot see.
 
-docs/CONTRACT.md, "Model-improvement loop - behaviour detectors (Tier 1b)". Four detectors
+docs/CONTRACT.md, "Model-improvement loop - behaviour detectors (Tier 1b)". Six detectors
 run next to the port-scan heuristics, inside the worker, on **every** flow of an agent
 (including flows an allow rule marks as fine - those still never alert):
 
-* :class:`BruteForceDetector`  -> ``brute_force``   many small connections to one login port
+* :class:`BruteForceDetector`  -> ``brute_force``   many estimated login attempts to one login port
+* :class:`FloodDetector`       -> ``dos``           connection / SYN flood against one service
+* :class:`ServiceProbeDetector`-> ``port_scan``     a few ports probed with tiny / empty exchanges
 * :class:`BeaconDetector`      -> ``botnet``        clockwork-regular connections to one service
 * :class:`DnsTunnelDetector`   -> ``dns_tunnel``    many / long random names under one domain
 * :class:`ExfilDetector`       -> ``exfiltration``  large one-way upload to a new outside address
@@ -49,6 +51,8 @@ KIND_BRUTE_FORCE = "brute_force"
 KIND_BEACON = "botnet"
 KIND_DNS_TUNNEL = "dns_tunnel"
 KIND_EXFIL = "exfiltration"
+KIND_DOS = "dos"
+KIND_PORT_SCAN = "port_scan"  # same kind + group as the vertical-scan heuristic in engine.py
 
 DEFAULT_AUTH_PORTS = (22, 21, 23, 3389, 5900, 445, 3306, 5432, 1433, 110, 143, 993, 995, 25, 587)
 AUTH_PORT_NAMES = {
@@ -104,7 +108,9 @@ class BehaviourConfig:
     bruteforce_min_attempts: int = 10
     bruteforce_malicious_attempts: int = 50
     bruteforce_window_s: float = 120.0
-    bruteforce_max_packets: int = 30
+    bruteforce_max_packets: int = 30  # ports without a built-in LoginProfile only
+    bruteforce_min_sessions: int = 3
+    bruteforce_fail_delay_s: float = 1.0
     bruteforce_cooldown_s: float = 600.0
     # Beaconing
     beacon_min_connections: int = 6
@@ -132,6 +138,19 @@ class BehaviourConfig:
     exfil_new_destination_only: bool = True
     exfil_familiar_ttl_s: float = 86_400.0
     exfil_cooldown_s: float = 1800.0
+    # Flood / DoS
+    flood_window_s: float = 30.0
+    flood_min_connections: int = 200
+    flood_malicious_connections: int = 1000
+    flood_min_half_open: int = 100
+    flood_cooldown_s: float = 600.0
+    # Service probe (small service/version scan)
+    probe_window_s: float = 60.0
+    probe_min_ports: int = 6
+    probe_min_empty_ports: int = 3
+    probe_max_packets: int = 12
+    probe_max_bytes: int = 4096
+    probe_cooldown_s: float = 300.0
 
     @classmethod
     def from_settings(cls, settings: Any = None) -> BehaviourConfig:
@@ -275,6 +294,9 @@ class BoundedKeys:
 
 @dataclass
 class _FlowView:
+    """The fields the detectors use. Byte counts are **payload** bytes (the agent runs nfstream
+    with ``accounting_mode=3``, docs/CONTRACT.md), so 0 means "no data was exchanged"."""
+
     agent: str
     src: str
     dst: str
@@ -286,6 +308,48 @@ class _FlowView:
     down: int | None
     name: str | None
     app: str
+    up_packets: int | None = None
+    down_packets: int | None = None
+    total_bytes: int = 0
+    duration_s: float | None = None
+
+    @property
+    def client_packets(self) -> int:
+        """Client -> server packets (half the total when the agent did not report it)."""
+        if self.up_packets is not None:
+            return self.up_packets
+        return (self.packets + 1) // 2
+
+    @property
+    def empty(self) -> bool:
+        """No payload in either direction: a SYN that was refused, ignored or never completed."""
+        if self.up is not None and self.down is not None:
+            return self.up == 0 and self.down == 0
+        return self.total_bytes == 0
+
+    @property
+    def half_open(self) -> bool:
+        """An empty TCP flow that never got past the handshake (<= 4 packets: SYN, SYN-ACK or
+        RST, maybe a retransmit). A completed but idle connection (e.g. an FTP data channel for
+        an empty listing: SYN, SYN-ACK, ACK, FIN, FIN, ACK) is not half-open."""
+        return self.proto == 6 and self.empty and self.packets <= 4
+
+    @property
+    def two_way_payload(self) -> bool:
+        """Both sides sent data, i.e. the handshake completed and the server answered."""
+        if self.up is not None and self.down is not None:
+            return self.up > 0 and self.down > 0
+        return False  # cannot tell: never treated as a completed login exchange
+
+
+def _duration_s(flow: dict[str, Any]) -> float | None:
+    d = _int(flow.get("duration_ms"))
+    if d is None:
+        start, end = _int(flow.get("flow_start_ms")), _int(flow.get("flow_end_ms"))
+        if start is None or end is None:
+            return None
+        d = end - start
+    return max(0, d) / 1000.0
 
 
 def _view(agent_id: uuid.UUID | str, flow: dict[str, Any]) -> _FlowView | None:
@@ -302,6 +366,10 @@ def _view(agent_id: uuid.UUID | str, flow: dict[str, Any]) -> _FlowView | None:
             down=_int(flow.get("dst2src_bytes")),
             name=(flow.get("requested_server_name") or None),
             app=str(flow.get("application_name") or ""),
+            up_packets=_int(flow.get("src2dst_packets")),
+            down_packets=_int(flow.get("dst2src_packets")),
+            total_bytes=int(flow.get("bidirectional_bytes") or 0),
+            duration_s=_duration_s(flow),
         )
     except (KeyError, TypeError, ValueError):
         return None
@@ -323,41 +391,138 @@ class _Detector:
 
 
 # ------------------------------------------------------------------------- brute force
-class BruteForceDetector(_Detector):
-    """>= N small TCP connections from one src to one dst on an auth port within the window.
+@dataclass(frozen=True)
+class LoginProfile:
+    """How a failed-login session of one protocol family looks in flow metadata.
 
-    "Small" = at most ``bruteforce_max_packets`` packets: a failed login attempt, not a real
-    working session (a normal interactive SSH/RDP session is far larger).
+    ``base_client_packets``: client -> server packets of a session with a single attempt (TCP
+    handshake + protocol greeting/negotiation + one credential + close). Every further attempt on
+    the same connection adds about ``packets_per_attempt`` client packets, up to ``max_attempts``
+    (what servers allow per connection: OpenSSH ``MaxAuthTries`` 6, vsftpd ``max_login_fails`` 3,
+    Dovecot/Postfix similar). A session with more than ``max_client_packets`` client packets is a
+    real working session (a shell, a file transfer, a mailbox sync), not a failed login.
+    """
+
+    name: str
+    base_client_packets: int
+    packets_per_attempt: int
+    max_attempts: int
+    max_client_packets: int
+
+    def attempts(self, client_packets: int) -> int:
+        extra = (client_packets - self.base_client_packets) // max(1, self.packets_per_attempt)
+        return max(1, min(self.max_attempts, 1 + extra))
+
+
+# SSH: SYN/ACK, banner, KEXINIT, key exchange, NEWKEYS, service request, auth, close ~ 10 client
+# packets; each further password ~ 2 (request + ACK of the failure). Cap 20 = 6 attempts
+# (MaxAuthTries); a scripted login that runs a command is already >= 20 client packets.
+SSH_PROFILE = LoginProfile("ssh", 10, 2, 6, 20)
+# Line-based text protocols (FTP, Telnet, POP3, IMAP, SMTP AUTH): handshake + ACK of the banner
+# + one USER/PASS pair (2 commands + 2 ACKs of the server's delayed replies) + close ~ 9 client
+# packets; each further pair ~ 4.
+TEXT_PROFILE = LoginProfile("text", 9, 4, 6, 33)
+# The same behind TLS (IMAPS/POP3S): + client hello, key exchange, finished.
+TLS_TEXT_PROFILE = LoginProfile("tls-text", 12, 4, 6, 36)
+# One credential per connection (RDP/NLA, VNC, SMB session setup, database logins): count
+# connections. The cap is generous because the negotiation alone can take ~20 packets.
+SINGLE_PROFILE = LoginProfile("single", 1, 1, 1, 30)
+LOGIN_PROFILES: dict[int, LoginProfile] = {
+    22: SSH_PROFILE,
+    21: TEXT_PROFILE,
+    23: TEXT_PROFILE,
+    25: TEXT_PROFILE,
+    110: TEXT_PROFILE,
+    143: TEXT_PROFILE,
+    587: TEXT_PROFILE,
+    993: TLS_TEXT_PROFILE,
+    995: TLS_TEXT_PROFILE,
+    3389: SINGLE_PROFILE,
+    5900: SINGLE_PROFILE,
+    445: SINGLE_PROFILE,
+    3306: SINGLE_PROFILE,
+    5432: SINGLE_PROFILE,
+    1433: SINGLE_PROFILE,
+}
+
+
+class BruteForceDetector(_Detector):
+    """Estimated *login attempts* from one src to one dst on an auth port within the window.
+
+    Tools reuse a connection for several guesses (hydra: ~3 per SSH or FTP connection), so the
+    detector estimates attempts per session instead of counting connections:
+
+    1. Only **completed login exchanges** count: TCP, payload in both directions (the handshake
+       completed and the server answered). A SYN flood or a port scan's half-open probes on port
+       22 are therefore never login attempts.
+    2. Only **login-sized** sessions count: at most the protocol family's
+       ``max_client_packets`` (see :class:`LoginProfile`; ports without a profile use one
+       attempt per connection and ``bruteforce_max_packets`` total packets). A real working
+       session - an interactive shell, a transfer, a scripted login running commands - is larger.
+    3. **Attempts per session** = 1 + the extra client packets beyond the single-attempt profile,
+       but each extra attempt must also be paid for in time: servers delay every failed login
+       (PAM ~2 s, vsftpd 1 s), so a session is credited at most
+       ``1 + duration / bruteforce_fail_delay_s`` attempts. A fast successful login (< 1 s) is
+       always one attempt, whatever its packet count; when a server does not delay failures
+       this degrades to counting connections (the previous behaviour).
+
+    Fires at >= ``bruteforce_min_attempts`` estimated attempts over >= ``bruteforce_min_sessions``
+    sessions within ``bruteforce_window_s``; malicious at ``bruteforce_malicious_attempts``.
     """
 
     def __init__(self, cfg: BehaviourConfig) -> None:
         super().__init__(cfg, max(cfg.max_events, cfg.bruteforce_malicious_attempts + 1))
         self.window_s = cfg.bruteforce_window_s
+        self.generic = LoginProfile("generic", 1, 1, 1, max(1, cfg.bruteforce_max_packets // 2))
+
+    def profile(self, port: int) -> LoginProfile:
+        return LOGIN_PROFILES.get(port, self.generic)
+
+    def session_attempts(self, f: _FlowView) -> int:
+        """Estimated login attempts in this flow (0 = not a login exchange)."""
+        cfg = self.cfg
+        if f.proto != 6 or f.dport not in cfg.bruteforce_ports or not f.two_way_payload:
+            return 0
+        prof = self.profile(f.dport)
+        client = f.client_packets
+        if prof is self.generic:
+            if f.packets > cfg.bruteforce_max_packets:
+                return 0
+        elif client > prof.max_client_packets:
+            return 0
+        n = prof.attempts(client)
+        if n > 1:
+            delay = max(0.01, cfg.bruteforce_fail_delay_s)
+            paid = 1 + int((f.duration_s or 0.0) / delay)
+            n = min(n, paid)
+        return n
 
     def observe(self, f: _FlowView, now: float) -> Verdict | None:
         cfg = self.cfg
-        if f.proto != 6 or f.dport not in cfg.bruteforce_ports:
-            return None
-        if f.packets > cfg.bruteforce_max_packets:
+        attempts = self.session_attempts(f)
+        if attempts == 0:
             return None
         self._maybe_gc(now)
         events: deque = self.keys.touch(
             (f.agent, f.src, f.dst, f.dport), now, lambda: deque(maxlen=self.max_events)
         )
-        events.append(now)
+        events.append((now, attempts))
         horizon = now - self.window_s
-        while events and events[0] < horizon:
+        while events and events[0][0] < horizon:
             events.popleft()
-        n = len(events)
-        if n < cfg.bruteforce_min_attempts:
+        sessions = len(events)
+        n = sum(e[1] for e in events)
+        if n < cfg.bruteforce_min_attempts or sessions < cfg.bruteforce_min_sessions:
             return None
         malicious = n >= cfg.bruteforce_malicious_attempts
         service = AUTH_PORT_NAMES.get(f.dport)
         target = f"{f.dst}:{f.dport}" + (f" ({service})" if service else "")
+        count = f"{n} login attempts" if sessions == n else f"about {n} login attempts"
+        over = f" over {sessions} connections" if sessions != n else ""
         return Verdict(
             "malicious" if malicious else "suspicious",
             0.95 if malicious else 0.8,
-            f"Password guessing: {n} login attempts from {f.src} to {target} "
+            f"Password guessing: {count} from {f.src} to {target}{over} "
             f"in {fmt_duration(self.window_s)}",
             "rules",
             key=KIND_BRUTE_FORCE,
@@ -640,6 +805,166 @@ class ExfilDetector(_Detector):
         )
 
 
+# ------------------------------------------------------------------------- flood / DoS
+class FloodDetector(_Detector):
+    """A flood of new connections from one src to one service (dst, port, protocol).
+
+    Per ``(agent, src, dst, dst_port, protocol)`` within ``flood_window_s`` (receive time):
+
+    * **connection flood** - >= ``flood_min_connections`` flows (each flow is a new connection;
+      nfstream re-exports a long-lived one only every ``active_timeout``, far below these
+      rates): an HTTP/ApacheBench-style flood or a connection-exhaustion attack;
+    * **SYN flood** - >= ``flood_min_half_open`` *half-open* TCP flows (no payload, <= 4
+      packets: the handshake never completed), which a normal client produces only on the odd
+      failed connect.
+
+    Malicious at >= ``flood_malicious_connections``. Kind ``dos``.
+
+    Benign traffic stays below because it either spreads over many services (browsing: many
+    destinations, each a few connections) or reuses connections (a browser or CDN client
+    fetching hundreds of objects over a handful of keep-alive connections - one flow each).
+    DNS and the periodic local services (NTP, mDNS, SSDP, DHCP, NetBIOS, LLMNR) are not counted:
+    their volume is the DNS-tunnel detector's business and they are one flow per query.
+    Not covered: a request flood over a few keep-alive connections (indistinguishable from the
+    CDN case by flow metadata) and a spoofed-source flood (one flow per fake source; Tier 2
+    may still flag it as DDoS).
+
+    Memory: per key, one ``[second, connections, empty]`` bucket per second (<= window + 1).
+    """
+
+    IGNORED_PORTS = PERIODIC_SERVICE_PORTS | {53}
+
+    def __init__(self, cfg: BehaviourConfig) -> None:
+        super().__init__(cfg, int(cfg.flood_window_s) + 2)
+        self.window_s = cfg.flood_window_s
+
+    def observe(self, f: _FlowView, now: float) -> Verdict | None:
+        cfg = self.cfg
+        if f.proto not in (6, 17) or f.dport in self.IGNORED_PORTS:
+            return None
+        if f.proto == 17 and f.sport in self.IGNORED_PORTS:
+            return None
+        try:
+            addr = ipaddress.ip_address(f.dst)
+        except ValueError:
+            return None
+        if addr.is_multicast or addr.is_unspecified or f.dst == "255.255.255.255":
+            return None
+        self._maybe_gc(now)
+        buckets: deque = self.keys.touch(
+            (f.agent, f.src, f.dst, f.dport, f.proto), now, lambda: deque(maxlen=self.max_events)
+        )
+        sec = math.floor(now)
+        empty = 1 if f.half_open else 0
+        if buckets and buckets[-1][0] == sec:
+            buckets[-1][1] += 1
+            buckets[-1][2] += empty
+        else:
+            buckets.append([sec, 1, empty])
+        horizon = now - self.window_s
+        while buckets and buckets[0][0] + 1 <= horizon:
+            buckets.popleft()
+        conns = sum(b[1] for b in buckets)
+        half_open = sum(b[2] for b in buckets)
+        syn_flood = half_open >= cfg.flood_min_half_open
+        if conns < cfg.flood_min_connections and not syn_flood:
+            return None
+        malicious = conns >= cfg.flood_malicious_connections
+        proto = "TCP" if f.proto == 6 else "UDP"
+        window = fmt_duration(self.window_s)
+        if syn_flood and half_open * 2 >= conns:
+            reason = (
+                f"SYN flood: {f.src} opened {half_open} half-open connections to "
+                f"{f.dst}:{f.dport} in {window} (the handshake never completed)"
+            )
+        else:
+            reason = (
+                f"Connection flood: {f.src} opened {conns} {proto} connections to "
+                f"{f.dst}:{f.dport} in {window}"
+            )
+        return Verdict(
+            "malicious" if malicious else "suspicious",
+            0.9 if malicious else 0.75,
+            reason,
+            "rules",
+            key=KIND_DOS,
+            kind=KIND_DOS,
+            group=(f.src, f.dst, f.dport),
+            cooldown_s=cfg.flood_cooldown_s,
+        )
+
+
+# ------------------------------------------------------------------------ service probe
+class ServiceProbeDetector(_Detector):
+    """A service/version scan of a few ports: below the vertical-scan threshold (> 20 ports).
+
+    Per ``(agent, src, dst)`` over TCP within ``probe_window_s``, each destination port is
+    classified from *all* its flows in the window:
+
+    * **probe-only** - every flow tiny (<= ``probe_max_packets`` packets and
+      <= ``probe_max_bytes`` payload each way): a banner grab, a version probe, a refused SYN;
+    * **empty** - at least one half-open flow: no payload and <= 4 packets (a SYN that was
+      refused, ignored or reset by the scanner itself - ``nmap -sS``/``-sV`` does this on every
+      port it checks). A completed connection that carried no data (an FTP data channel for an
+      empty listing) is not empty in this sense, so passive-FTP data ports never count.
+
+    Fires (kind ``port_scan``, same alert group as the scan heuristics) when >= ``probe_min_ports``
+    distinct ports are probe-only and >= ``probe_min_empty_ports`` of them had an empty flow.
+
+    Why these numbers (not lowered blindly): normal clients talk to *services they use*, with
+    real payload. A Windows PC using a NAS touches 445 + 139 (SMB, 139 often refused), 80/443
+    and the admin UI 5000/5001 - but SMB, HTTPS and the UI carry real data, so at most ~3 ports
+    are probe-only and one is empty. A browser, a media player or a printer uses 1-3 ports per
+    host. Six probe-only ports *with* three empty connections in a minute means someone is
+    knocking on doors, not using a service. Known look-alikes: a monitoring dashboard doing
+    TCP-port checks (no payload) on >= 6 services of one host, or HTTP checks on >= 6 services
+    while >= 3 are down - an allow rule on that monitor's address silences it.
+    """
+
+    def __init__(self, cfg: BehaviourConfig) -> None:
+        super().__init__(cfg)
+        self.window_s = cfg.probe_window_s
+
+    def observe(self, f: _FlowView, now: float) -> Verdict | None:
+        cfg = self.cfg
+        if f.proto != 6:
+            return None
+        self._maybe_gc(now)
+        ports: OrderedDict = self.keys.touch((f.agent, f.src, f.dst), now, OrderedDict)
+        known = f.up is not None and f.down is not None
+        biggest = max(f.up or 0, f.down or 0) if known else f.total_bytes
+        tiny = f.packets <= cfg.probe_max_packets and biggest <= cfg.probe_max_bytes
+        state = ports.get(f.dport)
+        if state is None:
+            state = ports[f.dport] = [now, True, False]
+        state[0] = now
+        state[1] = state[1] and tiny
+        state[2] = state[2] or f.half_open
+        ports.move_to_end(f.dport)
+        horizon = now - self.window_s
+        while ports:
+            first = next(iter(ports.values()))
+            if first[0] >= horizon and len(ports) <= self.max_events:
+                break
+            ports.popitem(last=False)
+        probe = [p for p, st in ports.items() if st[1]]
+        empty = sum(1 for p in probe if ports[p][2])
+        if len(probe) < cfg.probe_min_ports or empty < cfg.probe_min_empty_ports:
+            return None
+        return Verdict(
+            "suspicious",
+            0.75,
+            f"Service probe: {f.src} checked {len(probe)} ports on {f.dst} within "
+            f"{fmt_duration(self.window_s)} with only tiny exchanges ({empty} refused or "
+            f"empty connections)",
+            "rules",
+            key=KIND_PORT_SCAN,
+            kind=KIND_PORT_SCAN,
+            group=(f.src,),
+            cooldown_s=cfg.probe_cooldown_s,
+        )
+
+
 # --------------------------------------------------------------------------- facade
 _RANK = {"malicious": 2, "suspicious": 1}
 
@@ -654,10 +979,12 @@ class BehaviourDetectors:
         self.beacon = BeaconDetector(self.config)
         self.dns = DnsTunnelDetector(self.config)
         self.exfil = ExfilDetector(self.config)
+        self.flood = FloodDetector(self.config)
+        self.probe = ServiceProbeDetector(self.config)
 
     @property
     def detectors(self) -> tuple[_Detector, ...]:
-        return (self.brute, self.dns, self.exfil, self.beacon)
+        return (self.brute, self.dns, self.exfil, self.beacon, self.flood, self.probe)
 
     def observe(
         self, agent_id: uuid.UUID | str, flow: dict[str, Any], now: float | None = None
@@ -671,6 +998,8 @@ class BehaviourDetectors:
             self.dns.observe(f, t),
             self.exfil.observe(f, t),
             self.beacon.observe(f, flow, t),
+            self.flood.observe(f, t),
+            self.probe.observe(f, t),
         ]
         best: Verdict | None = None
         for v in hits:

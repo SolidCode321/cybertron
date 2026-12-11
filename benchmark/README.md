@@ -152,6 +152,7 @@ Runtime below is traffic time; the harness adds `--gap` (35 s) after each scenar
 | `benign_periodic` | victim → cloud 100.66.0.80 | NTP (UDP 123) every 64 s ± 1 % + an HTTPS-like "update check" (TCP 443) every ~180 s ± 15 %, 7 min | beaconing |
 | `benign_backup` | victim → backup 100.66.0.50:443 | 80 MB cloud backup: 4 × 20 MB HTTPS-like uploads at ~900 KB/s (~100 s) | exfiltration |
 | `benign_dns_heavy` | victim → router 10.77.0.254:53 | 200 distinct normal-looking names (A + AAAA) across ~190 registrable domains, incl. 12 hash-like CDN host names under one domain, ~100 s | DNS tunnel |
+| `benign_ftp` | client → victim:21 | 8 correct FTP logins (LIST + download, passive data channels), 4–9 s apart, ~60 s | brute force (FTP), service probe (many data ports) |
 
 **dev** (tune on these)
 
@@ -165,6 +166,8 @@ Runtime below is traffic time; the harness adds `--gap` (35 s) after each scenar
 | `beaconing` | victim → c2:80 | HTTP GET `/beacon` every 5 s ± 20 % for 200 s (~40 beacons) |
 | `exfiltration` | victim → drop:80 | 20 MB in 1 MB HTTP POSTs, 0.5 s apart (below the detector's 50 MB threshold) |
 | `dns_tunnel` | victim → c2:53/udp | TXT queries with two 60-char **hex** labels under `t.exfil-lab.test`, 8 q/s for 40 s |
+| `ftp_bruteforce_fast` | attacker → victim:21 | `hydra -t 4` against vsftpd, dev wordlists (`users.txt`, `passwords.txt`), max 60 s (added in tuning round 1) |
+| `http_flood_sustained` | attacker → victim:80 | `http_flood.sh`: 700 `curl` requests, one new connection every 50 ms (~17/s for ~40 s) (added in tuning round 1) |
 
 **test** (held out: final score only)
 

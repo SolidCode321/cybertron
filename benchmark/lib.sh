@@ -15,19 +15,22 @@ ALL_SCENARIOS=(benign_web benign_ssh port_scan service_scan ssh_bruteforce syn_f
   ssh_bruteforce_slow ftp_bruteforce port_scan_connect port_scan_slow udp_scan syn_flood_ssh
   http_flood_slow beacon_slow_http beacon_tls beacon_udp dns_tunnel_b32 dns_tunnel_short
   exfil_chunked exfil_drip
-  benign_periodic benign_backup benign_dns_heavy benign_ssh_admin)
+  benign_periodic benign_backup benign_dns_heavy benign_ssh_admin
+  ftp_bruteforce_fast http_flood_sustained benign_ftp)
 
 # Variant sets (docs/CONTRACT.md "Evaluation protocol"). dev = what detectors may be tuned on;
 # test = held-out variants with different rates/intervals/ports/domains/protocols, only for final
 # scoring; benign = normal traffic incl. look-alikes of each attack (false positives count).
 # shellcheck disable=SC2034
-DEV_SCENARIOS=(port_scan service_scan ssh_bruteforce syn_flood http_flood beaconing exfiltration dns_tunnel)
+DEV_SCENARIOS=(port_scan service_scan ssh_bruteforce syn_flood http_flood beaconing exfiltration dns_tunnel
+  ftp_bruteforce_fast http_flood_sustained)
 # shellcheck disable=SC2034
 TEST_SCENARIOS=(ssh_bruteforce_slow ftp_bruteforce port_scan_connect port_scan_slow udp_scan
   syn_flood_ssh http_flood_slow beacon_slow_http beacon_tls beacon_udp dns_tunnel_b32
   dns_tunnel_short exfil_chunked exfil_drip)
 # shellcheck disable=SC2034
-BENIGN_SCENARIOS=(benign_web benign_ssh benign_periodic benign_backup benign_dns_heavy benign_ssh_admin)
+BENIGN_SCENARIOS=(benign_web benign_ssh benign_periodic benign_backup benign_dns_heavy benign_ssh_admin
+  benign_ftp)
 
 # Lab addresses (fixed in lab/docker-compose.yml).
 #   lab 10.77.0.0/16: victim .0.10, client .0.20, attacker .0.66, router .0.254 (home DNS)
@@ -135,6 +138,8 @@ scenario_spec() {
       S_CMD="/lab/benign_ssh.sh $VICTIM_IP 5 $LAB_PASSWORD $seed" ;;
     benign_ssh_admin) S_SERVICE=client; S_LABEL=benign; S_TIMEOUT=200
       S_CMD="/lab/benign_ssh.sh $VICTIM_IP 5 $LAB_PASSWORD $seed 20 30" ;;
+    benign_ftp) S_SERVICE=client; S_LABEL=benign; S_TIMEOUT=150   # brute-force look-alike on port 21
+      S_CMD="/lab/benign_ftp.sh $VICTIM_IP 8 $LAB_PASSWORD $seed" ;;
     # ------------------------------------------------------------------ dev attacks
     port_scan)
       S_CMD="nmap -sS -Pn -n -T4 --max-rate 400 --top-ports 1000 -e eth0 -S $src $VICTIM_IP" ;;
@@ -146,6 +151,10 @@ scenario_spec() {
       S_CMD="timeout 40 hping3 -q -I eth0 -S -p 80 -i u2000 -c 10000 -a $src $VICTIM_IP || true" ;;
     http_flood)
       S_CMD="ab -q -n 4000 -c 20 -s 10 http://$VICTIM_IP/ | grep -E 'Complete requests|Requests per second' || true" ;;
+    ftp_bruteforce_fast)   # dev FTP brute force: 4 threads, dev wordlists, max 60 s (test: -t 2, test lists)
+      S_CMD="timeout 60 hydra -I -q -L /lab/users.txt -P /lab/passwords.txt -t 4 -f ftp://$VICTIM_IP || true" ;;
+    http_flood_sustained) S_TIMEOUT=90   # dev: ~15-20 new HTTP connections/s for ~40 s (curl, no keep-alive)
+      S_CMD="/lab/http_flood.sh $VICTIM_IP 700 0.05" ;;
     # ------------------------------------------------------------------ test attacks (attacker side)
     ssh_bruteforce_slow) S_TIMEOUT=170   # 1 thread, 3 s between connects, other users/passwords
       S_CMD="timeout 150 hydra -I -q -L /lab/users_test.txt -P /lab/passwords_test.txt -t 1 -W 3 -f ssh://$VICTIM_IP || true" ;;

@@ -472,6 +472,36 @@ plain `reason`, and an alert `kind`:
 - State is in memory per worker (lost on restart): keys/events bounded, least recently used key
   evicted first, idle keys garbage-collected after their window.
 
+### Tuning round 1 (supersedes the brute-force row above; adds two detectors)
+Byte counts are payload bytes (`accounting_mode=3`), so "payload" below means real data.
+- **Brute force counts estimated attempts, not connections.** A flow counts only if it is TCP to
+  an auth port with payload in **both** directions (handshake completed, server answered: SYN
+  floods and half-open scan probes never count) and is *login-sized* for its protocol family
+  (`LoginProfile` in behaviour.py: client→server packets ≤ SSH 20, FTP/Telnet/POP3/IMAP/SMTP 33,
+  IMAPS/POP3S 36, one-credential-per-connection protocols RDP/VNC/SMB/DB 30; other ports
+  `BRUTEFORCE_MAX_PACKETS`=30 total). Attempts per session = 1 + extra client packets beyond the
+  one-attempt profile (SSH base 10, +2 per attempt; text protocols base 9, +4; capped at 6), but
+  each extra attempt must be "paid" with `BRUTEFORCE_FAIL_DELAY_S`=1 s of session duration
+  (servers delay failed logins), so a fast successful login is always 1 attempt. Fires at
+  ≥ `BRUTEFORCE_MIN_ATTEMPTS`=10 estimated attempts over ≥ `BRUTEFORCE_MIN_SESSIONS`=3 sessions in
+  120 s (malicious ≥ 50). Reason: "Password guessing: about 27 login attempts from A to B:22 (SSH)
+  over 9 connections in 2 min" (plain "N login attempts" when every session counted one).
+- **Flood / DoS** (`kind=dos`, group src,dst,port, cooldown `FLOOD_COOLDOWN_S`=600): per
+  (src, dst, dst_port, protocol) in `FLOOD_WINDOW_S`=30 s, ≥ `FLOOD_MIN_CONNECTIONS`=200 flows
+  ("Connection flood: …", malicious ≥ `FLOOD_MALICIOUS_CONNECTIONS`=1000) or
+  ≥ `FLOOD_MIN_HALF_OPEN`=100 half-open TCP flows (no payload, ≤ 4 packets: "SYN flood: …").
+  DNS (53) and NTP/mDNS/SSDP/DHCP/NetBIOS/LLMNR and multicast/broadcast are not counted.
+  Not covered: request floods over a few keep-alive connections (same metadata as a CDN fetch)
+  and spoofed-source floods (one flow per fake source; Tier 2 may still flag them).
+- **Service probe** (`kind=port_scan`, same aggregation group `(src,)` and 300 s cooldown as the
+  vertical-scan heuristic, so one scan = one alert): per (src, dst) over TCP in
+  `PROBE_WINDOW_S`=60 s, ≥ `PROBE_MIN_PORTS`=6 ports whose every flow was tiny
+  (≤ `PROBE_MAX_PACKETS`=12 packets, ≤ `PROBE_MAX_BYTES`=4096 payload each way) and
+  ≥ `PROBE_MIN_EMPTY_PORTS`=3 of them with a half-open flow. Normal multi-port use of one host
+  (NAS: SMB 445 + 139 refused, 80/443, admin 5000/5001, DLNA) carries real data on most ports, and
+  passive-FTP data channels complete their handshake, so they stay below. Look-alike: a monitor
+  doing TCP-port checks on ≥ 6 services of one host (silence it with an allow rule).
+
 ## Alert aggregation v2 (DG-2)
 A repeat of an already-alerted `(agent, src_ip, dst_ip, tier, kind)` within the window **updates
 that alert** instead of being dropped: `alerts.occurrences` (int, default 1) and

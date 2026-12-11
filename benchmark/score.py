@@ -72,6 +72,7 @@ SCENARIOS = {
     "benign_periodic": ("benign", "clock sync (NTP every 64 s) + an update check every ~3 min to a cloud host"),
     "benign_backup": ("benign", "an 80 MB cloud backup upload to an outside backup host"),
     "benign_dns_heavy": ("benign", "heavy browsing: 200 distinct normal domain names resolved in ~100 s"),
+    "benign_ftp": ("benign", "8 correct FTP logins (list + download) 4-9 s apart"),
     # dev
     "port_scan": ("scan", "an nmap SYN scan of the top 1000 ports"),
     "service_scan": ("scan", "an nmap service/version scan of a few ports"),
@@ -81,6 +82,8 @@ SCENARIOS = {
     "beaconing": ("beaconing", "a compromised device calling home over HTTP every 5 s +-20 %"),
     "exfiltration": ("exfiltration", "a compromised device uploading 20 MB over HTTP to an outside server"),
     "dns_tunnel": ("dns_tunnel", "data smuggled out in long hex DNS labels, 8 queries/s"),
+    "ftp_bruteforce_fast": ("brute_force", "a hydra password-guessing attack on FTP (4 threads, dev wordlists)"),
+    "http_flood_sustained": ("http_dos", "a sustained HTTP connection flood (~15-20 new connections/s for ~40 s)"),
     # test (held out)
     "ssh_bruteforce_slow": ("brute_force", "a slow SSH brute force (1 thread, 3 s waits, other user list)"),
     "ftp_bruteforce": ("brute_force", "a hydra brute force against the victim's FTP server"),

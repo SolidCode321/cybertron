@@ -58,7 +58,9 @@ class Settings(BaseSettings):
     bruteforce_min_attempts: int = 10
     bruteforce_malicious_attempts: int = 50
     bruteforce_window_s: float = 120
-    bruteforce_max_packets: int = 30
+    bruteforce_max_packets: int = 30  # ports without a built-in login profile only
+    bruteforce_min_sessions: int = 3
+    bruteforce_fail_delay_s: float = 1.0
     bruteforce_cooldown_s: float = 600
     beacon_min_connections: int = 6
     beacon_malicious_connections: int = 20
@@ -83,6 +85,17 @@ class Settings(BaseSettings):
     exfil_new_destination_only: bool = True
     exfil_familiar_ttl_s: float = 86_400
     exfil_cooldown_s: float = 1800
+    flood_window_s: float = 30
+    flood_min_connections: int = 200
+    flood_malicious_connections: int = 1000
+    flood_min_half_open: int = 100
+    flood_cooldown_s: float = 600
+    probe_window_s: float = 60
+    probe_min_ports: int = 6
+    probe_min_empty_ports: int = 3
+    probe_max_packets: int = 12
+    probe_max_bytes: int = 4096
+    probe_cooldown_s: float = 300
 
     # Ingest stream (contract: XADD cybertron:flows MAXLEN ~200000, group "scorers")
     flow_stream: str = "cybertron:flows"

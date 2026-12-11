@@ -42,6 +42,7 @@ def _det(**overrides) -> BehaviourDetectors:
 
 
 def _ssh(i: int, packets: int = 22, **kw) -> dict:
+    """One failed SSH login session (completed handshake, payload both ways, one attempt)."""
     flow = make_flow(
         src_ip=ATTACKER,
         src_port=40000 + i,
@@ -50,6 +51,11 @@ def _ssh(i: int, packets: int = 22, **kw) -> dict:
         protocol=6,
         bidirectional_packets=packets,
         bidirectional_bytes=packets * 120,
+        src2dst_packets=packets // 2,
+        dst2src_packets=packets - packets // 2,
+        src2dst_bytes=packets * 50,
+        dst2src_bytes=packets * 70,
+        duration_ms=300,
         requested_server_name=None,
     )
     flow.update(kw)

@@ -479,7 +479,8 @@ def test_anomaly_noise_cannot_mask_a_later_brute_force(db, tenant):  # noqa: F81
     kinds = sorted(a.kind for a in alerts)
     assert kinds == ["brute_force", "unusual_activity"]
     anomaly = next(a for a in alerts if a.kind == "unusual_activity")
-    assert anomaly.severity == "low" and anomaly.occurrences == 5 + 9  # the per-source group
+    # the per-source group; the first noise flow only arms the anomaly alert gate (2 in 5 min)
+    assert anomaly.severity == "low" and anomaly.occurrences == 5 - 1 + 9
 
 
 def test_different_kind_same_source_gets_its_own_alert():

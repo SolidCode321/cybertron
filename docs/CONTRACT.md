@@ -161,6 +161,7 @@ Flows always get their verdict. Alerts are deduplicated: at most one alert per
 own cooldown). Severity: malicious → high, suspicious → medium.
 **Anomaly-tier alerts** (weak signals) are grouped more coarsely — at most one per
 `(agent_id, src_ip)` per 15 minutes whatever the destination — and get severity **low**.
+Since M2 they also need ≥ 2 flagged flows within 5 min to open (Phase 1c-c "Anomaly alert gate").
 
 ## Feedback loop / rules API (prefix `/api/v1`, user auth, tenant-scoped)
 | Method & path | Body → Response |
@@ -372,25 +373,53 @@ Table `device_baselines` (migration `0004_device_baselines`):
 (`learning` | `active`), `eligible_flows` int, `n_train` int, `threshold` float nullable,
 `model` LargeBinary nullable (joblib bytes of an sklearn Pipeline exposing `score_samples`),
 `feature_version` str, `trained_at` timestamptz nullable, `version` int (increments per retrain).
+Migration `0008_baseline_v2` adds `algo` str (baseline method of `model`; existing rows get
+`'iforest'`, new trainings write `'m2'`) and `services` JSON nullable (seen-services list
+`[[protocol, port], ...]`, sorted; NULL for `iforest` rows).
 
-## Training (worker, every `BASELINE_INTERVAL_MIN`=15)
+## Training (worker, every `BASELINE_INTERVAL_MIN`=15) — method "M2" (ml/reports/BASELINE_RESEARCH.md)
 - Eligible flows for an agent: received in the last `BASELINE_WINDOW_DAYS`=7 and **not** flagged
   by Tier 1 or Tier 2 (i.e. verdict benign/unknown, or tier `anomaly` — anomaly-only flags are
   kept because they are exactly what the baseline must learn to accept).
-- If eligible ≥ `BASELINE_MIN_FLOWS`=500 and (no model, or `trained_at` older than
-  `BASELINE_RETRAIN_HOURS`=24): train `Pipeline(FunctionTransformer(np.arcsinh), IsolationForest(n_estimators=100, random_state=42))`
-  on the most recent ≤ `BASELINE_MAX_FLOWS`=20000 eligible flows, features via
-  `cybertron_ml.features.from_flow_records` (flows must therefore persist enough of the
-  FlowRecord to rebuild the vector — see below). `threshold` = the `BASELINE_FPR`=0.01 quantile
-  of the training scores. `status` → `active`.
+- Train when eligible ≥ `BASELINE_MIN_FLOWS`=500 (2000 recommended: see below) and (no model,
+  `trained_at` older than `BASELINE_RETRAIN_HOURS`=24, `feature_version` changed, or
+  **`algo` ≠ `m2`** — so every pre-M2 IsolationForest baseline is retrained once on the next cycle).
+- Training window: the most recent ≤ `BASELINE_MAX_FLOWS`=20000 eligible flows, ordered
+  **oldest first**, features via `cybertron_ml.features.from_flow_records`.
+- **Poisoning guard:** a window flow is dropped when its `(src_ip, dst_ip)` pair (either direction)
+  had a Tier-1/Tier-2 flagged flow (verdict malicious/suspicious, tier `rules`/`ml`) within
+  ±`BASELINE_POISON_MARGIN_S`=300 s (receive time). Stops e.g. the anomaly-only flows of an nmap
+  scan from being learned as normal. Fewer than 10 usable flows → no training.
+- Model: `Pipeline(FunctionTransformer(np.arcsinh), StandardScaler(), MahalanobisNovelty())`
+  (`cybertron_ml.baseline_models`; Ledoit-Wolf covariance, `score_samples = −Mahalanobis distance`,
+  higher = more normal). Fitted on the oldest `1 − BASELINE_VAL_FRACTION` (0.8) of the window
+  only (never refitted on 100%: that would invalidate the threshold).
+- `threshold` = quantile of the scores of the **newest** `BASELINE_VAL_FRACTION` (20%) at
+  `q_eff = max(BASELINE_FPR, 1/n_val)`, `BASELINE_FPR`=0.0025. With 500 flows `n_val`=100 so
+  `q_eff`=1%; from 2000 flows on the 0.25% target is reached — hence the 2000 recommendation.
+- **Seen services:** `{(protocol, min(src_port, dst_port))}` over the *whole* window → `services`.
+- `status` → `active`, `algo` → `m2`, `version` + 1.
 - Flows must persist the full FlowRecord numeric fields needed by `from_flow_records`
   (directional packet/byte counts, duration, protocol, and the `features` dict). If the current
   `flows` storage loses any of them, store them (e.g. merge into `flows.features`) going forward.
 
 ## Scoring
-Tier 3 uses the device baseline when `status=active` (reason `"Unusual for this device (score=-0.71)"`),
-otherwise the global anomaly model as before (reason unchanged). Alert kind stays `unusual_activity`.
+Tier 3 uses the device baseline when `status=active`, otherwise the global anomaly model as
+before (reason unchanged). With an `m2` baseline a flow is flagged when
+`score < threshold` **or** its service `(protocol, min(src_port, dst_port))` is not in `services`.
+Reasons: shape only `"Unusual for this device (score=-41.20)"`; new service only
+`"First time this device used TCP port 3306"` (UDP likewise; `ICMP`, `IP protocol N` otherwise;
+confidence 0.5); both: the shape reason + `"; new service"`. Alert kind stays `unusual_activity`
+(severity low). An `iforest` row (transition) still loads and scores by shape only until retrained.
 Baselines are cached in the worker and reloaded when `version` changes.
+
+**Anomaly alert gate** (every anomaly-tier verdict, device baseline or global model): a *new*
+anomaly alert for key `(agent, src_ip)` opens only once ≥ `ANOMALY_ALERT_MIN_FLOWS`=2 flagged
+flows of that key arrived within `ANOMALY_ALERT_GATE_S`=300 s (receive time). Below the gate the
+flow keeps `verdict=suspicious`, `tier=anomaly` (visible in Flows) but raises no alert. Once
+open, the existing 900 s sliding window and `occurrences` counting apply unchanged (the alert
+starts at `occurrences=1`). Rule, scan, behaviour and ML alerts are never gated.
+`ANOMALY_ALERT_MIN_FLOWS=1` disables the gate.
 
 ## API / dashboard
 `GET /agents` rows add `baseline: {status, eligible_flows, min_flows, progress (0..1), trained_at, version}`
@@ -398,9 +427,14 @@ Baselines are cached in the worker and reloaded when `version` changes.
 Dashboard device card: "Learning what's normal for this device · 60%" → "Knows this device's normal behaviour".
 
 ## Evaluation
-`console/app/baseline_eval.py` (CLI `python -m app.baseline_eval --agent <id> [--split 0.7]`): time-ordered split
-of an agent's eligible flows; train a baseline on the first part; report the flag rate on the held-out
-part for (a) the global anomaly model and (b) the device baseline. Prints a JSON + text summary.
+`console/app/baseline_eval.py` (CLI `python -m app.baseline_eval --agent <id> [--first H --step H]
+[--split 0.7] [--days 7]`): default **rolling-origin folds** over the agent's eligible flows
+(time-ordered by `flow_start`): fold *i* trains exactly like the worker on everything before
+`first + i·step` hours and tests on the next `step` hours (default: 3 folds over the second half
+of the span). Reports per fold and pooled: the device baseline's flag rate (target
+`BASELINE_FPR`), the shape part, the **new-service rate**, the calibrated threshold and `q_eff`,
+the anomaly alerts the console would raise (with the alert gate), and the global anomaly model's
+flag rate. `--split F` keeps the old single time-ordered split. Prints a JSON + text summary.
 
 ---
 

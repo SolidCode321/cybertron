@@ -3,6 +3,10 @@
 Each agent's ``device_baselines`` row is checked at most every ``ttl`` seconds; the model
 bytes are only (re)loaded when the row's ``version`` changes. Load problems are logged and
 the agent falls back to the global anomaly model.
+
+Both baseline methods load during the transition: an ``m2`` row carries its seen-services set
+(Tier 3 then also flags never-seen services); an older ``iforest`` row (``services`` NULL) still
+scores by shape only until the next cycle retrains it as ``m2``.
 """
 
 from __future__ import annotations
@@ -27,6 +31,9 @@ class ActiveBaseline:
     version: int
     threshold: float
     model: Any  # exposes score_samples(X) (higher = more normal)
+    # Seen (protocol, service port) pairs; None = no novelty check (pre-m2 baseline).
+    services: frozenset[tuple[int, int]] | None = None
+    algo: str = ""
 
 
 class BaselineCache:
@@ -64,6 +71,8 @@ class BaselineCache:
                 DeviceBaseline.version,
                 DeviceBaseline.threshold,
                 DeviceBaseline.feature_version,
+                DeviceBaseline.algo,
+                DeviceBaseline.services,
             ).where(DeviceBaseline.agent_id == agent_id)
         ).first()
         if row is None or row.status != "active" or row.threshold is None:
@@ -88,9 +97,16 @@ class BaselineCache:
             model = load_model(blob)
             if not callable(getattr(model, "score_samples", None)):
                 raise TypeError("baseline model has no score_samples()")
+            services = (
+                frozenset((int(p), int(port)) for p, port in row.services)
+                if row.services is not None
+                else None
+            )
         except Exception:  # noqa: BLE001 - never stop scoring over a baseline
             log.exception("cannot load baseline v%s of agent %s", row.version, agent_id)
             return None
         self.loads += 1
-        log.info("loaded device baseline v%d for agent %s", row.version, agent_id)
-        return ActiveBaseline(agent_id, int(row.version), float(row.threshold), model)
+        log.info("loaded device baseline v%d (%s) for agent %s", row.version, row.algo, agent_id)
+        return ActiveBaseline(
+            agent_id, int(row.version), float(row.threshold), model, services, row.algo or ""
+        )

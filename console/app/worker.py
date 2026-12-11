@@ -497,6 +497,8 @@ def main() -> None:
     engine = DetectionEngine(
         model_dir=settings.model_dir,
         baselines=BaselineCache(ttl=float(settings.baseline_cache_ttl_s)),
+        anomaly_gate_flows=int(settings.anomaly_alert_min_flows),
+        anomaly_gate_s=float(settings.anomaly_alert_gate_s),
     )
     if not engine.models.loaded:
         log.warning("no ML models loaded from %s: running rules-only", settings.model_dir)

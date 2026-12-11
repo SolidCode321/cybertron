@@ -350,6 +350,9 @@ export const copy = {
       headline: (src, dst) => `Unusual activity on ${src}`,
       explain:
         'This connection looked unlike the normal traffic CyberTron has learned. It may be harmless, or it may be something new.',
+      // Reason "First time this device used TCP port N" (or "...; new service") from the device baseline.
+      explainNewService: (service) =>
+        `This device used a service it has never used before${service ? ` (${service})` : ''}. It may be a new app or game, or something you did not set up.`,
       todo:
         'If you recognise it — for example a new app or game — choose “This is fine”. If not, keep an eye on this device.',
     },

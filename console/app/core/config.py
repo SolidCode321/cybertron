@@ -43,11 +43,17 @@ class Settings(BaseSettings):
     # Per-device adaptive anomaly baseline (docs/CONTRACT.md, Phase 1c-c)
     baseline_interval_min: float = 15
     baseline_window_days: int = 7
-    baseline_min_flows: int = 500
+    baseline_min_flows: int = 500  # 2000 recommended: the validation slice is 20% of it
     baseline_retrain_hours: float = 24
     baseline_max_flows: int = 20_000
-    baseline_fpr: float = 0.01
+    baseline_fpr: float = 0.0025
+    baseline_val_fraction: float = 0.2  # newest share of the training window = threshold slice
+    baseline_poison_margin_s: float = 300  # +-5 min around Tier-1/2 flags of the same pair
     baseline_cache_ttl_s: float = 60
+    # Anomaly alert gate: an anomaly-tier alert opens only after this many flagged flows of the
+    # same (agent, src_ip) within ANOMALY_ALERT_GATE_S (1 = no gate).
+    anomaly_alert_min_flows: int = 2
+    anomaly_alert_gate_s: float = 300
 
     # Behaviour detectors, Tier 1b (docs/CONTRACT.md "Model-improvement loop"). Contract
     # defaults; see app/detection/behaviour.py for the exact semantics of each threshold.

@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, LargeBinary, String, Uuid
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Uuid, text
 from sqlalchemy.orm import Mapped, deferred, mapped_column
 
 from app.core.db import Base
@@ -29,3 +29,12 @@ class DeviceBaseline(Base):
     feature_version: Mapped[str] = mapped_column(String(16), nullable=False, default="")
     trained_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Baseline method of ``model`` (migration 0008): "m2" = arcsinh -> StandardScaler ->
+    # Mahalanobis (Ledoit-Wolf) + seen-services set; "iforest" = the original IsolationForest.
+    # A row whose algo is not the current one is retrained on the next cycle.
+    algo: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="", server_default=text("'iforest'")
+    )
+    # Seen services over the whole training window: sorted [[protocol, min(src, dst port)], ...]
+    # (None for "iforest" baselines, which have no novelty check).
+    services: Mapped[list | None] = mapped_column(JSON, nullable=True)

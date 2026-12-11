@@ -100,6 +100,8 @@ def test_kind_anomaly_and_benign_flows(db, tenant2):
     engine = DetectionEngine(models=fake_bundle(anomaly_score=-2.0))
     assert engine.score(db, user.id, a.id, make_flow()).kind == "unusual_activity"
     process_message(db, engine, _msg(user, a, [make_flow()]))
+    assert db.scalar(select(Alert)) is None  # anomaly alert gate: 1 flagged flow, no alert
+    process_message(db, engine, _msg(user, a, [make_flow()]))
     assert db.scalar(select(Alert)).kind == "unusual_activity"
     benign = DetectionEngine(models=fake_bundle([[0.99, 0.01, 0.0]]))
     assert benign.score(db, user.id, a.id, make_flow()).kind is None

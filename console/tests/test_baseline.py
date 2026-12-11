@@ -18,18 +18,22 @@ from sqlalchemy import create_engine, inspect, select
 from app import baseline_eval
 from app.baseline import (
     RECORD_COLUMNS,
+    build_pipeline,
+    dump_model,
+    fit_baseline,
     flow_row_to_record,
     load_model,
+    poisoned_mask,
     run_baseline_cycle,
 )
 from app.core.config import Settings
 from app.detection.baselines import BaselineCache
 from app.detection.engine import DetectionEngine
 from app.detection.models import ModelBundle
-from app.models import Agent, DeviceBaseline, Flow, User
-from app.worker import _flow_row
+from app.models import Agent, Alert, DeviceBaseline, Flow, Rule, User
+from app.worker import _flow_row, process_message
 from tests.conftest import enroll_agent, register_and_login
-from tests.test_ml_engine import fake_bundle
+from tests.test_ml_engine import FakeClock, fake_bundle
 
 CONSOLE_DIR = Path(__file__).resolve().parent.parent
 MIN = 500
@@ -214,17 +218,42 @@ def test_eligibility_excludes_rules_and_ml_flags(db, session_factory, tenant):
     assert baseline_row(db, agent).eligible_flows == 400 + 50 + 20 + 20
 
 
-def test_threshold_is_the_fpr_quantile_of_training_scores(db, session_factory, tenant):
+def test_training_split_and_validation_threshold(db, session_factory, tenant):
+    """Fit on the oldest 80%, threshold = q_eff quantile of the newest 20% (not refitted)."""
     user, agent = tenant
     recs = records(2000, seed=4)
     add_flows(db, user, agent, recs)
     (result,) = run_baseline_cycle(session_factory, settings())
     row = baseline_row(db, agent)
     model = load_model(row.model)
-    scores = model.score_samples(from_flow_records(recs))
-    assert row.threshold == pytest.approx(float(np.quantile(scores, 0.01)))
-    assert 0.005 <= float((scores < row.threshold).mean()) <= 0.015
+    X = from_flow_records(recs)  # noqa: N806
+    # The stored model is the one fitted on the oldest 1600 flows only.
+    ref = build_pipeline().fit(X[:1600])
+    np.testing.assert_allclose(model.score_samples(X), ref.score_samples(X))
+    val = model.score_samples(X[1600:])
+    assert row.threshold == pytest.approx(float(np.quantile(val, 0.01)))
+    assert row.algo == "m2" and row.n_train == 2000
     assert result.n_train == 2000 and result.threshold == pytest.approx(row.threshold)
+    assert row.services == [[6, 443], [17, 53]] and result.n_services == 2
+
+
+def test_fit_baseline_q_eff_never_below_one_validation_score():
+    recs = records(500, seed=40)
+    fitted = fit_baseline(recs, fpr=0.0025, val_fraction=0.2)
+    assert (fitted.n_fit, fitted.n_val) == (400, 100)
+    assert fitted.q_eff == pytest.approx(0.01)  # max(0.0025, 1/100)
+    assert fitted.threshold == pytest.approx(float(np.quantile(fitted.val_scores, 0.01)))
+    big = fit_baseline(records(2000, seed=41), fpr=0.0025, val_fraction=0.2)
+    assert big.q_eff == pytest.approx(0.0025) and big.n_val == 400
+    with pytest.raises(ValueError):
+        fit_baseline(recs, fpr=0.01, val_fraction=1.0)
+
+
+def test_default_settings_are_m2():
+    s = Settings()
+    assert s.baseline_fpr == 0.0025 and s.baseline_val_fraction == 0.2
+    assert s.baseline_min_flows == 500
+    assert s.anomaly_alert_min_flows == 2 and s.anomaly_alert_gate_s == 300
 
 
 def test_max_flows_caps_training_set(db, session_factory, tenant):
@@ -431,12 +460,45 @@ def shifted_global_bundle(n: int = 3000) -> ModelBundle:
 
 def test_evaluate_device_baseline_beats_shifted_global_model():
     result = baseline_eval.evaluate(records(4000, seed=21), 0.7, shifted_global_bundle(), 0.01)
+    assert result["mode"] == "split"
     assert result["n_train"] == 2800 and result["n_test"] == 1200
-    device = result["device_baseline"]["test_flag_rate"]
+    d = result["device_baseline"]
+    device = d["test_flag_rate"]
     glob = result["global_model"]["test_flag_rate"]
-    assert 0.003 <= device <= 0.03, result
+    assert 0.002 <= device <= 0.04, result
+    assert d["new_service_rate"] == 0.0 and d["q_eff"] == pytest.approx(0.01)
     assert glob >= 0.2 and glob > 5 * device, result
     assert "Device baseline: flags" in baseline_eval.summary(result)
+
+
+def test_evaluate_rolling_folds_and_new_service_rate():
+    recs = records(4000, seed=24)  # one flow per second: ~1.1 h
+    for r in recs[3500:3510]:  # a service first used in the last fold
+        r["dst_port"] = 3306
+    folds = baseline_eval.make_folds(4000 / 3600, first=0.5, step=0.2)
+    assert [round(f.t0, 2) for f in folds] == [0.5, 0.7, 0.9, 1.1]
+    result = baseline_eval.evaluate(recs, bundle=shifted_global_bundle(), fpr=0.0025, folds=folds)
+    assert result["mode"] == "folds" and len(result["folds"]) == 4
+    for f in result["folds"]:  # rolling origin: train on everything before the test window
+        assert f["train_h"][1] == f["test_h"][0] and f["n_train"] > 1000
+    p = result["pooled"]
+    assert p["n_test"] == sum(f["n_test"] for f in result["folds"])
+    assert p["new_service_flagged"] == 10 and p["new_service_rate"] > 0
+    assert p["test_flag_rate"] <= 0.05 and p["global_test_flag_rate"] >= 0.2
+    text = baseline_eval.summary(result)
+    assert "rolling folds" in text and "new-service rate" in text
+    # Default folds: 3 over the second half of the span.
+    auto = baseline_eval.evaluate(records(1000, seed=25))
+    assert len(auto["folds"]) == 3 and auto["pooled"]["n_test"] >= 450
+
+
+def test_count_alerts_applies_the_gate():
+    t = [0.0, 1000.0, 1100.0, 1150.0, 5000.0]
+    keys = ["a"] * 5
+    flags = [True] * 5
+    # 0: gated, 1000: gated (> 300 s later), 1100: opens, 1150: repeat, 5000: gated
+    assert baseline_eval.count_alerts(t, keys, flags, 2, 300.0, 900.0) == 1
+    assert baseline_eval.count_alerts(t, keys, flags, 1, 300.0, 900.0) == 3
 
 
 def test_eval_cli_main(db, session_factory, tenant, monkeypatch, capsys):
@@ -453,6 +515,16 @@ def test_eval_cli_main(db, session_factory, tenant, monkeypatch, capsys):
     assert doc["agent_id"] == str(agent.id) and doc["n_flows"] == 1000
     assert doc["n_train"] == 700 and doc["global_model"]["model_version"] == "shifted"
     assert "Global model:" in out
+
+    # Default: rolling folds; --first/--step choose them explicitly.
+    assert baseline_eval.main(["--agent", str(agent.id)]) == 0
+    out = capsys.readouterr().out
+    doc = json.loads(out[: out.index("\n}\n") + 2])
+    assert doc["mode"] == "folds" and len(doc["folds"]) == 3
+    assert "new_service_rate" in doc["pooled"]
+    assert baseline_eval.main(["--agent", str(agent.id), "--first", "0.1", "--step", "0.05"]) == 0
+    out = capsys.readouterr().out
+    assert json.loads(out[: out.index("\n}\n") + 2])["mode"] == "folds"
 
     assert baseline_eval.main(["--agent", str(uuid.uuid4())]) == 2  # no flows
 
@@ -485,4 +557,213 @@ def test_migration_0004_upgrade_downgrade(tmp_path):
     assert insp.get_pk_constraint("device_baselines")["constrained_columns"] == ["agent_id"]
     command.downgrade(cfg, "0003_security")
     assert "device_baselines" not in inspect(engine).get_table_names()
+    engine.dispose()
+
+
+# ------------------------------------------------------------------ M2: new services
+def _usual_record(model, threshold: float, seed: int = 60, port: int = 443) -> dict:
+    """A fresh HTTPS (or DNS) record whose *shape* is normal for the trained baseline."""
+    for rec in records(200, seed=seed):
+        if rec["dst_port"] == port and model.score_samples(from_flow_records([rec]))[0] > threshold:
+            return rec
+    raise AssertionError("no usual record found")
+
+
+def test_new_service_is_flagged_with_plain_reason(db, session_factory, tenant):
+    user, agent = tenant
+    add_flows(db, user, agent, records(MIN, seed=61))
+    run_baseline_cycle(session_factory, settings())
+    row = baseline_row(db, agent)
+    rec = _usual_record(load_model(row.model), row.threshold)
+    engine = DetectionEngine()
+    v = engine.score(db, user.id, agent.id, rec)
+    assert v.verdict == "benign" and v.reason.startswith("Normal for this device")
+
+    v = engine.score(db, user.id, agent.id, {**rec, "dst_port": 3306})
+    assert v.verdict == "suspicious" and v.tier == "anomaly" and v.kind == "unusual_activity"
+    assert v.reason == "First time this device used TCP port 3306"
+    # The service is the lower port: a reply from 443 to an ephemeral port is still known.
+    v = engine.score(db, user.id, agent.id, {**rec, "src_port": 443, "dst_port": 51000})
+    assert v.verdict == "benign"
+    udp = {
+        **_usual_record(load_model(row.model), row.threshold, seed=62, port=53),
+        "dst_port": 5353,
+    }
+    assert "UDP port 5353" in engine.score(db, user.id, agent.id, udp).reason
+    # Shape *and* new service: the shape reason plus "; new service".
+    v = engine.score(db, user.id, agent.id, OUTLIER)
+    assert v.reason.startswith("Unusual for this device (score=") and v.reason.endswith(
+        "; new service"
+    )
+
+
+# ------------------------------------------------------------------ M2: poisoning guard
+def test_poisoning_guard_excludes_pairs_flagged_by_tier1_or_tier2(db, session_factory, tenant):
+    user, agent = tenant
+    t = datetime.now(UTC) - timedelta(hours=2)
+    add_flows(db, user, agent, records(MIN, seed=70), received_at=t - timedelta(hours=1))
+    attacker = "198.51.100.66"
+    # An nmap-like burst: Tier 1 flagged some flows, Tier 3 only flagged others (eligible).
+    flagged = [{**r, "dst_ip": attacker} for r in records(5, seed=71)]
+    add_flows(db, user, agent, flagged, verdict="suspicious", tier="rules", received_at=t)
+    near = [{**r, "dst_ip": attacker} for r in records(30, seed=72)]
+    add_flows(db, user, agent, near, "suspicious", "anomaly", t + timedelta(minutes=4))
+    reverse = [{**r, "src_ip": attacker, "dst_ip": r["src_ip"]} for r in records(5, seed=73)]
+    add_flows(db, user, agent, reverse, "benign", "ml", t - timedelta(minutes=3))
+    later = [{**r, "dst_ip": attacker} for r in records(7, seed=74)]
+    add_flows(db, user, agent, later, "benign", "ml", t + timedelta(minutes=6))  # outside +-5 min
+
+    (result,) = run_baseline_cycle(session_factory, settings())
+    assert result.n_excluded == 30 + 5
+    row = baseline_row(db, agent)
+    assert row.eligible_flows == MIN + 30 + 5 + 7 and row.n_train == MIN + 7
+
+
+def test_poisoned_mask_window():
+    class R:
+        def __init__(self, src, dst, at):
+            self.src_ip, self.dst_ip, self.received_at = src, dst, at
+
+    t = datetime(2026, 12, 1, tzinfo=UTC)
+    flagged = [("a", "b", t)]
+    rows = [
+        R("a", "b", t + timedelta(seconds=300)),  # edge: inside
+        R("b", "a", t - timedelta(seconds=120)),  # reverse direction
+        R("a", "b", t + timedelta(seconds=301)),
+        R("a", "c", t),
+    ]
+    assert poisoned_mask(rows, flagged, 300.0) == [True, True, False, False]
+
+
+# ------------------------------------------------------------------ M2: anomaly alert gate
+def _msg(user, agent, flows):
+    return {"user_id": str(user.id), "agent_id": str(agent.id), "flows": json.dumps(flows)}
+
+
+def _alerts(db):
+    db.expire_all()
+    return db.scalars(select(Alert).order_by(Alert.created_at)).all()
+
+
+def test_anomaly_alert_gate(db, tenant):
+    user, agent = tenant
+    clock = FakeClock()
+    engine = DetectionEngine(models=fake_bundle(anomaly_score=-2.0), clock=clock)
+    flow = records(1, seed=80)[0]
+    process_message(db, engine, _msg(user, agent, [flow]))
+    assert _alerts(db) == []  # 1 flagged flow: no alert ...
+    stored = db.scalars(select(Flow).where(Flow.agent_id == agent.id)).all()
+    assert [(f.verdict, f.tier) for f in stored] == [("suspicious", "anomaly")]  # ... still flagged
+
+    clock.advance(400)  # the next one is more than 5 min later: still gated
+    process_message(db, engine, _msg(user, agent, [flow]))
+    assert _alerts(db) == []
+    clock.advance(120)  # 2 within 5 min: alert
+    process_message(db, engine, _msg(user, agent, [flow]))
+    (alert,) = _alerts(db)
+    assert alert.kind == "unusual_activity" and alert.severity == "low" and alert.occurrences == 1
+    clock.advance(600)  # existing 900 s sliding window: a repeat counts as an occurrence
+    process_message(db, engine, _msg(user, agent, [flow, flow]))
+    (alert,) = _alerts(db)
+    assert alert.occurrences == 3
+
+
+def test_alert_gate_does_not_delay_rule_or_ml_alerts(db, tenant):
+    user, agent = tenant
+    flow = records(1, seed=81)[0]
+    ml = DetectionEngine(models=fake_bundle([[0.0, 0.95, 0.05]]), clock=FakeClock())
+    process_message(db, ml, _msg(user, agent, [flow]))
+    assert [a.tier for a in _alerts(db)] == ["ml"]
+    db.add(Rule(user_id=user.id, action="deny", field="dst_ip", value=flow["dst_ip"]))
+    db.commit()
+    process_message(db, DetectionEngine(clock=FakeClock()), _msg(user, agent, [flow]))
+    assert sorted(a.tier for a in _alerts(db)) == ["ml", "rules"]
+    # Gate disabled (ANOMALY_ALERT_MIN_FLOWS=1): one anomaly flow alerts at once.
+    other = {**flow, "src_ip": "192.168.1.99", "dst_ip": "203.0.113.200"}
+    eng = DetectionEngine(models=fake_bundle(anomaly_score=-2.0), anomaly_gate_flows=1)
+    process_message(db, eng, _msg(user, agent, [other]))
+    assert "anomaly" in [a.tier for a in _alerts(db)]
+
+
+# ------------------------------------------------------------------ M2: version transition
+def test_old_iforest_baseline_scores_then_retrains_to_m2(db, session_factory, tenant):
+    from sklearn.pipeline import Pipeline
+    from sklearn.preprocessing import FunctionTransformer
+
+    user, agent = tenant
+    recs = records(MIN, seed=90)
+    add_flows(db, user, agent, recs)
+    X = from_flow_records(recs)  # noqa: N806
+    old = Pipeline(
+        [
+            ("asinh", FunctionTransformer(np.arcsinh)),
+            ("iforest", IsolationForest(n_estimators=50, random_state=42)),
+        ]
+    ).fit(X)
+    threshold = float(np.quantile(old.score_samples(X), 0.01))
+    now = datetime.now(UTC)
+    db.add(
+        DeviceBaseline(
+            agent_id=agent.id,
+            user_id=user.id,
+            status="active",
+            eligible_flows=MIN,
+            n_train=MIN,
+            threshold=threshold,
+            model=dump_model(old),
+            feature_version="1",
+            trained_at=now,
+            version=1,
+            algo="iforest",  # what migration 0008 gives pre-existing rows
+        )
+    )
+    db.commit()
+
+    engine = DetectionEngine(baselines=BaselineCache(ttl=0.0))
+    cached = engine.baselines.get(db, agent.id)
+    assert cached.algo == "iforest" and cached.services is None
+    rec = _usual_record(old, threshold, seed=91)
+    novel = {**rec, "dst_port": 3306}
+    v = engine.score(db, user.id, agent.id, novel)  # old blob: shape only, no novelty check
+    assert v.verdict == "benign" and v.reason.startswith("Normal for this device")
+
+    # Fresh (trained 1 min ago) but the wrong algo: retrained once on the next cycle.
+    (result,) = run_baseline_cycle(session_factory, settings(), now=now + timedelta(minutes=1))
+    row = baseline_row(db, agent)
+    assert row.algo == "m2" and row.version == 2 and result.version == 2 and row.services
+    assert run_baseline_cycle(session_factory, settings(), now=now + timedelta(minutes=2)) == []
+    db.expire_all()
+    cached = engine.baselines.get(db, agent.id)
+    assert cached.algo == "m2" and (6, 443) in cached.services and cached.version == 2
+    v = engine.score(db, user.id, agent.id, novel)
+    assert v.verdict == "suspicious" and "TCP port 3306" in v.reason
+
+
+# ------------------------------------------------------------------ migration 0008
+def test_migration_0008_upgrade_downgrade(tmp_path):
+    url = f"sqlite:///{tmp_path / 'm8.db'}"
+    cfg = Config(str(CONSOLE_DIR / "alembic.ini"))
+    cfg.set_main_option("sqlalchemy.url", url)
+    cfg.attributes["configure_logger"] = False
+    command.upgrade(cfg, "0007_alert_occurrences")
+    engine = create_engine(url)
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "INSERT INTO device_baselines (agent_id, user_id, status, eligible_flows, n_train, "
+            "feature_version, version) VALUES ('a', 'u', 'active', 600, 600, '1', 3)"
+        )
+    command.upgrade(cfg, "0008_baseline_v2")
+    cols = {c["name"] for c in inspect(engine).get_columns("device_baselines")}
+    assert {"algo", "services"} <= cols
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT algo, services FROM device_baselines").one() == (
+            "iforest",
+            None,
+        )
+    command.downgrade(cfg, "0007_alert_occurrences")
+    cols = {c["name"] for c in inspect(engine).get_columns("device_baselines")}
+    assert "algo" not in cols and "services" not in cols
+    with engine.connect() as conn:  # data kept
+        assert conn.exec_driver_sql("SELECT version FROM device_baselines").scalar() == 3
+    command.upgrade(cfg, "head")
     engine.dispose()

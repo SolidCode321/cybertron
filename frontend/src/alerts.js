@@ -20,7 +20,16 @@ export function describeAlert(alert, directory) {
   const headline = cap(
     twoSided ? K.headline(src.name, dst.name) : K.headline(kind === 'network_sweep' ? src.name : subject, dst.name),
   );
-  return { kind, headline, explain: K.explain, todo: K.todo, src, dst, device };
+  return { kind, headline, explain: explainFor(kind, K, alert.reason), todo: K.todo, src, dst, device };
+}
+
+/** The device baseline's new-service reason gets its own plain-words explanation. */
+function explainFor(kind, K, reason) {
+  if (kind !== 'unusual_activity' || !reason || !K.explainNewService) return K.explain;
+  const first = /^First time this device used (.+)$/.exec(reason);
+  if (first) return K.explainNewService(first[1]);
+  if (/; new service$/.test(reason)) return K.explainNewService('');
+  return K.explain;
 }
 
 /** Is this alert "recent & important" (drives the red home status)? */

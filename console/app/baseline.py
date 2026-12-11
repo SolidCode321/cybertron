@@ -1,4 +1,4 @@
-"""Per-device adaptive anomaly baseline (docs/CONTRACT.md, Phase 1c-c).
+"""Per-device adaptive anomaly baseline (docs/CONTRACT.md, Phase 1c-c, method "M2").
 
 Tier 3 learns each device's *own* normal traffic instead of relying only on the global
 IsolationForest trained on CIC-IDS2017. The worker calls :func:`run_baseline_cycle` every
@@ -8,21 +8,27 @@ IsolationForest trained on CIC-IDS2017. The worker calls :func:`run_baseline_cyc
   by Tier 1 or Tier 2 (verdict benign/unknown, or tier ``anomaly``: anomaly-only flags are
   exactly what the baseline must learn to accept);
 * once an agent has ``BASELINE_MIN_FLOWS`` eligible flows (and again every
-  ``BASELINE_RETRAIN_HOURS``) a ``Pipeline(arcsinh, IsolationForest)`` is trained on the most
-  recent ``BASELINE_MAX_FLOWS`` of them; ``threshold`` = the ``BASELINE_FPR`` quantile of the
-  training scores.
+  ``BASELINE_RETRAIN_HOURS``, or when its ``algo`` is not the current one) the most recent
+  ``BASELINE_MAX_FLOWS`` of them are taken oldest-first; the **poisoning guard** drops flows
+  whose (src_ip, dst_ip) pair had a Tier-1/2 flag within +-``BASELINE_POISON_MARGIN_S``;
+* ``Pipeline(arcsinh, StandardScaler, MahalanobisNovelty)`` is fitted on the oldest
+  ``1 - BASELINE_VAL_FRACTION`` and ``threshold`` = the ``max(BASELINE_FPR, 1/n_val)`` quantile
+  of the scores of the newest ``BASELINE_VAL_FRACTION`` (the model is *not* refitted on 100%);
+* the **seen-services** set ``{(protocol, min(src_port, dst_port))}`` of the whole training
+  window is stored with the baseline; Tier 3 also flags flows of a never-seen service.
 
 Training happens outside any database transaction (read, close, fit, then write).
 """
 
 from __future__ import annotations
 
+import bisect
 import io
 import logging
 import time
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -104,18 +110,17 @@ def eligible_condition(since: datetime) -> ColumnElement[bool]:
 
 
 # ------------------------------------------------------------------ model
-def build_pipeline():
-    import numpy as np  # noqa: PLC0415 - heavy imports only where needed
-    from sklearn.ensemble import IsolationForest  # noqa: PLC0415
-    from sklearn.pipeline import Pipeline  # noqa: PLC0415
-    from sklearn.preprocessing import FunctionTransformer  # noqa: PLC0415
+def current_algo() -> str:
+    from cybertron_ml.baseline_models import BASELINE_ALGO  # noqa: PLC0415
 
-    return Pipeline(
-        [
-            ("asinh", FunctionTransformer(np.arcsinh)),
-            ("iforest", IsolationForest(n_estimators=100, random_state=42)),
-        ]
-    )
+    return BASELINE_ALGO
+
+
+def build_pipeline():
+    """``Pipeline(arcsinh -> StandardScaler -> MahalanobisNovelty)`` (method M2)."""
+    from cybertron_ml.baseline_models import build_baseline_pipeline  # noqa: PLC0415
+
+    return build_baseline_pipeline()
 
 
 def features_of(records: Iterable[Mapping[str, Any]]):
@@ -124,19 +129,55 @@ def features_of(records: Iterable[Mapping[str, Any]]):
     return from_flow_records(records)
 
 
-def fit_baseline(records: Sequence[Mapping[str, Any]], fpr: float) -> tuple[Any, float]:
-    """Train a device baseline on FlowRecords; returns ``(pipeline, threshold)``.
+def service_of(record: Mapping[str, Any]) -> tuple[int, int] | None:
+    """``(protocol, min(src_port, dst_port))`` of a FlowRecord (None if a field is missing)."""
+    from cybertron_ml.baseline_models import service_key  # noqa: PLC0415
 
-    ``threshold`` is the ``fpr`` quantile of the training scores (score < threshold =
-    unusual for this device), so about ``fpr`` of the device's normal traffic is flagged.
+    return service_key(record.get("protocol"), record.get("src_port"), record.get("dst_port"))
+
+
+def services_of(records: Iterable[Mapping[str, Any]]) -> list[list[int]]:
+    """Sorted, JSON-friendly seen-services list ``[[protocol, port], ...]``."""
+    keys = {k for k in (service_of(r) for r in records) if k is not None}
+    return [list(k) for k in sorted(keys)]
+
+
+@dataclass
+class FittedBaseline:
+    model: Any  # sklearn Pipeline exposing score_samples (higher = more normal)
+    threshold: float
+    services: list[list[int]]
+    n_fit: int
+    n_val: int
+    q_eff: float
+    val_scores: Any = field(default=None, repr=False)
+
+
+def fit_baseline(
+    records: Sequence[Mapping[str, Any]], fpr: float, val_fraction: float = 0.2
+) -> FittedBaseline:
+    """Train a device baseline on *oldest-first* FlowRecords.
+
+    The pipeline is fitted on the oldest ``1 - val_fraction`` of ``records``; ``threshold`` is
+    the ``q_eff = max(fpr, 1 / n_val)`` quantile of the scores of the newest ``val_fraction``
+    (score < threshold = unusual for this device), so about ``fpr`` of the device's *future*
+    normal traffic is flagged. ``services`` covers the whole window.
     """
     import numpy as np  # noqa: PLC0415
 
+    if not 0.0 < val_fraction < 1.0:
+        raise ValueError("val_fraction must be between 0 and 1")
+    n = len(records)
+    if n < 3:
+        raise ValueError(f"need at least 3 flows to fit a baseline, got {n}")
+    k = min(max(round(n * (1.0 - val_fraction)), 2), n - 1)
     X = features_of(records)  # noqa: N806 - ML convention
     pipe = build_pipeline()
-    pipe.fit(X)
-    threshold = float(np.quantile(pipe.score_samples(X), fpr))
-    return pipe, threshold
+    pipe.fit(X[:k])
+    val_scores = pipe.score_samples(X[k:])
+    q_eff = min(1.0, max(float(fpr), 1.0 / (n - k)))
+    threshold = float(np.quantile(val_scores, q_eff))
+    return FittedBaseline(pipe, threshold, services_of(records), k, n - k, q_eff, val_scores)
 
 
 def dump_model(model: Any) -> bytes:
@@ -193,6 +234,12 @@ class TrainResult:
     threshold: float
     version: int
     duration_s: float
+    n_excluded: int = 0  # dropped by the poisoning guard
+    n_services: int = 0
+
+
+# Below this many usable flows (after the poisoning guard) no baseline is fitted.
+MIN_FIT_FLOWS = 10
 
 
 def needs_training(row: DeviceBaseline, eligible: int, s: Settings, now: datetime) -> bool:
@@ -201,9 +248,68 @@ def needs_training(row: DeviceBaseline, eligible: int, s: Settings, now: datetim
     trained_at = as_utc(row.trained_at)
     if row.status != "active" or trained_at is None:
         return True
-    if row.feature_version != feature_version():
-        return True
+    if row.feature_version != feature_version() or row.algo != current_algo():
+        return True  # feature space or method changed: retrain once (e.g. iforest -> m2)
     return now - trained_at >= timedelta(hours=s.baseline_retrain_hours)
+
+
+FLAGGED_TIERS = ("rules", "ml")
+
+
+def poisoned_mask(
+    rows: Sequence[Any], flagged: Iterable[tuple[str, str, datetime]], margin_s: float
+) -> list[bool]:
+    """True for each row whose (src_ip, dst_ip) pair - either direction - had a Tier-1/2 flag
+    within +-``margin_s`` of the row's ``received_at`` (the poisoning guard)."""
+    times: dict[frozenset, list[float]] = {}
+    for src, dst, at in flagged:
+        times.setdefault(frozenset((src, dst)), []).append(as_utc(at).timestamp())  # type: ignore[union-attr]
+    for ts in times.values():
+        ts.sort()
+    out = []
+    for r in rows:
+        ts = times.get(frozenset((r.src_ip, r.dst_ip)))
+        if not ts:
+            out.append(False)
+            continue
+        t = as_utc(r.received_at).timestamp()  # type: ignore[union-attr]
+        i = bisect.bisect_left(ts, t - margin_s)
+        out.append(i < len(ts) and ts[i] <= t + margin_s)
+    return out
+
+
+def load_training_records(
+    session: Session, agent_id: uuid.UUID, s: Settings, now: datetime
+) -> tuple[list[dict[str, Any]], int]:
+    """The agent's training window, oldest first, after the poisoning guard.
+
+    Returns ``(records, n_excluded)``.
+    """
+    since = now - timedelta(days=s.baseline_window_days)
+    rows = session.execute(
+        select(*RECORD_COLUMNS, Flow.received_at)
+        .where(Flow.agent_id == agent_id, eligible_condition(since))
+        .order_by(Flow.received_at.desc(), Flow.id.desc())
+        .limit(s.baseline_max_flows)
+    ).all()
+    rows.reverse()  # oldest first: the validation slice must be the newest flows
+    if not rows:
+        return [], 0
+    margin = timedelta(seconds=float(s.baseline_poison_margin_s))
+    lo = as_utc(rows[0].received_at) - margin  # type: ignore[operator]
+    hi = as_utc(rows[-1].received_at) + margin  # type: ignore[operator]
+    flagged = session.execute(
+        select(Flow.src_ip, Flow.dst_ip, Flow.received_at).where(
+            Flow.agent_id == agent_id,
+            Flow.received_at >= lo,
+            Flow.received_at <= hi,
+            Flow.verdict.in_(("malicious", "suspicious")),
+            Flow.tier.in_(FLAGGED_TIERS),
+        )
+    ).all()
+    mask = poisoned_mask(rows, flagged, float(s.baseline_poison_margin_s)) if flagged else []
+    kept = [r for r, bad in zip(rows, mask, strict=True) if not bad] if mask else rows
+    return [flow_row_to_record(r) for r in kept], len(rows) - len(kept)
 
 
 def train_agent(
@@ -212,24 +318,25 @@ def train_agent(
     settings: Settings | None = None,
     now: datetime | None = None,
 ) -> TrainResult | None:
-    """(Re)train one agent's baseline. Returns None when it has no eligible flows."""
+    """(Re)train one agent's baseline. Returns None when it has too few usable flows."""
     s = settings or get_settings()
     now = now or datetime.now(UTC)
-    since = now - timedelta(days=s.baseline_window_days)
     with sessions() as session:
-        rows = session.execute(
-            select(*RECORD_COLUMNS)
-            .where(Flow.agent_id == agent_id, eligible_condition(since))
-            .order_by(Flow.received_at.desc(), Flow.id.desc())
-            .limit(s.baseline_max_flows)
-        ).all()
-    records = [flow_row_to_record(r) for r in rows]
-    if not records:
+        records, n_excluded = load_training_records(session, agent_id, s, now)
+    if len(records) < MIN_FIT_FLOWS:
+        if records or n_excluded:
+            log.warning(
+                "device baseline of agent %s not trained: %d usable flows (%d excluded by "
+                "the poisoning guard)",
+                agent_id,
+                len(records),
+                n_excluded,
+            )
         return None
 
     started = time.monotonic()
-    model, threshold = fit_baseline(records, s.baseline_fpr)
-    blob = dump_model(model)
+    fitted = fit_baseline(records, s.baseline_fpr, s.baseline_val_fraction)
+    blob = dump_model(fitted.model)
     duration = time.monotonic() - started
 
     with sessions() as session:
@@ -237,7 +344,9 @@ def train_agent(
         if row is None:  # agent deleted meanwhile
             return None
         row.model = blob
-        row.threshold = threshold
+        row.threshold = fitted.threshold
+        row.services = fitted.services
+        row.algo = current_algo()
         row.n_train = len(records)
         row.status = "active"
         row.feature_version = feature_version()
@@ -246,16 +355,30 @@ def train_agent(
         version = row.version
         session.commit()
     log.info(
-        "device baseline trained: agent=%s n_train=%d threshold=%.4f version=%d "
-        "duration=%.2fs model=%dKB",
+        "device baseline trained: agent=%s algo=%s n_train=%d (fit=%d val=%d, %d excluded by "
+        "poisoning guard) threshold=%.4f q=%.4f services=%d version=%d duration=%.2fs model=%dKB",
         agent_id,
+        current_algo(),
         len(records),
-        threshold,
+        fitted.n_fit,
+        fitted.n_val,
+        n_excluded,
+        fitted.threshold,
+        fitted.q_eff,
+        len(fitted.services),
         version,
         duration,
         len(blob) // 1024,
     )
-    return TrainResult(agent_id, len(records), threshold, version, duration)
+    return TrainResult(
+        agent_id,
+        len(records),
+        fitted.threshold,
+        version,
+        duration,
+        n_excluded,
+        len(fitted.services),
+    )
 
 
 def run_baseline_cycle(
@@ -292,6 +415,7 @@ def run_baseline_cycle(
                     n_train=0,
                     feature_version="",
                     version=0,
+                    algo="",
                 )
                 session.add(row)
             row.eligible_flows = n

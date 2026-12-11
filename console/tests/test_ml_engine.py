@@ -383,6 +383,11 @@ def test_anomaly_alerts_grouped_per_source_and_low_severity():
         for i in range(50)
     ]
     assert admitted.count(True) == 1
-    # A different source still alerts; 15 min after the last one the same source alerts again.
-    assert agg.admit("a1", {**base, "src_ip": "10.0.0.6", "dst_ip": "1.1.1.1"}, v, now=1_500.0)
-    assert agg.admit("a1", {**base, "dst_ip": "1.1.1.1"}, v, now=1_490.0 + 901)
+    assert admitted[:2] == [False, True]  # alert gate: the 2nd flagged flow in 5 min opens it
+    # A different source still alerts; 15 min after the last one the same source alerts again
+    # (each time once the gate's 2nd flagged flow arrives).
+    other = {**base, "src_ip": "10.0.0.6", "dst_ip": "1.1.1.1"}
+    assert not agg.admit("a1", other, v, now=1_500.0)
+    assert agg.admit("a1", other, v, now=1_510.0)
+    assert not agg.admit("a1", {**base, "dst_ip": "1.1.1.1"}, v, now=1_490.0 + 901)
+    assert agg.admit("a1", {**base, "dst_ip": "1.1.1.2"}, v, now=1_490.0 + 902)

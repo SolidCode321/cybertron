@@ -8,7 +8,8 @@ Tier 1b behaviour - brute force, beaconing, DNS tunnelling, exfiltration over ti
                    replace a weaker verdict.
 Tier 2  ml       - supervised family classifier (``classifier.joblib``).
 Tier 3  anomaly  - the device's own baseline once it has one (``device_baselines``,
-                   Phase 1c-c), otherwise the global novelty detector (``anomaly.joblib``).
+                   Phase 1c-c, method M2: unusual shape *or* a never-seen service),
+                   otherwise the global novelty detector (``anomaly.joblib``).
 
 Cascade (docs/CONTRACT.md, Phase 1b + round-3 CT3-01): deny rules and scan heuristics are
 final. Flows they do not decide are scored by Tier 2 then Tier 3 *in one vectorised call per
@@ -16,7 +17,8 @@ batch*; if nothing fires the flow is ``benign`` with confidence p(BENIGN), or ``
 model is loaded. A matching allow rule no longer skips any tier: the flow keeps its real verdict
 with ``allowed=True`` and never raises an alert. Deny beats allow (a known-bad address can't be
 silenced). Alerts are aggregated by :class:`AlertAggregator` (v2: repeats count as occurrences
-of the existing alert). Every window uses the console's receive time, not ``flow_start_ms``.
+of the existing alert; anomaly-tier alerts need >= 2 flagged flows within 5 min to open).
+Every window uses the console's receive time, not ``flow_start_ms``.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ import logging
 import time
 import uuid
 import weakref
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any
@@ -65,6 +67,28 @@ ML_FAMILY_KIND: dict[str, str] = {
 KIND_RULE_DENY = "flagged_by_rule"
 KIND_SCAN = {"vertical": "port_scan", "horizontal": "network_sweep"}
 KIND_ANOMALY = "unusual_activity"
+
+
+_PROTO_NAMES = {6: "TCP", 17: "UDP"}
+
+
+def service_label(service: tuple[int, int]) -> str:
+    """``(6, 3306)`` -> ``"TCP port 3306"`` (plain words for the new-service reason)."""
+    proto, port = service
+    if proto in _PROTO_NAMES:
+        return f"{_PROTO_NAMES[proto]} port {port}"
+    if proto == 1:
+        return "ICMP"
+    if proto == 58:
+        return "ICMPv6"
+    return f"IP protocol {proto}"
+
+
+def _service_of(flow: dict[str, Any]) -> tuple[int, int] | None:
+    try:
+        return int(flow["protocol"]), min(int(flow["src_port"]), int(flow["dst_port"]))
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 UNKNOWN = Verdict(
@@ -435,10 +459,16 @@ class ModelTiers:
         b = self.bundle
         proba = self._proba(X)
         scores = self._baseline_scores(baseline, X) if baseline is not None else None
+        # Seen-services novelty (M2): only with an active device baseline that has the set.
+        services: list[tuple[int, int] | None] = [None] * n
+        novel = [False] * n
         if scores is not None:
             assert baseline is not None
             t_anom: float | None = baseline.threshold
             unusual, usual = "Unusual for this device", "Normal for this device"
+            if baseline.services is not None:
+                services = [_service_of(f) for f in flows]
+                novel = [k is not None and k not in baseline.services for k in services]
         else:
             scores = self._anomaly_scores(X)
             t_anom = b.thresholds.get("anomaly_score")
@@ -475,14 +505,23 @@ class ModelTiers:
                     continue
             if scores is not None and t_anom is not None:
                 score = float(scores[i])
-                if score < t_anom:
-                    # Confidence grows with the distance below the threshold (0.5 .. 0.99).
-                    conf = min(0.99, 0.5 + (t_anom - score))
+                if score < t_anom or novel[i]:
+                    if score < t_anom:
+                        # Confidence grows with the distance below the threshold (0.5 .. 0.99).
+                        conf = min(0.99, 0.5 + (t_anom - score))
+                        reason = f"{unusual} (score={score:.2f})"
+                        if novel[i]:
+                            reason += "; new service"
+                    else:
+                        svc = services[i]
+                        assert svc is not None
+                        conf = 0.5
+                        reason = f"First time this device used {service_label(svc)}"
                     out.append(
                         Verdict(
                             "suspicious",
                             round(conf, 4),
-                            f"{unusual} (score={score:.2f})",
+                            reason,
                             "anomaly",
                             key="anomaly",
                             kind=KIND_ANOMALY,
@@ -532,6 +571,11 @@ class AlertAggregator:
     going stays one alert whose ``occurrences`` keep counting; the worker learns which alert row
     to update through :meth:`bind` / :meth:`alert_id`. Time is the console's receive time
     (DG-3). At most ``max_keys`` keys are kept (least recently seen evicted first).
+
+    **Anomaly alert gate** (M2): an anomaly-tier verdict opens a *new* alert only once
+    ``anomaly_gate_flows`` flagged flows of its key arrived within ``anomaly_gate_s``; below
+    that, :meth:`admit_status` returns ``"gated"`` (the flow keeps its verdict, no alert). Once
+    open, repeats follow the normal sliding window. Other tiers are never gated.
     """
 
     def __init__(
@@ -540,12 +584,18 @@ class AlertAggregator:
         anomaly_window_s: float = 900.0,
         max_keys: int = 100_000,
         clock=time.time,
+        anomaly_gate_flows: int = 2,
+        anomaly_gate_s: float = 300.0,
     ) -> None:
         self.window_s = window_s
         self.anomaly_window_s = anomaly_window_s
         self.max_keys = max(1, max_keys)
         self.clock = clock
+        self.anomaly_gate_flows = max(1, int(anomaly_gate_flows))
+        self.anomaly_gate_s = float(anomaly_gate_s)
         self._slots: OrderedDict[tuple, _AlertSlot] = OrderedDict()
+        # Anomaly keys below the gate: receive times of their recent flagged flows.
+        self._gate: OrderedDict[tuple, deque[float]] = OrderedDict()
         self._last_gc = 0.0
 
     def __len__(self) -> int:
@@ -570,18 +620,37 @@ class AlertAggregator:
         self._last_gc = now
         for k in [k for k, s in self._slots.items() if now - s.last >= s.window]:
             del self._slots[k]
+        for k in [k for k, q in self._gate.items() if not q or now - q[-1] >= self.anomaly_gate_s]:
+            del self._gate[k]
 
-    def admit(
+    def _gate_passes(self, k: tuple, ts: float) -> bool:
+        """Record one flagged anomaly flow of ``k``; True once the gate is reached."""
+        if self.anomaly_gate_flows <= 1:
+            return True
+        q = self._gate.get(k)
+        if q is None:
+            q = self._gate[k] = deque(maxlen=self.anomaly_gate_flows)
+            while len(self._gate) > self.max_keys:
+                self._gate.popitem(last=False)
+        else:
+            self._gate.move_to_end(k)
+        q.append(ts)
+        while q and ts - q[0] >= self.anomaly_gate_s:
+            q.popleft()
+        if len(q) >= self.anomaly_gate_flows:
+            del self._gate[k]
+            return True
+        return False
+
+    def admit_status(
         self,
         agent_id: uuid.UUID | str,
         flow: dict[str, Any],
         verdict: Verdict,
         now: float | None = None,
-    ) -> bool:
-        """True if a new alert should be raised for this verdict, False for a repeat.
-
-        Records the occurrence either way.
-        """
+    ) -> str:
+        """``"new"`` (raise an alert), ``"repeat"`` (count an occurrence of the open alert) or
+        ``"gated"`` (anomaly tier below the gate: no alert yet). Records the flow either way."""
         ts = self.clock() if now is None else float(now)
         self._gc(ts)
         k = self.key_for(agent_id, flow, verdict)
@@ -591,12 +660,24 @@ class AlertAggregator:
             slot.last = max(slot.last, ts)
             slot.window = window
             self._slots.move_to_end(k)
-            return False
+            return "repeat"
+        if verdict.tier == "anomaly" and not self._gate_passes(k, ts):
+            return "gated"
         self._slots[k] = _AlertSlot(ts, window)
         self._slots.move_to_end(k)
         while len(self._slots) > self.max_keys:
             self._slots.popitem(last=False)
-        return True
+        return "new"
+
+    def admit(
+        self,
+        agent_id: uuid.UUID | str,
+        flow: dict[str, Any],
+        verdict: Verdict,
+        now: float | None = None,
+    ) -> bool:
+        """True if a new alert should be raised for this verdict (see :meth:`admit_status`)."""
+        return self.admit_status(agent_id, flow, verdict, now) == "new"
 
     def bind(self, key: tuple | None, alert_id: uuid.UUID) -> None:
         """Remember which alert row holds the occurrences of ``key``."""
@@ -634,6 +715,8 @@ class DetectionEngine:
         baselines: BaselineCache | None = None,
         behaviour: BehaviourDetectors | None = None,
         clock=time.time,
+        anomaly_gate_flows: int = 2,
+        anomaly_gate_s: float = 300.0,
     ) -> None:
         # ``clock`` = console receive time for every detection window (DG-3); injectable so
         # tests can move time without forging flow timestamps.
@@ -644,7 +727,12 @@ class DetectionEngine:
         self.behaviour = behaviour if behaviour is not None else BehaviourDetectors(clock=clock)
         self.models = models if models is not None else load_models(model_dir)
         self.model_tiers = ModelTiers(self.models)
-        self.aggregator = AlertAggregator(window_s=alert_window_s, clock=clock)
+        self.aggregator = AlertAggregator(
+            window_s=alert_window_s,
+            clock=clock,
+            anomaly_gate_flows=anomaly_gate_flows,
+            anomaly_gate_s=anomaly_gate_s,
+        )
 
     def score_batch(
         self,
@@ -699,9 +787,9 @@ class DetectionEngine:
                 out.append(replace(v, alert=False, allowed=True))
                 continue
             if aggregate and v.verdict in ALERTING:
-                new = self.aggregator.admit(agent_id, flow, v, now)
+                status = self.aggregator.admit_status(agent_id, flow, v, now)
                 key = self.aggregator.key_for(agent_id, flow, v)
-                v = replace(v, alert=new, repeat=not new, alert_key=key)
+                v = replace(v, alert=status == "new", repeat=status == "repeat", alert_key=key)
             out.append(v)
         return out
 

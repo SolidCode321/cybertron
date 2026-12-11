@@ -326,8 +326,7 @@ def evaluate(
 
     # ---- artifact sizes + importances ----
     m["artifact_sizes_mb"] = {
-        p: _file_mb(artifacts_dir / p)
-        for p in (*ARTIFACT_FILES, "cybertron-model.tar.gz")
+        p: _file_mb(artifacts_dir / p) for p in (*ARTIFACT_FILES, "cybertron-model.tar.gz")
     }
     imp = getattr(clf, "feature_importances_", None)
     if imp is not None:
@@ -398,7 +397,7 @@ def _plots(cm: np.ndarray, classes: list[str], y: np.ndarray, proba: np.ndarray,
             for j in range(n):
                 v = data[i, j]
                 txt = fmt.format(int(v)) if fmt == "{:d}" else fmt.format(v)
-                dark = (v > 0.5) if fmt != "{:d}" else (v > hi ** 0.5 * 4)
+                dark = (v > 0.5) if fmt != "{:d}" else (v > hi**0.5 * 4)
                 ax.text(
                     j, i, txt, ha="center", va="center", fontsize=8,
                     color="white" if dark else "black",
@@ -617,10 +616,7 @@ def render_report(m: dict) -> str:
     )
     a("| Verdict | All flows | Benign flows | Attack flows |\n|---|---:|---:|---:|")
     for v in ("malicious", "suspicious", "benign"):
-        a(
-            f"| {v} | {ca['counts'][v]:,} | {ca['benign_flows'][v]:,} | "
-            f"{ca['attack_flows'][v]:,} |"
-        )
+        a(f"| {v} | {ca['counts'][v]:,} | {ca['benign_flows'][v]:,} | {ca['attack_flows'][v]:,} |")
     a(
         f"\nSuspicious by tier: ml {ca['suspicious_by_tier']['ml']:,}, anomaly "
         f"{ca['suspicious_by_tier']['anomaly']:,}.\n"

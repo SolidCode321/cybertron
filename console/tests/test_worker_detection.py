@@ -138,20 +138,23 @@ def test_deny_and_allow_rule_precedence(db, tenant):
     v = score(dst_ip="203.0.113.9")
     assert (v.verdict, v.confidence, v.tier) == ("malicious", 1.0, "rules")
     assert "global deny" in v.reason
-    v = score(dst_ip="203.0.113.5")  # user allow beats global deny
-    assert v.verdict == "benign" and "user allow" in v.reason
+    # Round 3 (CT3-01): deny beats allow - a user allow can't silence a deny-listed address.
+    v = score(dst_ip="203.0.113.5")
+    assert v.verdict == "malicious" and "global deny" in v.reason and not v.allowed
     assert score(requested_server_name="c2.evil.test").verdict == "malicious"
     assert score(dst_port=4444).verdict == "malicious"
     assert score(dst_ip="8.8.8.8").verdict == "unknown"
-    assert engine.score(db, other.id, agent.id, make_flow(dst_port=4444)).verdict == "benign"
+    # another tenant's rules never apply here; dst_port allows are refused by the API and
+    # ignored by the engine, so the global deny stands for the other tenant too.
+    assert engine.score(db, other.id, agent.id, make_flow(dst_port=4444)).verdict == "malicious"
 
     result = process_message(
         db,
         engine,
         _msg(user, agent, [make_flow(dst_ip="203.0.113.9"), make_flow(dst_ip="203.0.113.5")]),
     )
-    assert result == {"flows": 2, "alerts": 1}
-    alert = db.scalar(select(Alert))
+    assert result == {"flows": 2, "alerts": 2}
+    alert = db.scalars(select(Alert)).first()
     assert alert.severity == "high" and alert.verdict == "malicious" and alert.flow_id is not None
 
 

@@ -369,15 +369,15 @@ export const copy = {
     whoSite: (name) => `The website ${name}`,
     resultWarnAll: (who) => `From now on, CyberTron will warn you whenever any of your devices talks to ${who}.`,
     resultWarnOne: (who, dev) => `From now on, CyberTron will warn you whenever ${dev} talks to ${who}.`,
-    resultTrustAll: (who) => `From now on, CyberTron will stop warning you about ${who} on all your devices.`,
-    resultTrustOne: (who, dev) => `From now on, CyberTron will stop warning you about ${who} on ${dev}.`,
+    resultTrustAll: (who) => `From now on, CyberTron will stop warning you about this one address, ${who}, on all your devices.`,
+    resultTrustOne: (who, dev) => `From now on, CyberTron will stop warning you about this one address, ${who}, on ${dev}.`,
     cautionServer:
       'This is your own CyberTron server. Warning about it would flag your normal use and fill your list with false alarms.',
     cautionOwn: (name) =>
       `This is your own device, ${name}. Warning about it would flag everything it normally does.`,
     cautionConfirm: 'I understand, warn me anyway',
     trustCaution:
-      'Only choose this if you recognise the activity. CyberTron will treat it as safe and won’t check it again.',
+      'Only this one computer is affected — nothing else changes. CyberTron keeps watching it quietly: its connections are still checked and shown in Activity, you just won’t get warnings about it. A computer you’ve told CyberTron to always warn you about will still be warned about.',
     confirmWarn: 'Always warn me',
     confirmTrust: 'Yes, this is fine',
     saving: 'Saving…',
@@ -387,12 +387,14 @@ export const copy = {
     viewRules: 'See your rules',
     exists: 'You already have this rule, so nothing needed to change.',
     invalid: 'CyberTron couldn’t turn this warning into a rule, because the address isn’t one it can match on.',
+    tooBroad:
+      'This would cover far more than one computer, so CyberTron can’t mark it as fine. You can still choose “Always warn me”.',
     noAddress: 'This warning has no address to make a rule from.',
   },
 
   rules: {
     title: 'Your rules',
-    lead: 'Rules are applied before anything else, so they always win.',
+    lead: 'Your rules decide when CyberTron warns you. “Always warn me” wins over “This is fine”, and anything marked as fine is still checked quietly.',
     add: 'Add a rule',
     empty:
       'You haven’t made any rules yet. When you choose “Always warn me” or “This is fine” on a warning, it appears here. You can also add one yourself.',
@@ -421,7 +423,7 @@ export const copy = {
       warn: 'Always warn me',
       warnHint: 'Raise a warning every time this happens.',
       trust: 'This is fine',
-      trustHint: 'Never warn me about this.',
+      trustHint: 'Stop warning me about this one computer or website. CyberTron still checks it quietly.',
       what: 'What is it about?',
       site: 'Website',
       address: 'Computer address',
@@ -432,6 +434,11 @@ export const copy = {
       addressLabel: 'Computer address (IP)',
       addressPlaceholder: '203.0.113.5',
       addressHint: 'An IP address like 203.0.113.5, or a range like 10.0.0.0/8.',
+      addressHintTrust: 'One IP address like 203.0.113.5, or at most a small range like 192.168.1.0/24.',
+      siteHintTrust: 'Just the name, like example.com. *.example.com covers every part of that one site.',
+      portTrustUnavailable: 'A port can’t be marked as fine, because it would cover every computer in the world. Choose a website or computer address instead.',
+      tooBroad:
+        'That covers too much to mark as fine — CyberTron would stop warning you about far more than one computer. Use a single address (or at most a range like 192.168.1.0/24) or one website.',
       portLabel: 'Port number',
       portPlaceholder: '23',
       portHint: 'A number from 0 to 65535. For example, 23 is an old, insecure remote-login service.',
@@ -460,6 +467,8 @@ export const copy = {
     filterFlagged: 'Only flagged',
     empty: 'No activity yet. Connections will show up here once a device is checking in.',
     emptyFlagged: 'No flagged connections. Everything recent looks safe.',
+    allowedChip: 'Marked as fine by you',
+    allowedTitle: 'You marked this as fine, so CyberTron won’t warn you about it. It still checks it quietly.',
     verdict: {
       benign: 'Looks safe',
       suspicious: 'Suspicious',

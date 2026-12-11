@@ -213,7 +213,14 @@ function AddRuleDialog({ onClose, onCreated }) {
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
 
-  const K = KINDS[kind];
+  // CT3-01: a port can't be marked as fine (it would cover every computer), and allow-rule
+  // hints say how narrow an address or site has to be.
+  const trust = action === 'allow';
+  const kinds = Object.entries(KINDS).filter(([k]) => !(trust && k === 'port'));
+  const base = KINDS[trust && kind === 'port' ? 'site' : kind];
+  const K = trust
+    ? { ...base, hint: kind === 'address' ? F.addressHintTrust : kind === 'site' ? F.siteHintTrust : base.hint }
+    : base;
   const v = value.trim();
   const invalid = v && !K.ok(v) ? K.bad : '';
   const devices = directory.activeAgents;
@@ -233,7 +240,7 @@ function AddRuleDialog({ onClose, onCreated }) {
       onCreated();
     } catch (err) {
       if (err.status === 409) setError(F.exists);
-      else if (err.status === 422) setError(K.bad);
+      else if (err.status === 422) setError(err.detail === 'rule_too_broad' ? F.tooBroad : K.bad);
       else setError(err.message);
     } finally {
       setBusy(false);
@@ -283,7 +290,16 @@ function AddRuleDialog({ onClose, onCreated }) {
             ['allow', F.trust, F.trustHint, 'check-circle'],
           ].map(([a, label, hint, icon]) => (
             <label key={a} className="choice choice-card">
-              <input type="radio" name={`${id}-action`} checked={action === a} onChange={() => setAction(a)} data-autofocus={a === 'deny' ? true : undefined} />
+              <input
+                type="radio"
+                name={`${id}-action`}
+                checked={action === a}
+                onChange={() => {
+                  setAction(a);
+                  if (a === 'allow' && kind === 'port') setKind('site');
+                }}
+                data-autofocus={a === 'deny' ? true : undefined}
+              />
               <span className="choice-body">
                 <span className="choice-title">
                   <Icon name={icon} size={18} />
@@ -298,7 +314,7 @@ function AddRuleDialog({ onClose, onCreated }) {
         <fieldset className="choice-group">
           <legend>{F.what}</legend>
           <div className="segmented segmented-full">
-            {Object.entries(KINDS).map(([k, x]) => (
+            {kinds.map(([k, x]) => (
               <label key={k} className="seg-option">
                 <input
                   type="radio"
@@ -316,6 +332,7 @@ function AddRuleDialog({ onClose, onCreated }) {
               </label>
             ))}
           </div>
+          {trust && <p className="muted small">{F.portTrustUnavailable}</p>}
         </fieldset>
 
         <label className="field">

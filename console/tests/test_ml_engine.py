@@ -205,10 +205,11 @@ def test_rules_beat_models(db, tenant):
         ]
     )
     db.commit()
-    # ML is certain it is PortScan, but the user allow-listed the destination.
+    # ML is certain it is PortScan and the user allow-listed the destination: since round 3
+    # (CT3-01) the allow only suppresses the alert, the real ML verdict is kept.
     engine = DetectionEngine(models=fake_bundle([[0.0, 0.0, 1.0]], anomaly_score=-9.0))
     v = engine.score(db, user.id, agent.id, portscan_flow())
-    assert (v.verdict, v.tier) == ("benign", "rules")
+    assert (v.verdict, v.tier, v.allowed, v.alert) == ("malicious", "ml", True, False)
     # ML says benign, but a deny rule is final.
     engine = DetectionEngine(models=fake_bundle([[1.0, 0.0, 0.0]]))
     v = engine.score(db, user.id, agent.id, benign_flow(dst_ip="203.0.113.7"))

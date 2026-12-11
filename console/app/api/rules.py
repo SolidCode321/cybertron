@@ -16,12 +16,14 @@ from app.core.db import get_db
 from app.detection.engine import invalidate_rule_caches
 from app.models import Agent, Alert, Flow, Rule, User
 from app.schemas import (
+    RULE_TOO_BROAD,
     AlertOut,
     PromoteOut,
     PromoteRequest,
     RuleCreate,
     RuleOut,
     RulePatch,
+    allow_rule_too_broad,
     normalize_rule_value,
 )
 
@@ -51,6 +53,12 @@ def _own_rule(db: Session, user: User, rule_id: uuid.UUID) -> Rule:
     return rule
 
 
+def _check_breadth(action: str, field: str, value: str) -> None:
+    """CT3-01: an allow rule may cover one computer / small network / one site, never more."""
+    if action == "allow" and allow_rule_too_broad(field, value):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, RULE_TOO_BROAD)
+
+
 def _own_agent_id(db: Session, user: User, agent_id: uuid.UUID) -> uuid.UUID:
     found = db.scalar(select(Agent.id).where(Agent.id == agent_id, Agent.user_id == user.id))
     if found is None:
@@ -72,6 +80,7 @@ def list_rules(user: User = Depends(get_current_user), db: Session = Depends(get
 def create_rule(
     body: RuleCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):
+    _check_breadth(body.action, body.field, str(body.value))
     agent_id = _own_agent_id(db, user, body.agent_id) if body.agent_id is not None else None
     rule = Rule(
         user_id=user.id,
@@ -146,6 +155,7 @@ def promote_alert(
         value = normalize_rule_value(body.field, raw)
     except ValueError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    _check_breadth(body.action, body.field, value)
 
     # Default scope: a confirmed threat is flagged on every device; a false positive is only
     # silenced on the device that raised it (docs/CONTRACT.md, Phase 1c-a).

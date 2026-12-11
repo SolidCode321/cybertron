@@ -1,15 +1,18 @@
 """Tiered detection engine (runs on the console, inside the worker).
 
-Tier 1  rules    - (a) user + global allow/deny ``Rule`` rows (final verdicts),
+Tier 1  rules    - (a) user + global ``Rule`` rows: deny = final malicious verdict; allow =
+                       "marked as fine" (alerts suppressed, the flow is still scored),
                    (b) port-scan heuristics over an in-memory sliding window per agent.
 Tier 2  ml       - supervised family classifier (``classifier.joblib``).
 Tier 3  anomaly  - the device's own baseline once it has one (``device_baselines``,
                    Phase 1c-c), otherwise the global novelty detector (``anomaly.joblib``).
 
-Cascade (docs/CONTRACT.md, Phase 1b): Tier-1 verdicts are final. Flows Tier 1 does not
-decide are scored by Tier 2 then Tier 3 *in one vectorised call per batch*; if nothing fires
-the flow is ``benign`` with confidence p(BENIGN), or ``unknown`` when no model is loaded.
-Alerts are deduplicated by :class:`AlertAggregator`.
+Cascade (docs/CONTRACT.md, Phase 1b + round-3 CT3-01): deny rules and scan heuristics are
+final. Flows they do not decide are scored by Tier 2 then Tier 3 *in one vectorised call per
+batch*; if nothing fires the flow is ``benign`` with confidence p(BENIGN), or ``unknown`` when no
+model is loaded. A matching allow rule no longer skips any tier: the flow keeps its real verdict
+with ``allowed=True`` and never raises an alert. Deny beats allow (a known-bad address can't be
+silenced). Alerts are deduplicated by :class:`AlertAggregator`.
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ from sqlalchemy.orm import Session
 from app.detection.baselines import ActiveBaseline, BaselineCache
 from app.detection.models import BENIGN, ModelBundle, load_models
 from app.models import Rule
+from app.schemas import allow_rule_too_broad
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +56,9 @@ class Verdict:
     # Machine-readable alert category for the dashboard (docs/CONTRACT.md, Phase 1c-a);
     # None for benign/unknown verdicts.
     kind: str | None = None
+    # CT3-01: a user/global allow rule matched ("marked as fine"). The verdict is still the
+    # real one from the other tiers, but no alert is raised.
+    allowed: bool = False
 
 
 # Tier-2 family -> alert kind (docs/CONTRACT.md, Phase 1c-a).
@@ -143,9 +150,11 @@ def invalidate_rule_caches(user_id: uuid.UUID | None = None) -> None:
 class RuleTier:
     """User and global allow/deny rules, cached per user for ``ttl`` seconds.
 
-    Precedence (first match wins): user allow > user deny > global allow > global deny.
-    A tenant's own intent overrides global defaults; within a scope an explicit allow-list
-    entry beats a deny so users can suppress false positives.
+    Precedence (round 3, CT3-01): **deny beats allow**. Order: user deny > global deny >
+    user allow > global allow. A deny is a final ``malicious`` verdict; an allow is only a
+    marker (``Verdict.allowed``) - the engine still scores the flow with every other tier and
+    merely suppresses the alert, so an allow rule can never blind detection or silence a
+    known-bad address.
 
     Device scope: a user rule with ``agent_id`` set applies only to flows of that agent;
     ``agent_id`` NULL applies to all of the user's devices. The cache holds every enabled
@@ -177,8 +186,16 @@ class RuleTier:
                 Rule.enabled.is_(True), or_(Rule.user_id == user_id, Rule.user_id.is_(None))
             )
         ).all()
-        user_rules = [_compile(r) for r in rows if r.user_id is not None]
-        global_rules = [_compile(r) for r in rows if r.user_id is None]
+        usable = []
+        for r in rows:
+            # CT3-01 defence in depth: an over-broad allow rule stored before the API guardrail
+            # existed (e.g. 0.0.0.0/0) is ignored rather than silencing everything.
+            if r.action == "allow" and allow_rule_too_broad(r.field, r.value.strip()):
+                log.warning("ignoring over-broad allow rule %s (%s=%s)", r.id, r.field, r.value)
+                continue
+            usable.append(r)
+        user_rules = [_compile(r) for r in usable if r.user_id is not None]
+        global_rules = [_compile(r) for r in usable if r.user_id is None]
         self._cache[user_id] = (now, user_rules, global_rules)
         return user_rules, global_rules
 
@@ -189,19 +206,25 @@ class RuleTier:
         flow: dict[str, Any],
         agent_id: uuid.UUID | None = None,
     ) -> Verdict | None:
-        """First matching rule for ``flow``; ``agent_id`` None matches only all-device rules."""
+        """First matching rule for ``flow``; ``agent_id`` None matches only all-device rules.
+
+        Returns a final ``malicious`` verdict for a deny rule, an ``allowed=True`` marker
+        (``benign``, no alert) for an allow rule, or None.
+        """
         if agent_id is not None and not isinstance(agent_id, uuid.UUID):
             agent_id = uuid.UUID(str(agent_id))
         user_rules, global_rules = self._rules_for(session, user_id)
-        for scope, rules in (("user", user_rules), ("global", global_rules)):
-            for action in ("allow", "deny"):
+        for action in ("deny", "allow"):
+            for scope, rules in (("user", user_rules), ("global", global_rules)):
                 for rule in rules:
                     if rule.action == action and rule.applies_to(agent_id) and rule.matches(flow):
                         desc = f"{scope} {action} rule {rule.field}={rule.value}"
                         if rule.reason:
                             desc += f": {rule.reason}"
                         if action == "allow":
-                            return Verdict("benign", 1.0, f"Matched {desc}", "rules", alert=False)
+                            return Verdict(
+                                "benign", 1.0, f"Matched {desc}", "rules", alert=False, allowed=True
+                            )
                         key = f"rule:{scope}:{rule.field}={rule.value}"
                         return Verdict(
                             "malicious",
@@ -547,12 +570,18 @@ class DetectionEngine:
         """Score a batch: Tier 1 per flow, then Tier 2/3 vectorised over the undecided rest.
 
         With ``aggregate`` (the worker path) ``Verdict.alert`` already reflects alert
-        deduplication and the aggregation window is updated.
+        deduplication and the aggregation window is updated. Allow-listed flows go through
+        every tier like any other flow; their final verdict is marked ``allowed`` and never
+        alerts (CT3-01).
         """
         verdicts: list[Verdict | None] = [None] * len(flows)
+        allowed = [False] * len(flows)
         pending: list[int] = []
         for i, flow in enumerate(flows):
             v = self.rules.evaluate(session, user_id, flow, agent_id)
+            if v is not None and v.allowed:
+                allowed[i] = True
+                v = None
             if v is None:
                 v = self.scans.observe(agent_id, flow)
             if v is None:
@@ -567,8 +596,13 @@ class DetectionEngine:
                 verdicts[i] = v
 
         out: list[Verdict] = []
-        for flow, v in zip(flows, verdicts, strict=True):
+        for flow, v, ok in zip(flows, verdicts, allowed, strict=True):
             assert v is not None
+            if ok:
+                # Marked as fine: keep the real verdict, never alert, and do not touch the
+                # aggregation window (so alerts resume at once if the rule is removed).
+                out.append(replace(v, alert=False, allowed=True))
+                continue
             if aggregate and v.verdict in ALERTING:
                 admitted = self.aggregator.admit(agent_id, flow, v)
                 if admitted != v.alert:

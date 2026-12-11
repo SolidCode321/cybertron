@@ -5,6 +5,7 @@ from typing import Any
 from sqlalchemy import (
     JSON,
     BigInteger,
+    Boolean,
     DateTime,
     Float,
     ForeignKey,
@@ -12,6 +13,7 @@ from sqlalchemy import (
     Integer,
     String,
     Uuid,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -61,3 +63,8 @@ class Flow(Base):
     confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     reason: Mapped[str | None] = mapped_column(String(512), nullable=True)
     tier: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # CT3-01: an allow rule matched ("marked as fine by you"). The verdict above is still the
+    # real one from the other tiers; such flows never raise an alert.
+    allowed_by_rule: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )

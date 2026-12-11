@@ -26,6 +26,8 @@ function whoShort(side) {
  * Asks *who* (src_ip vs dst_ip — the non-user side by default) and *where* (all devices vs
  * this device; default all for warn, device for trust), explains the result in one sentence,
  * and asks for an extra confirmation before warning about the user's own device or server.
+ * "This is fine" says plainly that only this one address stops being warned about and that
+ * CyberTron keeps checking it quietly (round 3, CT3-01: allow rules suppress warnings only).
  */
 export default function PromoteDialog({ alert, info, action, onClose, onDone }) {
   const warn = action === 'deny';
@@ -68,7 +70,7 @@ export default function PromoteDialog({ alert, info, action, onClose, onDone }) 
       onDone();
     } catch (e) {
       if (e.status === 409) setResult('exists');
-      else if (e.status === 422) setError(P.invalid);
+      else if (e.status === 422) setError(e.detail === 'rule_too_broad' ? P.tooBroad : P.invalid);
       else setError(e.message);
     } finally {
       setBusy(false);

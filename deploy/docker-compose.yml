@@ -56,7 +56,16 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    # CT3-03: explicit memory ceiling. noeviction = never silently drop queued flows; when the
+    # ingest buffer is full, writes fail, the API answers 503 and agents retry from their buffer.
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - ${REDIS_MAXMEMORY:-256mb}
+      - --maxmemory-policy
+      - noeviction
     volumes:
       - redis_data:/data
     healthcheck:

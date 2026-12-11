@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api } from '../api.js';
 import { useData } from '../data.jsx';
 import { usePoll } from '../usePoll.js';
-import { VerdictChip, verdictLabel } from '../components/Chips.jsx';
+import { Chip, VerdictChip, verdictLabel } from '../components/Chips.jsx';
 import { Empty, ErrorMessage, PageHeader, Skeleton } from '../components/Status.jsx';
 import Icon from '../icons.jsx';
 import { copy, cap } from '../copy.js';
@@ -10,6 +10,19 @@ import { endpoint, formatTime, humanBytes, pct, protoName, relativeTime, service
 
 const A = copy.activity;
 const loadFlows = () => api.flows(150);
+
+// Round 3 (CT3-01): flows matching a "This is fine" rule keep their real result but never
+// warn; a subtle chip says so.
+function AllowedChip({ flow }) {
+  if (!flow.allowed_by_rule) return null;
+  return (
+    <span className="chip-allowed" title={A.allowedTitle}>
+      <Chip tone="muted" icon="eye">
+        {A.allowedChip}
+      </Chip>
+    </span>
+  );
+}
 
 function remoteLabel(flow, side) {
   // Prefer the website name the device asked for, else the resolved plain-language name.
@@ -59,7 +72,7 @@ export default function Activity() {
             const service = serviceName(f);
             const size = humanBytes(f.bytes);
             return (
-              <li key={f.id} className={`flow-row verdict-${f.verdict || 'unknown'}`} aria-label={A.rowLabel(from, to, service, size, verdictLabel(f.verdict))}>
+              <li key={f.id} className={`flow-row verdict-${f.verdict || 'unknown'}`} aria-label={A.rowLabel(from, to, service, size, verdictLabel(f.verdict) + (f.allowed_by_rule ? `, ${A.allowedChip}` : ''))}>
                 <div className="flow-who">
                   <span className="flow-from untrusted">{from}</span>
                   <Icon name="arrow-right" size={16} className="flow-arrow" />
@@ -76,6 +89,7 @@ export default function Activity() {
                 </div>
                 <div className="flow-verdict">
                   <VerdictChip verdict={f.verdict} />
+                  <AllowedChip flow={f} />
                 </div>
               </li>
             );
@@ -123,6 +137,7 @@ function TechTable({ flows, directory }) {
               </td>
               <td>
                 <VerdictChip verdict={f.verdict} />
+                <AllowedChip flow={f} />
               </td>
               <td className="nowrap">{copy.tier[tierOf(f)] || copy.tier.none}</td>
               <td className="num">{pct(f.confidence)}</td>

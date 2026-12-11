@@ -3,6 +3,7 @@
 import ipaddress
 import re
 import time
+import unicodedata
 import uuid
 from datetime import datetime
 from typing import Annotated, Literal
@@ -26,11 +27,47 @@ _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+$")
 UTCDateTime = Annotated[datetime, AfterValidator(as_utc)]
 
 # ---------------------------------------------------------------- untrusted strings (CT2-01/02)
-# Postgres text cannot store NUL (CT2-01: it used to surface as a 500 at commit). C0/C1 control
-# characters and Unicode bidi controls let a string reorder or garble how the dashboard shows
-# it (CT2-02: a device name that impersonates "your CyberTron server").
-_BIDI_CHARS = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
-_UNSAFE_RE = re.compile("[\x00-\x1f\x7f-\x9f" + _BIDI_CHARS + "]")
+# Postgres text cannot store NUL (CT2-01: it used to surface as a 500 at commit). Control,
+# format and line-separator characters let a string reorder, break or invisibly change how the
+# dashboard shows it (CT2-02: a device name that impersonates "your CyberTron server"; CT3-02:
+# U+2028/U+2029 line breaks and zero-width characters that make two names look identical).
+#
+# Unsafe = Unicode categories Cc (C0/C1 controls), Cf (format: bidi controls, zero-width
+# space/joiners U+200B-U+200D, word joiner U+2060, BOM U+FEFF, tag characters ...), Zl (U+2028)
+# and Zp (U+2029). One exception keeps complex emoji intact: a ZERO WIDTH JOINER (U+200D)
+# *between two emoji* (e.g. the family / profession emoji sequences) is allowed. A joiner next
+# to a letter, digit, space or at either end is still unsafe. Emoji tag sequences (subdivision
+# flags) use Cf tag characters and are therefore refused / lose their tags.
+_UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+_ZWJ = "\u200d"
+_VS16 = "\ufe0f"
+
+
+def _is_emoji_char(ch: str) -> bool:
+    """Coarse emoji test without an emoji table: 'Symbol, other' (So) covers the pictographs,
+    plus the skin-tone modifiers (Sk, U+1F3FB-U+1F3FF)."""
+    return unicodedata.category(ch) == "So" or "\U0001f3fb" <= ch <= "\U0001f3ff"
+
+
+def _emoji_joiner(v: str, i: int) -> bool:
+    """True if the ZWJ at ``v[i]`` joins two emoji (emoji [VS16|modifier] ZWJ emoji)."""
+    if i == 0 or i == len(v) - 1:
+        return False
+    prev, nxt = v[i - 1], v[i + 1]
+    return (prev == _VS16 or _is_emoji_char(prev)) and _is_emoji_char(nxt)
+
+
+def _unsafe_positions(v: str) -> list[int]:
+    return [
+        i
+        for i, ch in enumerate(v)
+        if unicodedata.category(ch) in _UNSAFE_CATEGORIES
+        and not (ch == _ZWJ and _emoji_joiner(v, i))
+    ]
+
+
+def has_unsafe(v: str) -> bool:
+    return bool(_unsafe_positions(v))
 
 
 def reject_nul(v: str | None) -> str | None:
@@ -40,20 +77,26 @@ def reject_nul(v: str | None) -> str | None:
 
 
 def reject_unsafe(v: str | None) -> str | None:
-    """User-chosen display text: refuse control and bidi-override characters (422)."""
+    """User-chosen display text: NFC-normalise, then refuse control, format (bidi, zero-width)
+    and line-separator characters (422). Returns the normalised string."""
     v = reject_nul(v)
-    if v is not None and _UNSAFE_RE.search(v):
-        raise ValueError("must not contain control or text-direction characters")
+    if v is None:
+        return None
+    v = unicodedata.normalize("NFC", v)
+    if has_unsafe(v):
+        raise ValueError("must not contain control or text-direction characters, or invisible ones")
     return v
 
 
 def strip_unsafe(v: str | None) -> str | None:
-    """Machine-reported text: refuse NUL (as in round 1), silently drop other control and bidi
-    characters so a heartbeat / flow batch is never lost over a cosmetic byte."""
+    """Machine-reported text: refuse NUL (as in round 1), silently drop other control, format
+    and line-separator characters so a heartbeat / flow batch is never lost over a cosmetic
+    byte (a ZWJ between two emoji is kept, as in ``reject_unsafe``)."""
     v = reject_nul(v)
     if v is None:
         return None
-    return _UNSAFE_RE.sub("", v)
+    drop = set(_unsafe_positions(v))
+    return "".join(ch for i, ch in enumerate(v) if i not in drop) if drop else v
 
 
 def _empty_to_none(v: str | None) -> str | None:
@@ -333,6 +376,7 @@ class FlowOut(BaseModel):
     confidence: float
     reason: str | None
     tier: str | None = None
+    allowed_by_rule: bool = False
 
 
 class AlertOut(BaseModel):
@@ -392,6 +436,52 @@ def normalize_rule_value(field: str, value: str | int) -> str:
             raise ValueError("server_name must be a hostname or *.domain")
         return name
     raise ValueError(f"unsupported field {field!r}")
+
+
+# ---------------------------------------------------------------- allow-rule breadth (CT3-01)
+# An allow rule silences warnings for everything it matches, so it must stay narrow: at most
+# one /24 (IPv4) or /64 (IPv6) network, one registrable domain for a wildcard website, and never
+# a bare port (a port matches every computer in the world). Deny rules may be as broad as the
+# person likes - warning about more is never a blind spot.
+ALLOW_MAX_PREFIX = {4: 24, 6: 64}
+RULE_TOO_BROAD = "rule_too_broad"
+# Common two-label public suffixes ("*.co.uk" is as broad as "*.com"). Deliberately a small
+# list rather than the full Public Suffix List; "*.<tld>" is always refused.
+_TWO_LABEL_SUFFIXES = frozenset(
+    {
+        "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "ltd.uk", "plc.uk", "net.uk",
+        "com.au", "net.au", "org.au", "edu.au", "gov.au",
+        "co.nz", "org.nz", "co.jp", "ne.jp", "or.jp", "ac.jp", "co.kr", "or.kr",
+        "com.br", "net.br", "org.br", "com.cn", "net.cn", "org.cn", "gov.cn",
+        "com.mx", "com.ar", "com.tr", "com.tw", "com.hk", "com.sg", "com.my",
+        "co.in", "net.in", "org.in", "co.za", "co.il", "com.ua", "com.pl",
+        "gouv.fr", "asso.fr", "co.id", "co.th",
+    }
+)  # fmt: skip
+
+
+def allow_rule_too_broad(field: str, value: str) -> bool:
+    """True if an *allow* rule on ``field`` = ``value`` (already normalised) covers too much."""
+    if field == "dst_port":
+        return True
+    if field in ("src_ip", "dst_ip"):
+        if "/" not in value:
+            return False
+        try:
+            net = ipaddress.ip_network(value, strict=False)
+        except ValueError:
+            return True
+        return net.prefixlen < ALLOW_MAX_PREFIX[net.version]
+    if field == "server_name":
+        name = value.lower().rstrip(".")
+        if name == "*" or name.startswith("*") and not name.startswith("*."):
+            return True
+        if not name.startswith("*."):
+            return False
+        base = name[2:]
+        labels = base.split(".")
+        return len(labels) < 2 or (len(labels) == 2 and base in _TWO_LABEL_SUFFIXES)
+    return True
 
 
 class RuleCreate(BaseModel):

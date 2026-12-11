@@ -3,7 +3,7 @@
 Consumes ``cybertron:flows`` as consumer group ``scorers``, stores each flow, runs the
 detection engine (Tier 1 per flow, Tier 2/3 batch-vectorised per stream message), writes
 alerts for malicious/suspicious verdicts (deduplicated by the engine's AlertAggregator) and
-XACKs only after the database commit (at-least-once processing).
+XACKs (and XDELs, CT3-03) only after the database commit (at-least-once processing).
 
 Poison-pill resilience (docs/security/round-1.md CT-01): every flow record is re-validated
 against the ingest schema (``FlowRecord``) and bad records are skipped and counted, never
@@ -145,6 +145,7 @@ def process_message(session: Session, engine: DetectionEngine, fields: dict[str,
         flow.confidence = verdict.confidence
         flow.reason = verdict.reason
         flow.tier = verdict.tier
+        flow.allowed_by_rule = verdict.allowed
         session.add(flow)
         n_flows += 1
         if verdict.verdict in SEVERITY and verdict.alert:
@@ -201,6 +202,34 @@ class Worker:
             if "BUSYGROUP" not in str(exc):
                 raise
 
+    def trim_processed(self) -> int:
+        """Drop entries the group has already processed (CT3-03), e.g. ones acked by a worker
+        version that did not XDEL yet. Keeps everything from the oldest pending entry on, or
+        everything after the last delivered id when nothing is pending. Returns the count."""
+        try:
+            group = next(
+                (g for g in self.client.xinfo_groups(self.stream) if g["name"] == self.group),
+                None,
+            )
+            if group is None:
+                return 0
+            pending = self.client.xpending(self.stream, self.group)
+            if pending["pending"]:
+                minid = str(pending["min"])
+            else:
+                last = str(group["last-delivered-id"])
+                ms, _, seq = last.partition("-")
+                if last in ("0-0", "0"):
+                    return 0
+                minid = f"{ms}-{int(seq or 0) + 1}"
+            removed = int(self.client.xtrim(self.stream, minid=minid, approximate=False))
+        except redis.RedisError as exc:
+            log.warning("could not trim processed stream entries: %s", exc)
+            return 0
+        if removed:
+            log.info("trimmed %d already-processed entries from %s", removed, self.stream)
+        return removed
+
     # ------------------------------------------------------------ poison handling
     def _db_alive(self) -> bool:
         try:
@@ -222,6 +251,15 @@ class Worker:
         except Exception as exc:  # noqa: BLE001 - best effort, the in-memory count still bounds it
             log.debug("xpending lookup for %s failed: %s", entry_id, exc)
         return n
+
+    def _done(self, entry_id: str) -> None:
+        """XACK + XDEL a finished entry (CT3-03): the stream then holds only the unprocessed
+        backlog, so Redis memory stays small in normal operation and ``--maxmemory`` is only
+        reached by a real backlog (ingest then answers 503 and agents retry)."""
+        pipe = self.client.pipeline(transaction=False)
+        pipe.xack(self.stream, self.group, entry_id)
+        pipe.xdel(self.stream, entry_id)
+        pipe.execute()
 
     def dead_letter(self, entry_id: str, fields: dict, exc: BaseException, attempts: int) -> None:
         user_id, agent_id = str(fields.get("user_id", "")), str(fields.get("agent_id", ""))
@@ -249,7 +287,7 @@ class Worker:
             maxlen=DEAD_LETTER_MAXLEN,
             approximate=True,
         )
-        self.client.xack(self.stream, self.group, entry_id)
+        self._done(entry_id)
         self.failures.pop(entry_id, None)
 
     def handle(self, entries: list[tuple[str, dict]]) -> bool:
@@ -261,7 +299,7 @@ class Worker:
         retry = False
         for entry_id, fields in entries:
             if fields is None:  # entry trimmed by MAXLEN while pending
-                self.client.xack(self.stream, self.group, entry_id)
+                self._done(entry_id)
                 self.failures.pop(entry_id, None)
                 continue
             try:
@@ -281,7 +319,7 @@ class Worker:
             except Exception as exc:  # noqa: BLE001 - poison message or bug: bounded retries
                 retry |= self._failed(entry_id, fields, exc)
                 continue
-            self.client.xack(self.stream, self.group, entry_id)
+            self._done(entry_id)
             self.failures.pop(entry_id, None)
             if result["flows"] or result.get("skipped"):
                 log.info(
@@ -357,6 +395,7 @@ class Worker:
 
     def run(self) -> None:
         self.ensure_group()
+        self.trim_processed()
         self.read_id = "0"
         while not self.stopping:
             try:

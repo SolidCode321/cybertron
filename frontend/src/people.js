@@ -3,18 +3,24 @@
 // missing on older consoles, so every lookup degrades gracefully.
 import { copy } from './copy.js';
 
-// ---------------------------------------------------------------- untrusted text (CT2-02)
-// Device names, hostnames and website names come from devices, not from us. Control characters
-// and Unicode text-direction controls could reorder what is shown (e.g. a device posing as
-// "your CyberTron server"); the console already refuses/strips them, this is defence in depth.
-// Same set as the API: C0/C1 controls, U+061C, U+200E/F, U+202A-E, U+2066-9.
-// eslint-disable-next-line no-control-regex
-const UNSAFE_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+// ---------------------------------------------------------------- untrusted text (CT2-02/CT3-02)
+// Device names, hostnames and website names come from devices, not from us. Control, format and
+// line-separator characters could reorder, break or invisibly change what is shown (e.g. a
+// device posing as "your CyberTron server", or two names that look identical); the console
+// already refuses/strips them, this is defence in depth. Same set as the API: Unicode
+// categories Cc (C0/C1), Cf (bidi controls, zero-width space/joiners, word joiner, BOM, tags),
+// Zl (U+2028) and Zp (U+2029). A ZERO WIDTH JOINER between two emoji (family / profession
+// emoji) is kept; anywhere else it is removed.
+const EMOJI_BEFORE_ZWJ = String.raw`[\p{So}\u{1F3FB}-\u{1F3FF}\u{FE0F}]`;
+const UNSAFE_CHARS = new RegExp(
+  String.raw`(?!(?<=${EMOJI_BEFORE_ZWJ})\u200D(?=\p{So}))[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]`,
+  'gu',
+);
 
-/** Strip control and bidi characters from a device-supplied string (null stays null). */
+/** NFC-normalise and strip unsafe characters from a device-supplied string (null stays null). */
 export function cleanText(value) {
   if (value == null) return value;
-  return String(value).replace(UNSAFE_CHARS, '');
+  return String(value).normalize('NFC').replace(UNSAFE_CHARS, '');
 }
 
 /** An agent from GET /agents with every display string cleaned. */

@@ -1484,6 +1484,20 @@ h2.device-name {
 }
 .flow-verdict {
   grid-area: verdict;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--s-1, 4px) var(--s-2);
+}
+/* "Marked as fine by you" (CT3-01): quiet, secondary to the result chip. */
+.chip-allowed {
+  display: inline-flex;
+  font-weight: 500;
+  opacity: 0.85;
+}
+td .chip-allowed {
+  margin-top: var(--s-1, 4px);
 }
 
 .table-wrap {

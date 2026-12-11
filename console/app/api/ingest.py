@@ -1,5 +1,7 @@
+import logging
 from datetime import UTC, datetime, timedelta
 
+import redis
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
@@ -9,6 +11,8 @@ from app.ingest.stream import get_redis, publish_flows
 from app.models import Agent
 from app.models.base import as_utc
 from app.schemas import FlowRecord, IngestAccepted, IngestBatch
+
+log = logging.getLogger("cybertron.ingest")
 
 router = APIRouter(prefix="/ingest", tags=["ingest"])
 
@@ -21,8 +25,15 @@ def _accept(flows: list[FlowRecord], agent: Agent, db: Session, redis_client) ->
     try:
         publish_flows(redis_client, agent.user_id, agent.id, payload)
     except Exception as exc:  # redis.RedisError, connection errors, ...
+        # CT3-03: Redis runs with --maxmemory + noeviction, so a full ingest buffer refuses
+        # the write ("OOM command not allowed ...") instead of silently dropping flows. The
+        # agent keeps the batch in its local buffer and retries on 503.
+        if isinstance(exc, redis.exceptions.OutOfMemoryError):
+            log.warning("ingest buffer full (Redis maxmemory reached); asking agent to retry")
         raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE, "Ingest queue unavailable, retry later"
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Ingest queue unavailable, retry later",
+            headers={"Retry-After": "30"},
         ) from exc
     now = datetime.now(UTC)
     last_seen = as_utc(agent.last_seen_at)

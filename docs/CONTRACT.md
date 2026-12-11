@@ -46,8 +46,8 @@ Optional console: `MODEL_DIR` (default `/srv/models`, Tier 2/3 artifacts), `LOG_
 | `GET /agents` | user | → `[{id,name,hostname,os,agent_version,key_prefix,created_at,last_seen_at,revoked_at,online}]` (`online` = last_seen within 120 s) |
 | `DELETE /agents/{id}` | user | → 204, sets revoked_at (key stops working). 404 if not owner |
 | `POST /ingest` | agent | one FlowRecord → 202 `{"accepted":1}` |
-| `POST /ingest/batch` | agent | `{"flows":[FlowRecord, ...]}` (1..2000) → 202 `{"accepted":n}`; 401 bad/revoked key; 422 invalid; 503 if Redis down (agent must retry) |
-| `GET /flows?limit=100&agent_id=` | user | → `[{id,agent_id,flow_start,flow_end,src_ip,src_port,dst_ip,dst_port,protocol,packets,bytes,duration_ms,application,server_name,verdict,confidence,reason,tier}]` newest first, limit ≤ 500 (`tier` = `rules\|ml\|anomaly` that decided the verdict, null if none) |
+| `POST /ingest/batch` | agent | `{"flows":[FlowRecord, ...]}` (1..2000) → 202 `{"accepted":n}`; 401 bad/revoked key; 422 invalid; 503 + `Retry-After: 30` if Redis is down **or full** (`maxmemory` reached, CT3-03) — the agent keeps the batch and retries |
+| `GET /flows?limit=100&agent_id=` | user | → `[{id,agent_id,flow_start,flow_end,src_ip,src_port,dst_ip,dst_port,protocol,packets,bytes,duration_ms,application,server_name,verdict,confidence,reason,tier,allowed_by_rule}]` newest first, limit ≤ 500 (`tier` = `rules\|ml\|anomaly` that decided the verdict, null if none; `allowed_by_rule` = an allow rule matched, see round 3) |
 | `GET /alerts?status=&limit=100` | user | → `[{id,agent_id,flow_id,created_at,severity,verdict,confidence,tier,reason,src_ip,dst_ip,dst_port,status}]` newest first |
 | `PATCH /alerts/{id}` | user | `{status: open\|acknowledged\|resolved\|false_positive}` → alert |
 | `GET /stats` | user | → `{agents,agents_online,flows_24h,alerts_open}` |
@@ -82,7 +82,7 @@ round 2, CT2-02): C0/C1 control characters and Unicode bidi controls are strippe
 strings"), so one odd SNI never drops a batch.
 
 ## Ingest pipeline
-API validates → `XADD cybertron:flows` (MAXLEN ~200000) fields `user_id`, `agent_id`, `flows` (strict JSON array, `allow_nan=False`) → worker (`python -m app.worker`, consumer group `scorers`) inserts `flows` rows, runs detection, writes `alerts` for verdict `malicious`/`suspicious`, `XACK`s.
+API validates → `XADD cybertron:flows` (MAXLEN ~200000; Redis `--maxmemory ${REDIS_MAXMEMORY:-256mb}` + `noeviction`) fields `user_id`, `agent_id`, `flows` (strict JSON array, `allow_nan=False`) → worker (`python -m app.worker`, consumer group `scorers`) inserts `flows` rows, runs detection, writes `alerts` for verdict `malicious`/`suspicious` (unless `allowed_by_rule`), then `XACK` + `XDEL`s the entry (round 3: the stream holds only the unprocessed backlog).
 
 Poison-message handling (CT-01): the worker re-validates every record against FlowRecord and
 skips (and logs/counts) invalid ones instead of failing the message. A message whose processing
@@ -144,7 +144,7 @@ The console refuses (logs an error, runs rules-only) if `feature_version` != its
 `cybertron_ml.features.from_flow_records` — never re-implement feature extraction.
 
 ## Engine cascade (console, per flow; batch-vectorised in the worker)
-1. **Tier 1 rules** (unchanged): allow → benign final; deny → malicious final; scan heuristics → suspicious.
+1. **Tier 1 rules**: deny → malicious final; scan heuristics → suspicious. **Allow is not final** (round 3, CT3-01): the flow continues through scan heuristics, Tier 2 and Tier 3 and keeps its real verdict, `allowed_by_rule=true`, and never alerts. Deny beats allow.
 2. **Tier 2 classifier** (if loaded): top class `c`, probability `p`.
    - `c != BENIGN` and `p >= thresholds.malicious` → `malicious`, reason `"ML: <c> (p=0.97)"`.
    - `c != BENIGN` and `p >= thresholds.suspicious` → `suspicious`, reason `"ML: possible <c> (p=0.71)"`.
@@ -153,7 +153,7 @@ The console refuses (logs an error, runs rules-only) if `feature_version` != its
    reason `"Anomaly: unlike normal traffic (score=-0.31)"`.
 4. Nothing fired → `benign` with confidence `p(BENIGN)` from Tier 2 (tier `ml`); if no models
    are loaded → `unknown` as in 1a.
-Tier-1 verdicts are final; the cascade never downgrades a Tier-1 result.
+Tier-1 deny/scan verdicts are final; the cascade never downgrades them.
 
 ## Alert aggregation (prevents alert floods)
 Flows always get their verdict. Alerts are deduplicated: at most one alert per
@@ -166,10 +166,10 @@ own cooldown). Severity: malicious → high, suspicious → medium.
 | Method & path | Body → Response |
 |---|---|
 | `GET /rules` | → `[{id, action, field, value, reason, source, enabled, created_at, global}]` (own + global; global read-only) |
-| `POST /rules` | `{action: allow\|deny, field: dst_ip\|src_ip\|dst_port\|server_name, value, reason?}` → 201 rule (`source="manual"`) ; 422 invalid value (IP/CIDR, port 0-65535, domain or `*.domain`) |
+| `POST /rules` | `{action: allow\|deny, field: dst_ip\|src_ip\|dst_port\|server_name, value, reason?}` → 201 rule (`source="manual"`) ; 422 invalid value (IP/CIDR, port 0-65535, domain or `*.domain`); 422 `{"detail":"rule_too_broad"}` for an over-broad **allow** (see round 3) |
 | `PATCH /rules/{id}` | `{enabled: bool}` → rule (own only, else 404) |
 | `DELETE /rules/{id}` | → 204 (own only, else 404) |
-| `POST /alerts/{id}/promote` | `{action: deny\|allow, field?: dst_ip\|src_ip\|server_name}` (default field: `dst_ip` for deny, `dst_ip` for allow) → 201 `{rule, alert}`. Creates a rule with `source="promoted"` and reason `"Promoted from alert <id>: <alert reason>"`; sets the alert status to `resolved` (deny) or `false_positive` (allow). 409 if the same rule already exists. |
+| `POST /alerts/{id}/promote` | `{action: deny\|allow, field?: dst_ip\|src_ip\|server_name}` (default field: `dst_ip` for deny, `dst_ip` for allow) → 201 `{rule, alert}`. Creates a rule with `source="promoted"` and reason `"Promoted from alert <id>: <alert reason>"`; sets the alert status to `resolved` (deny) or `false_positive` (allow). 409 if the same rule already exists. 422 `{"detail":"rule_too_broad"}` for an over-broad allow. |
 | `GET /model` | → `{loaded: bool, model_version?, classifier?, classes?, thresholds?, metrics?, trained_at?, artifacts?: {file: sha256}}` (no auth needed beyond user). `artifacts` = sha256 of each artifact file found in `MODEL_DIR`, computed before unpickling and also logged at startup (CT-05). |
 
 ## Model distribution
@@ -223,7 +223,9 @@ Used by the dashboard to say "this is your CyberTron server" and warn before fla
 
 ## Wording contract (dashboard)
 "Block" is NOT used anywhere in Phase 1 (detection-only). Deny rule = "Always warn me";
-allow rule = "This is fine — stop warning me".
+allow rule = "This is fine — stop warning me". The "This is fine" dialog states that only this one
+address stops being warned about and that CyberTron keeps checking it quietly; Activity marks such
+flows with a "Marked as fine by you" chip (round 3).
 
 ---
 
@@ -272,11 +274,16 @@ allow rule = "This is fine — stop warning me".
 - **NUL** (`\u0000`) is refused with 422 in every request string field (auth email, invite code,
   enrollment token, device name/hostname/os/agent_version, heartbeat, rule value/reason, flow fields).
 - **Person-chosen display text** — device `name` (enroll / `install.sh --name`), rule `reason`, rule
-  `value`, `email`, `invite_code`: 422 if it contains a C0/C1 control character (U+0000–U+001F,
-  U+007F–U+009F, incl. tab/CR/LF) or a bidi control (U+202A–U+202E, U+2066–U+2069, U+200E, U+200F,
-  U+061C). Device `name` must not be blank. Other Unicode (accents, CJK, emoji) is fine.
+  `value`, `email`, `invite_code`: **NFC-normalised**, then 422 if it contains a character of Unicode
+  category **Cc** (C0/C1 controls, incl. tab/CR/LF), **Cf** (format: bidi controls U+202A–U+202E,
+  U+2066–U+2069, U+200E/F, U+061C; zero-width U+200B–U+200D, U+2060, U+FEFF; soft hyphen; tag
+  characters), **Zl** (U+2028) or **Zp** (U+2029) (round 3, CT3-02). Exception: U+200D ZERO WIDTH
+  JOINER directly between two emoji (previous char `So`/skin-tone modifier/U+FE0F, next char `So`)
+  is allowed, so family/profession emoji sequences work; emoji *tag* sequences (subdivision flags)
+  are refused. Device `name` must not be blank. Other Unicode (accents, CJK, emoji) is fine.
 - **Machine-reported text** — enroll/heartbeat `hostname`, `os`, `agent_version`; flow
-  `application_name`, `requested_server_name`: the same characters are **stripped**; a value that
+  `application_name`, `requested_server_name`: the same characters are **stripped** (an emoji ZWJ
+  is kept; not NFC-normalised); a value that
   is empty afterwards counts as absent (heartbeat keeps the previous value).
 - Any database `DataError` that still reaches the API → 422 `{"detail":"invalid_input"}` (never 500);
   `get_db` rolls the session back explicitly on any exception.
@@ -393,3 +400,33 @@ Dashboard device card: "Learning what's normal for this device · 60%" → "Know
 `console/app/baseline_eval.py` (CLI `python -m app.baseline_eval --agent <id> [--split 0.7]`): time-ordered split
 of an agent's eligible flows; train a baseline on the first part; report the flag rate on the held-out
 part for (a) the global anomaly model and (b) the device baseline. Prints a JSON + text summary.
+
+---
+
+# Round-3 security additions (docs/security/round-3.md)
+
+## Allow rules: narrow, and they silence warnings — not detection (CT3-01)
+- **Breadth limit (allow only, `POST /rules` and promote):** 422 `{"detail":"rule_too_broad"}` for
+  an IP network wider than **/24 (IPv4)** or **/64 (IPv6)** (incl. `0.0.0.0/0`, `::/0`), a wildcard
+  website broader than one registrable domain (`*`, `*.com`, `*.co.uk` — `*.<tld>` always, plus a
+  short built-in list of two-label public suffixes), and **any `dst_port` allow** (a port matches
+  every computer). Deny rules may be as broad as wanted. Over-broad allow rules stored before this
+  change are **ignored** by the engine (logged at WARNING).
+- **Semantics:** precedence is **user deny > global deny > user allow > global allow** (deny beats
+  allow, so a known-bad address can't be silenced). An allow match is only a marker: the flow is
+  still scored by the scan heuristics, Tier 2 and Tier 3, keeps its real `verdict`/`tier`/`reason`,
+  gets `flows.allowed_by_rule = true` (migration `0006_allow_semantics`, exposed on `GET /flows`)
+  and never raises an alert (nor occupies the alert-aggregation window, so warnings resume at once
+  if the rule is deleted or disabled).
+- Dashboard: Rules form hides "Port" for "This is fine"; address/site hints state the limits;
+  `rule_too_broad` is shown as plain words.
+
+## Redis memory ceiling (CT3-03)
+- `redis-server --maxmemory ${REDIS_MAXMEMORY:-256mb} --maxmemory-policy noeviction`
+  (`REDIS_MAXMEMORY` in `deploy/.env`). Never evicts: a full buffer refuses writes.
+- Ingest maps any Redis error, including `OOM command not allowed`, to **503** with
+  `Retry-After: 30`; the agent keeps the batch in its local buffer and retries.
+- The worker `XDEL`s each entry after `XACK`, so memory holds only the backlog.
+- While Redis is full, the rate limiter and single-session revocation fail open (as when Redis
+  is down); "sign out everywhere" (Postgres `token_version`) is unaffected.
+

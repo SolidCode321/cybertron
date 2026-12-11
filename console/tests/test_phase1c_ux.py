@@ -140,7 +140,8 @@ def test_device_rule_does_not_leak_to_other_agent(db, tenant2):
 def test_device_allow_only_silences_that_device(db, tenant2):
     user, a, b = tenant2
     engine = DetectionEngine(models=fake_bundle([[0.0, 1.0, 0.0]]))
-    db.add(Rule(user_id=user.id, agent_id=a.id, action="allow", field="dst_port", value="443"))
+    flow_dst = make_flow()["dst_ip"]
+    db.add(Rule(user_id=user.id, agent_id=a.id, action="allow", field="dst_ip", value=flow_dst))
     db.commit()
     process_message(db, engine, _msg(user, a, [make_flow()]))
     process_message(db, engine, _msg(user, b, [make_flow()]))
@@ -217,8 +218,10 @@ def test_promoted_device_allow_scopes_engine(
     engine = DetectionEngine(models=fake_bundle([[0.0, 0.0, 1.0]]))
     assert _promote(client, user_headers, alert_factory(), action="allow").status_code == 201
     flow = make_flow(dst_ip="198.51.100.7")
-    assert engine.score(db, user_id, a, flow).verdict == "benign"
-    assert engine.score(db, user_id, b, flow).verdict == "malicious"
+    on_a, on_b = engine.score(db, user_id, a, flow), engine.score(db, user_id, b, flow)
+    # CT3-01: the allow keeps the real verdict on device a but never alerts there.
+    assert (on_a.verdict, on_a.allowed, on_a.alert) == ("malicious", True, False)
+    assert (on_b.verdict, on_b.allowed, on_b.alert) == ("malicious", False, True)
 
 
 # ------------------------------------------------------------------ heartbeat

@@ -217,12 +217,12 @@ def test_promote_allow_marks_false_positive_and_flow_benign(
     assert r.status_code == 201, r.text
     assert r.json()["rule"]["value"] == "c2.evil.test"
     assert r.json()["alert"]["status"] == "false_positive"
-    # Even with an ML model screaming "attack", the allow rule wins.
+    # The allow rule silences the alert but no longer hides the ML verdict (CT3-01).
     from tests.test_ml_engine import fake_bundle
 
     engine = DetectionEngine(models=fake_bundle([[0.0, 0.0, 1.0]]))
     v = engine.score(db, user_id, agent_id, make_flow(requested_server_name="c2.evil.test"))
-    assert (v.verdict, v.tier) == ("benign", "rules")
+    assert (v.verdict, v.tier, v.allowed, v.alert) == ("malicious", "ml", True, False)
     assert client.get("/api/v1/alerts?status=false_positive", headers=user_headers).json()
 
 

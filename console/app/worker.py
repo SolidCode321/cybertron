@@ -2,7 +2,8 @@
 
 Consumes ``cybertron:flows`` as consumer group ``scorers``, stores each flow, runs the
 detection engine (Tier 1 per flow, Tier 2/3 batch-vectorised per stream message), writes
-alerts for malicious/suspicious verdicts (deduplicated by the engine's AlertAggregator) and
+alerts for malicious/suspicious verdicts (aggregated by the engine's AlertAggregator: repeats
+update the existing alert's occurrences / last_seen_at) and
 XACKs (and XDELs, CT3-03) only after the database commit (at-least-once processing).
 
 Poison-pill resilience (docs/security/round-1.md CT-01): every flow record is re-validated
@@ -93,8 +94,31 @@ def _flow_row(user_id: uuid.UUID, agent_id: uuid.UUID, rec: dict[str, Any]) -> F
     )
 
 
+SEVERITY_RANK = {"low": 0, "medium": 1, "high": 2}
+
+
+def _count_occurrence(alert: Alert, verdict: Any, severity: str, now: datetime) -> None:
+    """One more occurrence of ``alert``: count it, keep the highest severity seen.
+
+    The reason is never appended to; when the activity escalates (higher severity) the
+    stronger verdict's reason, verdict and confidence replace the old ones.
+    """
+    alert.occurrences = (alert.occurrences or 1) + 1
+    alert.last_seen_at = now
+    if SEVERITY_RANK.get(severity, 0) > SEVERITY_RANK.get(alert.severity, 0):
+        alert.severity = severity
+        alert.verdict = verdict.verdict
+        alert.confidence = verdict.confidence
+        alert.reason = verdict.reason[:512]
+    elif verdict.confidence > alert.confidence and verdict.verdict == alert.verdict:
+        alert.confidence = verdict.confidence
+
+
 def process_message(session: Session, engine: DetectionEngine, fields: dict[str, Any]) -> dict:
     """Store and score one stream message. Pure w.r.t. Redis, so it is unit-testable.
+
+    ``alerts`` counts *new* alert rows; repeats of an already-raised alert only update its
+    ``occurrences`` / ``last_seen_at`` (aggregation v2).
 
     Returns ``{"flows": n, "alerts": m}`` (plus ``"skipped": k`` when k > 0 records were
     invalid and dropped). Malformed messages are logged and skipped (the caller still acks
@@ -140,6 +164,7 @@ def process_message(session: Session, engine: DetectionEngine, fields: dict[str,
     # Tier 1 per flow, then one vectorised Tier 2/3 call for the whole message.
     verdicts = engine.score_batch(session, user_id, agent_id, [rec for _, rec in rows])
     n_flows = n_alerts = 0
+    now = datetime.now(UTC)
     for (flow, _rec), verdict in zip(rows, verdicts, strict=True):
         flow.verdict = verdict.verdict
         flow.confidence = verdict.confidence
@@ -148,27 +173,41 @@ def process_message(session: Session, engine: DetectionEngine, fields: dict[str,
         flow.allowed_by_rule = verdict.allowed
         session.add(flow)
         n_flows += 1
-        if verdict.verdict in SEVERITY and verdict.alert:
-            session.flush()  # assign flow.id
-            session.add(
-                Alert(
-                    user_id=user_id,
-                    agent_id=agent_id,
-                    flow_id=flow.id,
-                    # Anomaly-only detections are weak signals: low severity.
-                    severity="low" if verdict.tier == "anomaly" else SEVERITY[verdict.verdict],
-                    verdict=verdict.verdict,
-                    confidence=verdict.confidence,
-                    tier=verdict.tier or "rules",
-                    kind=verdict.kind,
-                    reason=verdict.reason[:512],
-                    src_ip=flow.src_ip,
-                    dst_ip=flow.dst_ip,
-                    dst_port=flow.dst_port,
-                    status="open",
-                )
-            )
-            n_alerts += 1
+        if verdict.verdict not in SEVERITY or not (verdict.alert or verdict.repeat):
+            continue
+        # Anomaly-only detections are weak signals: low severity.
+        severity = "low" if verdict.tier == "anomaly" else SEVERITY[verdict.verdict]
+        if verdict.repeat:
+            # Aggregation v2 (DG-2): a further occurrence updates the alert already raised.
+            alert_id = engine.aggregator.alert_id(verdict.alert_key)
+            existing = session.get(Alert, alert_id) if alert_id is not None else None
+            if existing is not None and existing.user_id == user_id:
+                _count_occurrence(existing, verdict, severity, now)
+                continue
+            # The alert row is gone (deleted, or its transaction was rolled back and retried):
+            # fall through and raise a fresh alert for this occurrence.
+        session.flush()  # assign flow.id
+        alert = Alert(
+            user_id=user_id,
+            agent_id=agent_id,
+            flow_id=flow.id,
+            severity=severity,
+            verdict=verdict.verdict,
+            confidence=verdict.confidence,
+            tier=verdict.tier or "rules",
+            kind=verdict.kind,
+            reason=verdict.reason[:512],
+            src_ip=flow.src_ip,
+            dst_ip=flow.dst_ip,
+            dst_port=flow.dst_port,
+            status="open",
+            occurrences=1,
+            last_seen_at=now,
+        )
+        session.add(alert)
+        session.flush()  # assign alert.id
+        engine.aggregator.bind(verdict.alert_key, alert.id)
+        n_alerts += 1
     session.commit()
     out = {"flows": n_flows, "alerts": n_alerts}
     if skipped:

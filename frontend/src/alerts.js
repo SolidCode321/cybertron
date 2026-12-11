@@ -1,6 +1,6 @@
 // Plain-language view-model for an alert: headline, explanation, who's involved.
 import { copy, cap } from './copy.js';
-import { kindOf } from './format.js';
+import { kindOf, relativeTime } from './format.js';
 
 /** Which side of the alert belongs to the user (own device), if any. */
 function sides(alert, directory) {
@@ -16,7 +16,7 @@ export function describeAlert(alert, directory) {
   const device = directory.agentName(alert.agent_id);
   // "Subject" for kinds that talk about one machine (botnet, unusual activity): the user's side.
   const subject = src.kind === 'own' ? src.name : dst.kind === 'own' ? dst.name : src.kind === 'lan' ? src.name : device;
-  const twoSided = !['botnet', 'unusual_activity', 'network_sweep'].includes(kind);
+  const twoSided = !['botnet', 'unusual_activity', 'network_sweep', 'dns_tunnel'].includes(kind);
   const headline = cap(
     twoSided ? K.headline(src.name, dst.name) : K.headline(kind === 'network_sweep' ? src.name : subject, dst.name),
   );
@@ -28,6 +28,18 @@ export function isUrgent(alert, now = Date.now()) {
   return (
     alert.status === 'open' &&
     alert.severity === 'high' &&
-    now - new Date(alert.created_at).getTime() < 24 * 3600 * 1000
+    now - new Date(lastSeen(alert)).getTime() < 24 * 3600 * 1000
   );
+}
+
+/** When the activity behind this alert was last seen (repeats update it), else when raised. */
+export function lastSeen(alert) {
+  return alert.last_seen_at || alert.created_at;
+}
+
+/** "Seen 14 times · last 2 minutes ago", or '' for a one-off alert. */
+export function repeatLine(alert, now = Date.now()) {
+  const n = alert.occurrences || 1;
+  if (n <= 1) return '';
+  return copy.warnings.seenTimes(n, relativeTime(lastSeen(alert), now));
 }

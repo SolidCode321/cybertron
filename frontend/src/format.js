@@ -92,6 +92,10 @@ export function kindOf(alert) {
   if (/port scan \(horizontal\)|sweep/i.test(r)) return 'network_sweep';
   if (/port scan/i.test(r)) return 'port_scan';
   if (/deny rule/i.test(r)) return 'flagged_by_rule';
+  if (/^Password guessing/i.test(r)) return 'brute_force';
+  if (/^Regular check-ins/i.test(r)) return 'botnet';
+  if (/^Possible DNS tunnel/i.test(r)) return 'dns_tunnel';
+  if (/^Large upload/i.test(r)) return 'exfiltration';
   const ml = /^ML:\s*(?:possible\s+)?([A-Za-z]+)/.exec(r);
   if (ml) return FAMILY_KIND[ml[1].toLowerCase()] || 'unknown';
   if (tierOf(alert) === 'anomaly') return 'unusual_activity';

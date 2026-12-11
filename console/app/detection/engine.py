@@ -2,7 +2,10 @@
 
 Tier 1  rules    - (a) user + global ``Rule`` rows: deny = final malicious verdict; allow =
                        "marked as fine" (alerts suppressed, the flow is still scored),
-                   (b) port-scan heuristics over an in-memory sliding window per agent.
+                   (b) port-scan heuristics over an in-memory sliding window per agent,
+Tier 1b behaviour - brute force, beaconing, DNS tunnelling, exfiltration over time windows
+                   (``app.detection.behaviour``); they observe every flow and only ever
+                   replace a weaker verdict.
 Tier 2  ml       - supervised family classifier (``classifier.joblib``).
 Tier 3  anomaly  - the device's own baseline once it has one (``device_baselines``,
                    Phase 1c-c), otherwise the global novelty detector (``anomaly.joblib``).
@@ -12,7 +15,8 @@ final. Flows they do not decide are scored by Tier 2 then Tier 3 *in one vectori
 batch*; if nothing fires the flow is ``benign`` with confidence p(BENIGN), or ``unknown`` when no
 model is loaded. A matching allow rule no longer skips any tier: the flow keeps its real verdict
 with ``allowed=True`` and never raises an alert. Deny beats allow (a known-bad address can't be
-silenced). Alerts are deduplicated by :class:`AlertAggregator`.
+silenced). Alerts are aggregated by :class:`AlertAggregator` (v2: repeats count as occurrences
+of the existing alert). Every window uses the console's receive time, not ``flow_start_ms``.
 """
 
 from __future__ import annotations
@@ -25,41 +29,29 @@ import weakref
 from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from typing import Any, Literal
+from typing import Any
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.detection.baselines import ActiveBaseline, BaselineCache
+from app.detection.behaviour import BehaviourDetectors
 from app.detection.models import BENIGN, ModelBundle, load_models
+from app.detection.verdict import TierName, Verdict, VerdictLabel
 from app.models import Rule
 from app.schemas import allow_rule_too_broad
 
 log = logging.getLogger(__name__)
 
-VerdictLabel = Literal["benign", "suspicious", "malicious", "unknown"]
-TierName = Literal["rules", "ml", "anomaly"]
-
-
-@dataclass(frozen=True)
-class Verdict:
-    verdict: VerdictLabel
-    confidence: float
-    reason: str
-    tier: TierName | None = None
-    # False when the flow is still labelled (e.g. part of an ongoing scan) but an alert for
-    # the same activity was already raised within the cooldown window.
-    alert: bool = True
-    # Alert-aggregation key (attack family or rule); None = not aggregated here (scan
-    # heuristics keep their own cooldown, benign/unknown never alert).
-    key: str | None = None
-    # Machine-readable alert category for the dashboard (docs/CONTRACT.md, Phase 1c-a);
-    # None for benign/unknown verdicts.
-    kind: str | None = None
-    # CT3-01: a user/global allow rule matched ("marked as fine"). The verdict is still the
-    # real one from the other tiers, but no alert is raised.
-    allowed: bool = False
-
+__all__ = [
+    "AlertAggregator",
+    "BehaviourDetectors",
+    "DetectionEngine",
+    "PortScanDetector",
+    "TierName",
+    "Verdict",
+    "VerdictLabel",
+]
 
 # Tier-2 family -> alert kind (docs/CONTRACT.md, Phase 1c-a).
 ML_FAMILY_KIND: dict[str, str] = {
@@ -245,7 +237,9 @@ class PortScanDetector:
     * horizontal: one src hitting the same dst_port on > ``threshold`` distinct dst IPs
     Only TCP/UDP flows count; horizontal additionally only counts probe-sized flows and skips
     chatty discovery/infra ports (DNS, NTP, mDNS, SSDP...) to keep false positives down.
-    Event time is the flow's ``flow_start_ms`` so offline replays behave like live traffic.
+    Event time is the console's receive time (``now``, or ``clock()`` when not given), never the
+    agent-reported ``flow_start_ms`` (DG-3): a forged timestamp cannot spread a scan out of the
+    window. Keys and entries are bounded (``max_keys``, oldest key evicted first).
     """
 
     SCAN_PROTOCOLS = frozenset({6, 17})
@@ -253,27 +247,39 @@ class PortScanDetector:
     PROBE_MAX_PACKETS = 4
 
     def __init__(
-        self, threshold: int = 20, window_s: float = 60.0, cooldown_s: float = 300.0
+        self,
+        threshold: int = 20,
+        window_s: float = 60.0,
+        cooldown_s: float = 300.0,
+        clock=time.time,
+        max_keys: int = 20_000,
     ) -> None:
         self.threshold = threshold
         self.window_s = window_s
         self.cooldown_s = cooldown_s
+        self.clock = clock
+        self.max_keys = max(1, max_keys)
+        # Per window, at most this many items are kept (enough to count past the threshold).
+        self.max_items = max(threshold * 4, 64)
         # key -> OrderedDict(item -> last seen ts), oldest first
-        self._vertical: dict[tuple, OrderedDict] = {}
-        self._horizontal: dict[tuple, OrderedDict] = {}
+        self._vertical: OrderedDict[tuple, OrderedDict] = OrderedDict()
+        self._horizontal: OrderedDict[tuple, OrderedDict] = OrderedDict()
         self._last_alert: dict[tuple, float] = {}
         self._last_gc = 0.0
 
-    @staticmethod
-    def _touch(
-        windows: dict[tuple, OrderedDict], key: tuple, item: Any, ts: float, horizon: float
-    ) -> int:
-        win = windows.setdefault(key, OrderedDict())
+    def _touch(self, windows: OrderedDict, key: tuple, item: Any, ts: float, horizon: float) -> int:
+        win = windows.get(key)
+        if win is None:
+            win = windows[key] = OrderedDict()
+            while len(windows) > self.max_keys:
+                windows.popitem(last=False)
+        else:
+            windows.move_to_end(key)
         win[item] = max(ts, win.get(item, ts))
         win.move_to_end(item)
         while win:
             first_item, first_ts = next(iter(win.items()))
-            if first_ts >= horizon:
+            if first_ts >= horizon and len(win) <= self.max_items:
                 break
             del win[first_item]
         return len(win)
@@ -298,16 +304,28 @@ class PortScanDetector:
         if fresh:
             self._last_alert[key] = ts
         confidence = 0.8 if kind == "vertical" else 0.7
-        return Verdict("suspicious", confidence, reason, "rules", alert=fresh, kind=KIND_SCAN[kind])
+        return Verdict(
+            "suspicious",
+            confidence,
+            reason,
+            "rules",
+            alert=fresh,
+            key=KIND_SCAN[kind],
+            kind=KIND_SCAN[kind],
+            group=(src,),
+            cooldown_s=self.cooldown_s,
+        )
 
-    def observe(self, agent_id: uuid.UUID | str, flow: dict[str, Any]) -> Verdict | None:
+    def observe(
+        self, agent_id: uuid.UUID | str, flow: dict[str, Any], now: float | None = None
+    ) -> Verdict | None:
         try:
             proto = int(flow.get("protocol", -1))
             src, dst = str(flow["src_ip"]), str(flow["dst_ip"])
             dport = int(flow["dst_port"])
-            ts = float(flow.get("flow_start_ms", 0)) / 1000.0
         except (KeyError, TypeError, ValueError):
             return None
+        ts = self.clock() if now is None else float(now)
         if proto not in self.SCAN_PROTOCOLS:
             return None
         agent = str(agent_id)
@@ -489,57 +507,120 @@ class ModelTiers:
 
 
 # --------------------------------------------------------------------- alert aggregation
+@dataclass
+class _AlertSlot:
+    last: float  # receive time of the latest occurrence
+    window: float
+    alert_id: uuid.UUID | None = None
+
+
 class AlertAggregator:
-    """At most one alert per ``(agent, src_ip, dst_ip, tier, key)`` per ``window_s``.
+    """Alert aggregation v2 (docs/CONTRACT.md, DG-2): one alert per ongoing activity.
 
-    Anomaly-tier alerts are weak signals (fuzzy scores, ~1% false positives even in-domain),
-    so they are grouped more coarsely: at most one per ``(agent, src_ip)`` per
-    ``anomaly_window_s``, whatever the destination. Flows still keep their own verdicts.
+    Aggregation key (always includes the alert ``kind``, so a different kind from the same
+    source always gets its own alert - a noisy anomaly can't hide a later brute force):
 
-    Event time is the flow's ``flow_start_ms`` (like the scan detector), so offline replays
-    aggregate the same way as live traffic. Verdicts without a key bypass aggregation.
+    * detectors that define a ``group`` (scan heuristics, behaviour detectors):
+      ``(agent, tier, kind, group)`` with the detector's own ``cooldown_s``;
+    * anomaly tier: ``(agent, src_ip, tier, kind)`` - coarse per-source grouping - with
+      ``anomaly_window_s``;
+    * everything else (deny rules, Tier 2): ``(agent, src_ip, dst_ip, tier, kind, key)`` with
+      ``window_s``.
+
+    :meth:`admit` returns True for a new alert, False for a repeat. A repeat is any hit within
+    the window of the key's *previous occurrence* (a sliding window), so an attack that keeps
+    going stays one alert whose ``occurrences`` keep counting; the worker learns which alert row
+    to update through :meth:`bind` / :meth:`alert_id`. Time is the console's receive time
+    (DG-3). At most ``max_keys`` keys are kept (least recently seen evicted first).
     """
 
-    def __init__(self, window_s: float = 300.0, anomaly_window_s: float = 900.0) -> None:
+    def __init__(
+        self,
+        window_s: float = 300.0,
+        anomaly_window_s: float = 900.0,
+        max_keys: int = 100_000,
+        clock=time.time,
+    ) -> None:
         self.window_s = window_s
         self.anomaly_window_s = anomaly_window_s
-        self._last: dict[tuple, float] = {}
+        self.max_keys = max(1, max_keys)
+        self.clock = clock
+        self._slots: OrderedDict[tuple, _AlertSlot] = OrderedDict()
         self._last_gc = 0.0
 
-    def _gc(self, ts: float) -> None:
-        horizon = max(self.window_s, self.anomaly_window_s)
-        if ts - self._last_gc < self.window_s:
-            return
-        self._last_gc = ts
-        for k in [k for k, t in self._last.items() if abs(ts - t) >= horizon]:
-            del self._last[k]
+    def __len__(self) -> int:
+        return len(self._slots)
 
-    def admit(self, agent_id: uuid.UUID | str, flow: dict[str, Any], verdict: Verdict) -> bool:
-        """True if an alert should be raised for this verdict (and records it)."""
-        if verdict.key is None:
-            return verdict.alert
-        if not verdict.alert:
-            return False
-        try:
-            ts = float(flow.get("flow_start_ms", 0)) / 1000.0
-        except (TypeError, ValueError):
-            ts = time.time()
+    def key_for(self, agent_id: uuid.UUID | str, flow: dict[str, Any], v: Verdict) -> tuple:
+        agent = str(agent_id)
+        if v.group is not None:
+            return (agent, v.tier, v.kind, *v.group)
+        if v.tier == "anomaly":
+            return (agent, flow.get("src_ip"), v.tier, v.kind)
+        return (agent, flow.get("src_ip"), flow.get("dst_ip"), v.tier, v.kind, v.key)
+
+    def window_for(self, v: Verdict) -> float:
+        if v.cooldown_s is not None:
+            return float(v.cooldown_s)
+        return self.anomaly_window_s if v.tier == "anomaly" else self.window_s
+
+    def _gc(self, now: float) -> None:
+        if now - self._last_gc < self.window_s:
+            return
+        self._last_gc = now
+        for k in [k for k, s in self._slots.items() if now - s.last >= s.window]:
+            del self._slots[k]
+
+    def admit(
+        self,
+        agent_id: uuid.UUID | str,
+        flow: dict[str, Any],
+        verdict: Verdict,
+        now: float | None = None,
+    ) -> bool:
+        """True if a new alert should be raised for this verdict, False for a repeat.
+
+        Records the occurrence either way.
+        """
+        ts = self.clock() if now is None else float(now)
         self._gc(ts)
-        if verdict.tier == "anomaly":
-            k = (str(agent_id), flow.get("src_ip"), "anomaly")
-            window = self.anomaly_window_s
-        else:
-            k = (str(agent_id), flow.get("src_ip"), flow.get("dst_ip"), verdict.tier, verdict.key)
-            window = self.window_s
-        last = self._last.get(k)
-        if last is not None and abs(ts - last) < window:
+        k = self.key_for(agent_id, flow, verdict)
+        window = self.window_for(verdict)
+        slot = self._slots.get(k)
+        if slot is not None and ts - slot.last < slot.window:
+            slot.last = max(slot.last, ts)
+            slot.window = window
+            self._slots.move_to_end(k)
             return False
-        self._last[k] = ts
+        self._slots[k] = _AlertSlot(ts, window)
+        self._slots.move_to_end(k)
+        while len(self._slots) > self.max_keys:
+            self._slots.popitem(last=False)
         return True
+
+    def bind(self, key: tuple | None, alert_id: uuid.UUID) -> None:
+        """Remember which alert row holds the occurrences of ``key``."""
+        if key is not None and (slot := self._slots.get(key)) is not None:
+            slot.alert_id = alert_id
+
+    def alert_id(self, key: tuple | None) -> uuid.UUID | None:
+        slot = self._slots.get(key) if key is not None else None
+        return slot.alert_id if slot is not None else None
 
 
 # --------------------------------------------------------------------------- engine
 ALERTING = frozenset({"malicious", "suspicious"})
+
+
+_RANK = {"malicious": 2, "suspicious": 1}
+
+
+def _stronger(b: Verdict, v: Verdict) -> bool:
+    """Should behaviour verdict ``b`` replace ``v``? Never downgrades: only a higher verdict,
+    or an equal one over a model-tier (ML/anomaly) verdict - the behaviour reason is the more
+    specific explanation. Rule/scan verdicts of equal strength are kept."""
+    rb, rv = _RANK.get(b.verdict, 0), _RANK.get(v.verdict, 0)
+    return rb > rv or (rb == rv and rb > 0 and v.tier in ("ml", "anomaly"))
 
 
 class DetectionEngine:
@@ -551,13 +632,19 @@ class DetectionEngine:
         models: ModelBundle | None = None,
         alert_window_s: float = 300.0,
         baselines: BaselineCache | None = None,
+        behaviour: BehaviourDetectors | None = None,
+        clock=time.time,
     ) -> None:
+        # ``clock`` = console receive time for every detection window (DG-3); injectable so
+        # tests can move time without forging flow timestamps.
+        self.clock = clock
         self.rules = RuleTier(ttl=rule_ttl)
         self.baselines = baselines if baselines is not None else BaselineCache()
-        self.scans = scan_detector or PortScanDetector()
+        self.scans = scan_detector or PortScanDetector(clock=clock)
+        self.behaviour = behaviour if behaviour is not None else BehaviourDetectors(clock=clock)
         self.models = models if models is not None else load_models(model_dir)
         self.model_tiers = ModelTiers(self.models)
-        self.aggregator = AlertAggregator(window_s=alert_window_s)
+        self.aggregator = AlertAggregator(window_s=alert_window_s, clock=clock)
 
     def score_batch(
         self,
@@ -569,12 +656,18 @@ class DetectionEngine:
     ) -> list[Verdict]:
         """Score a batch: Tier 1 per flow, then Tier 2/3 vectorised over the undecided rest.
 
-        With ``aggregate`` (the worker path) ``Verdict.alert`` already reflects alert
-        deduplication and the aggregation window is updated. Allow-listed flows go through
-        every tier like any other flow; their final verdict is marked ``allowed`` and never
-        alerts (CT3-01).
+        Cascade: deny rule (final) > scan heuristics (final) > Tier 2 > Tier 3. The behaviour
+        detectors (Tier 1b) observe *every* flow - allow-listed and deny-listed ones included -
+        and their verdict replaces the cascade's only when it is stronger (see ``_stronger``).
+
+        With ``aggregate`` (the worker path) ``Verdict.alert`` / ``Verdict.repeat`` reflect
+        alert aggregation v2 and the aggregation state is updated. Allow-listed flows keep
+        their real verdict, are marked ``allowed`` and never alert (CT3-01). All windows use
+        one receive time per batch (``self.clock()``).
         """
+        now = self.clock()
         verdicts: list[Verdict | None] = [None] * len(flows)
+        behaviour: list[Verdict | None] = [None] * len(flows)
         allowed = [False] * len(flows)
         pending: list[int] = []
         for i, flow in enumerate(flows):
@@ -582,18 +675,20 @@ class DetectionEngine:
             if v is not None and v.allowed:
                 allowed[i] = True
                 v = None
+            b = behaviour[i] = self.behaviour.observe(agent_id, flow, now)
             if v is None:
-                v = self.scans.observe(agent_id, flow)
+                v = self.scans.observe(agent_id, flow, now)
             if v is None:
                 pending.append(i)
             else:
-                verdicts[i] = v
+                verdicts[i] = b if b is not None and _stronger(b, v) else v
         if pending:
             # All flows of a batch belong to one agent: one vectorised call with its baseline.
             baseline = self.baselines.get(session, agent_id)
             predicted = self.model_tiers.predict([flows[i] for i in pending], baseline)
             for i, v in zip(pending, predicted, strict=True):
-                verdicts[i] = v
+                b = behaviour[i]
+                verdicts[i] = b if b is not None and _stronger(b, v) else v
 
         out: list[Verdict] = []
         for flow, v, ok in zip(flows, verdicts, allowed, strict=True):
@@ -604,9 +699,9 @@ class DetectionEngine:
                 out.append(replace(v, alert=False, allowed=True))
                 continue
             if aggregate and v.verdict in ALERTING:
-                admitted = self.aggregator.admit(agent_id, flow, v)
-                if admitted != v.alert:
-                    v = replace(v, alert=admitted)
+                new = self.aggregator.admit(agent_id, flow, v, now)
+                key = self.aggregator.key_for(agent_id, flow, v)
+                v = replace(v, alert=new, repeat=not new, alert_key=key)
             out.append(v)
         return out
 
@@ -617,5 +712,5 @@ class DetectionEngine:
         agent_id: uuid.UUID,
         flow: dict[str, Any],
     ) -> Verdict:
-        """Score one flow (no alert aggregation; the scan detector state is still updated)."""
+        """Score one flow (no alert aggregation; detector windows are still updated)."""
         return self.score_batch(session, user_id, agent_id, [flow], aggregate=False)[0]

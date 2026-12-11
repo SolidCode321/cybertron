@@ -72,7 +72,7 @@ def test_horizontal_scan_and_window_expiry():
     det = PortScanDetector()
     agent = uuid.uuid4()
     base = 1_733_800_000_000
-    # 25 hosts, but spaced 5 s apart: never more than 13 within 60 s -> no detection
+    # 25 hosts, but received 5 s apart: never more than 13 within 60 s -> no detection
     slow = [
         det.observe(
             agent,
@@ -82,6 +82,7 @@ def test_horizontal_scan_and_window_expiry():
                 bidirectional_packets=2,
                 flow_start_ms=base + i * 5000,
             ),
+            now=1_000.0 + i * 5,
         )
         for i in range(25)
     ]
@@ -95,6 +96,7 @@ def test_horizontal_scan_and_window_expiry():
                 bidirectional_packets=2,
                 flow_start_ms=base + 500_000 + i,
             ),
+            now=1_500.0 + i * 0.001,
         )
         for i in range(25)
     ]

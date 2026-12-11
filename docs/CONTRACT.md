@@ -196,6 +196,7 @@ human wording lives in the dashboard (so copy can change without backend changes
 | Tier-1 user/global **deny** rule | `flagged_by_rule` |
 | Tier-2 ML family `PortScan` / `DoS` / `DDoS` / `BruteForce` / `WebAttack` / `Bot` | `port_scan` / `dos` / `ddos` / `brute_force` / `web_attack` / `botnet` |
 | Tier-3 anomaly | `unusual_activity` |
+| Tier-1b behaviour: brute force / beaconing / DNS tunnelling / exfiltration (see "Model-improvement loop") | `brute_force` / `botnet` / `dns_tunnel` / `exfiltration` |
 `GET /alerts` rows add `kind`. `flows` do not get a kind (they keep `verdict`, `tier`, `reason`).
 
 ## Agent IPs (heartbeat)
@@ -430,3 +431,64 @@ part for (a) the global anomaly model and (b) the device baseline. Prints a JSON
 - While Redis is full, the rate limiter and single-session revocation fail open (as when Redis
   is down); "sign out everywhere" (Postgres `token_version`) is unaffected.
 
+
+---
+
+# Model-improvement loop — behaviour detectors (Tier 1b)
+
+Per-flow ML cannot see slow/stealthy attacks; these detectors look at **patterns over time** per
+`(agent, src_ip, …)` in sliding windows, alongside the existing scan heuristics (Tier 1b, tier
+name `rules`). Window time = **console receive time** (not the agent-reported `flow_start_ms`,
+see DG-3). Each detector emits `verdict=suspicious` (or `malicious` above a high threshold), a
+plain `reason`, and an alert `kind`:
+
+| Detector | Signal (initial defaults, tunable via env) | `kind` |
+|---|---|---|
+| Brute force | ≥ 10 connections from one src to one dst on an auth port (22, 21, 23, 3389, 5900, 445, 3306, 5432, 1433, 110, 143, 993, 995, 25, 587) within 120 s, each small (≤ 30 packets) | `brute_force` |
+| Beaconing | ≥ 6 connections from one src to one (dst, dst_port) over ≥ 3 min with inter-arrival coefficient of variation ≤ 0.25 and median interval ≤ 15 min; well-known periodic services (NTP 123, DNS to the device's configured resolvers, mDNS/SSDP) excluded | `botnet` |
+| DNS tunnelling | for DNS flows (port 53 / application DNS) with `requested_server_name`: within 120 s, ≥ 30 distinct sub-names under one registrable domain from one src, or mean leftmost-label length ≥ 25 with high character entropy (≥ 3.5 bits) | `dns_tunnel` (new kind) |
+| Exfiltration | outbound bytes from one src to one external dst ≥ 50 MB within 10 min with upload/download ratio ≥ 10 (private destinations excluded) | `exfiltration` (new kind) |
+
+### Implementation notes (console/app/detection/behaviour.py)
+- Every threshold is an env var with the default above (`BRUTEFORCE_*`, `BEACON_*`, `DNS_TUNNEL_*`,
+  `EXFIL_*`, `BEHAVIOUR_MAX_KEYS`=10000 per detector, `BEHAVIOUR_MAX_EVENTS`=128 per key; passed
+  through `deploy/docker-compose.yml`). Malicious thresholds: brute force ≥ 50 attempts / 120 s;
+  beaconing ≥ 20 connections with CV ≤ 0.10; DNS ≥ 100 distinct names, or ≥ 30 *and* long-random;
+  exfiltration ≥ 200 MB / 10 min. Cooldowns (sliding, = alert aggregation window per kind):
+  brute force 600 s, beaconing 3600 s, DNS 600 s, exfiltration 1800 s.
+- Brute force counts TCP flows only. Beaconing counts *new connections*: a flow whose source port
+  is already in the key's history (nfstream re-exporting one long-lived connection every
+  `active_timeout`) is ignored; port 53 is excluded towards any local address (covers the
+  gateway) or a well-known public resolver; NTP/mDNS/SSDP/DHCP/NetBIOS/LLMNR on either port.
+  Inter-arrival spacing uses `flow_start_ms` only when it is within `BEACON_MAX_CLOCK_SKEW_S`=300 s
+  before receipt (else receive time); window membership is always receive time.
+- DNS tunnelling: registrable domain = last two labels (three under the two-label public suffixes
+  of the allow-rule breadth check); `.arpa`/`.local` ignored; long-random needs ≥ 10 distinct names.
+- Exfiltration — backup decision: a large one-way upload alerts only to a **new** destination
+  (no traffic from this agent to it in the 24 h before the upload window;
+  `EXFIL_NEW_DESTINATION_ONLY`=true). A backup service the device already talks to stays quiet; a
+  first backup to a new address alerts once. "Local" = private/reserved ranges, or exactly
+  `DETECT_LOCAL_NETWORKS` (CIDR list) when set.
+- State is in memory per worker (lost on restart): keys/events bounded, least recently used key
+  evicted first, idle keys garbage-collected after their window.
+
+## Alert aggregation v2 (DG-2)
+A repeat of an already-alerted `(agent, src_ip, dst_ip, tier, kind)` within the window **updates
+that alert** instead of being dropped: `alerts.occurrences` (int, default 1) and
+`alerts.last_seen_at` (timestamptz). Anomaly alerts keep the coarser per-source grouping but also
+count occurrences, and **a different kind always gets its own alert** (a noisy anomaly can no longer
+hide a later brute force or beacon from the same source). `GET /alerts` returns both new fields.
+Dashboard shows "Seen 14 times · last 2 min ago".
+Key = `(agent, tier, kind, group)` for scan/behaviour detectors (group = scanning src; brute force
+src,dst,port; beacon src,dst,port; DNS src,domain; exfil src,dst), `(agent, src_ip, tier, kind)` for
+anomaly, else `(agent, src_ip, dst_ip, tier, kind, key)`. The window slides (measured from the
+previous occurrence, receive time), so an ongoing attack stays one alert. A repeat keeps the
+highest severity (on escalation the stronger verdict's reason/confidence replace the old ones;
+nothing is ever appended). Migration `0007_alert_occurrences` backfills `last_seen_at = created_at`;
+`GET /alerts` is ordered by `last_seen_at` (most recently active first).
+
+## Evaluation protocol (no teaching to the test)
+Lab scenarios have **dev** variants (used for tuning) and **held-out test** variants (different
+rates/intervals/targets/domains, only used for final scoring), plus **benign look-alikes**
+(clock sync / update checks, cloud backup upload, heavy browsing DNS). Final numbers = test variants,
+`--repeat 3`.

@@ -253,6 +253,8 @@ export const copy = {
     whatIsThis: 'What happened?',
     whatToDo: 'What should I do?',
     onDevice: (name) => `Seen on ${name}`,
+    // Alert aggregation: one warning per ongoing activity, counted.
+    seenTimes: (n, ago) => `Seen ${n.toLocaleString('en')} times · last ${ago}`,
     tech: {
       detectedBy: 'Detected by',
       confidence: 'Confidence',
@@ -262,6 +264,7 @@ export const copy = {
       verdict: 'Verdict',
       id: 'Warning ID',
       time: 'Time',
+      lastSeen: 'Last seen',
     },
   },
 
@@ -303,11 +306,11 @@ export const copy = {
         'If the device feels slow or a service stopped responding, restart it. If this keeps happening, contact your internet provider.',
     },
     brute_force: {
-      headline: (src, dst) => `Someone repeatedly tried passwords on ${dst}`,
+      headline: (src, dst) => `${cap(src)} kept trying passwords to log in to ${dst}`,
       explain:
-        'This looks like password guessing: a computer trying many passwords quickly, hoping one of them works.',
+        'This looks like password guessing: one computer tried to log in over and over in a short time, hoping one of the passwords works.',
       todo:
-        'Change the password on that device to a long, unique one, and turn off remote login if you don’t use it.',
+        'If you don’t recognise the computer trying, change the password on the device being targeted to a long, unique one and turn off remote login if you don’t use it. If it was you and you forgot your password, this is fine.',
     },
     web_attack: {
       headline: (src, dst) => `Possible attack on a website or web service on ${dst}`,
@@ -317,11 +320,25 @@ export const copy = {
         'If you run a website or a home server, make sure its software is up to date. If you don’t, this is probably harmless.',
     },
     botnet: {
-      headline: (src) => `${cap(src)} may be controlled by attackers`,
+      headline: (src, dst) => `${cap(src)} may be taking orders from ${dst}`,
       explain:
-        'This device is talking the way hijacked computers do when they take orders from attackers (a “botnet”).',
+        'This device keeps contacting the same outside computer on a regular, clockwork schedule. Hijacked devices do this to check in with attackers for instructions (a “botnet”). Some apps also check in regularly, so it can be harmless.',
       todo:
-        'Run a virus scan, update the device, and change its passwords. If you don’t recognise what it is doing, ask someone you trust to check it.',
+        'If you don’t recognise what the device is talking to, run a virus scan, update the device and change its passwords. If you recognise the app or service, choose “This is fine”.',
+    },
+    dns_tunnel: {
+      headline: (src) => `${cap(src)} made a flood of strange website-name lookups`,
+      explain:
+        'Every device looks up website names before connecting. This one looked up a very large number of odd, random-looking names under one website in a short time. Malware uses this trick to sneak data out or receive orders while hiding in normal-looking traffic.',
+      todo:
+        'If you don’t recognise this, run a virus scan on the device and change its passwords. Some security apps check websites this way, so if you use one it may be harmless.',
+    },
+    exfiltration: {
+      headline: (src, dst) => `${cap(src)} uploaded a large amount of data to ${dst}`,
+      explain:
+        'This device sent a lot of data to an outside computer it hadn’t talked to before, and got almost nothing back. That is what stolen files leaving your home look like — but a new cloud backup or a big upload you started looks the same.',
+      todo:
+        'If you or someone at home was uploading files or setting up a backup, this is fine. If not, disconnect the device from the internet and run a virus scan.',
     },
     flagged_by_rule: {
       headline: (src, dst) => `Traffic you asked to be warned about: ${src} talked to ${dst}`,

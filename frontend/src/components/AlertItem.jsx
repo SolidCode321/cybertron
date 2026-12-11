@@ -2,6 +2,7 @@ import { useState } from 'react';
 import Icon from '../icons.jsx';
 import { SeverityTag, StatusChip, severityInfo } from './Chips.jsx';
 import { copy } from '../copy.js';
+import { lastSeen, repeatLine } from '../alerts.js';
 import { endpoint, formatTime, pct, relativeTime, tierOf } from '../format.js';
 
 const W = copy.warnings;
@@ -32,6 +33,7 @@ export default function AlertItem({ alert, info, onPromote, onStatus, busy }) {
   const detailsId = `alert-${alert.id}`;
   const tier = tierOf(alert);
   const isNew = alert.status === 'open';
+  const repeats = repeatLine(alert);
 
   return (
     <article className={`alert-item card sev-${sev.tone}${isNew ? ' is-new' : ''}`}>
@@ -51,6 +53,13 @@ export default function AlertItem({ alert, info, onPromote, onStatus, busy }) {
             </time>
             {!isNew && <StatusChip status={alert.status} />}
           </p>
+          {repeats && (
+            <p className="alert-meta alert-repeats">
+              <time dateTime={lastSeen(alert)} title={formatTime(lastSeen(alert))}>
+                {repeats}
+              </time>
+            </p>
+          )}
         </div>
       </div>
       <div className="alert-actions">
@@ -129,6 +138,12 @@ export default function AlertItem({ alert, info, onPromote, onStatus, busy }) {
                 <dt>{W.tech.time}</dt>
                 <dd>{formatTime(alert.created_at)}</dd>
               </div>
+              {(alert.occurrences || 1) > 1 && (
+                <div>
+                  <dt>{W.tech.lastSeen}</dt>
+                  <dd>{formatTime(lastSeen(alert))}</dd>
+                </div>
+              )}
               <div className="kv-wide">
                 <dt>{W.tech.reason}</dt>
                 <dd className="mono">{alert.reason || '—'}</dd>

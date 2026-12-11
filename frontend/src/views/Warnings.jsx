@@ -4,7 +4,7 @@ import { useData } from '../data.jsx';
 import AlertItem from '../components/AlertItem.jsx';
 import PromoteDialog from '../components/PromoteDialog.jsx';
 import { Empty, ErrorMessage, PageHeader, Skeleton } from '../components/Status.jsx';
-import { describeAlert } from '../alerts.js';
+import { describeAlert, lastSeen } from '../alerts.js';
 import { copy } from '../copy.js';
 
 const W = copy.warnings;
@@ -31,7 +31,7 @@ export default function Warnings() {
   const groups = useMemo(() => {
     const out = [];
     for (const a of shown) {
-      const g = dayGroup(a.created_at);
+      const g = dayGroup(lastSeen(a));
       let last = out[out.length - 1];
       if (!last || last.label !== g) {
         last = { label: g, items: [] };

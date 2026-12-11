@@ -315,32 +315,41 @@ def test_broken_model_at_runtime_falls_back(db, tenant):
     assert {f.verdict for f in db.scalars(select(Flow)).all()} == {"unknown"}
 
 
+class FakeClock:
+    def __init__(self, t: float = 1_800_000_000.0) -> None:
+        self.t = t
+
+    def __call__(self) -> float:
+        return self.t
+
+    def advance(self, s: float) -> None:
+        self.t += s
+
+
 # ------------------------------------------------------------------ alert aggregation
 def test_alert_aggregation(db, tenant):
+    # Windows use the console's receive time (DG-3): time is moved with an injected clock.
+    clock = FakeClock()
     user, agent = tenant
-    engine = DetectionEngine(models=fake_bundle([[0.0, 0.03, 0.97]]))
+    engine = DetectionEngine(models=fake_bundle([[0.0, 0.03, 0.97]]), clock=clock)
     base = 1_733_800_000_000
     burst = [portscan_flow(i, flow_start_ms=base + i * 1000) for i in range(30)]
     r1 = process_message(db, engine, _msg(user, agent, burst[:15]))
+    clock.advance(15)
     r2 = process_message(db, engine, _msg(user, agent, burst[15:]))
     assert (r1, r2) == ({"flows": 15, "alerts": 1}, {"flows": 15, "alerts": 0})
     malicious = db.scalar(select(func.count()).select_from(Flow).where(Flow.verdict == "malicious"))
     assert malicious == 30  # every flow keeps its verdict
+    assert db.scalar(select(Alert)).occurrences == 30  # v2: repeats are counted
 
-    # different destination -> its own alert; same key after 5 min -> new alert
-    r = process_message(
-        db,
-        engine,
-        _msg(
-            user,
-            agent,
-            [
-                portscan_flow(100, dst_ip="192.168.1.21", flow_start_ms=base + 31_000),
-                portscan_flow(101, flow_start_ms=base + 29_000 + 300_000),
-            ],
-        ),
-    )
-    assert r["alerts"] == 2
+    # different destination -> its own alert
+    clock.advance(16)
+    r = process_message(db, engine, _msg(user, agent, [portscan_flow(100, dst_ip="192.168.1.21")]))
+    assert r["alerts"] == 1
+    # same key, 5 min after its last occurrence -> new alert
+    clock.advance(300)
+    r = process_message(db, engine, _msg(user, agent, [portscan_flow(101)]))
+    assert r["alerts"] == 1
     assert db.scalar(select(func.count()).select_from(Alert)) == 3
     assert {a.severity for a in db.scalars(select(Alert)).all()} == {"high"}
 
@@ -365,14 +374,15 @@ def test_anomaly_alerts_grouped_per_source_and_low_severity():
         tier="anomaly",
         alert=True,
         key="anomaly",
+        kind="unusual_activity",
     )
-    base = {"src_ip": "10.0.0.5", "flow_start_ms": 1_000_000}
-    # Many destinations from one source within 15 min -> one alert.
+    base = {"src_ip": "10.0.0.5"}
+    # Many destinations from one source, one per 10 s for ~8 min -> one alert.
     admitted = [
-        agg.admit("a1", {**base, "dst_ip": f"1.1.1.{i}", "flow_start_ms": 1_000_000 + i * 1000}, v)
+        agg.admit("a1", {**base, "dst_ip": f"1.1.1.{i}"}, v, now=1_000.0 + i * 10)
         for i in range(50)
     ]
     assert admitted.count(True) == 1
-    # A different source still alerts; after the window the same source alerts again.
-    assert agg.admit("a1", {**base, "src_ip": "10.0.0.6", "dst_ip": "1.1.1.1"}, v)
-    assert agg.admit("a1", {**base, "dst_ip": "1.1.1.1", "flow_start_ms": 1_000_000 + 901_000}, v)
+    # A different source still alerts; 15 min after the last one the same source alerts again.
+    assert agg.admit("a1", {**base, "src_ip": "10.0.0.6", "dst_ip": "1.1.1.1"}, v, now=1_500.0)
+    assert agg.admit("a1", {**base, "dst_ip": "1.1.1.1"}, v, now=1_490.0 + 901)

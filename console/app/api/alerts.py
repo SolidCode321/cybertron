@@ -2,7 +2,7 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
@@ -23,7 +23,10 @@ def list_alerts(
     stmt = select(Alert).where(Alert.user_id == user.id)
     if status_filter is not None:
         stmt = stmt.where(Alert.status == status_filter)
-    stmt = stmt.order_by(Alert.created_at.desc()).limit(limit)
+    # Most recently *active* first: an ongoing attack (aggregation v2) stays at the top.
+    stmt = stmt.order_by(
+        func.coalesce(Alert.last_seen_at, Alert.created_at).desc(), Alert.created_at.desc()
+    ).limit(limit)
     return list(db.scalars(stmt).all())
 
 

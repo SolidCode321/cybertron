@@ -49,6 +49,41 @@ class Settings(BaseSettings):
     baseline_fpr: float = 0.01
     baseline_cache_ttl_s: float = 60
 
+    # Behaviour detectors, Tier 1b (docs/CONTRACT.md "Model-improvement loop"). Contract
+    # defaults; see app/detection/behaviour.py for the exact semantics of each threshold.
+    detect_local_networks: str = ""  # CIDRs treated as "inside the home"; "" = private ranges
+    behaviour_max_keys: int = 10_000  # per detector, per worker (oldest key evicted)
+    behaviour_max_events: int = 128  # per key (oldest event dropped)
+    bruteforce_ports: str = "22,21,23,3389,5900,445,3306,5432,1433,110,143,993,995,25,587"
+    bruteforce_min_attempts: int = 10
+    bruteforce_malicious_attempts: int = 50
+    bruteforce_window_s: float = 120
+    bruteforce_max_packets: int = 30
+    bruteforce_cooldown_s: float = 600
+    beacon_min_connections: int = 6
+    beacon_malicious_connections: int = 20
+    beacon_min_span_s: float = 180
+    beacon_max_cv: float = 0.25
+    beacon_malicious_cv: float = 0.10
+    beacon_max_median_s: float = 900
+    beacon_window_s: float = 7200
+    beacon_max_clock_skew_s: float = 300
+    beacon_cooldown_s: float = 3600
+    dns_tunnel_window_s: float = 120
+    dns_tunnel_min_names: int = 30
+    dns_tunnel_malicious_names: int = 100
+    dns_tunnel_min_label_len: float = 25
+    dns_tunnel_min_entropy: float = 3.5
+    dns_tunnel_min_long_names: int = 10
+    dns_tunnel_cooldown_s: float = 600
+    exfil_min_bytes: int = 50_000_000
+    exfil_malicious_bytes: int = 200_000_000
+    exfil_min_ratio: float = 10
+    exfil_window_s: float = 600
+    exfil_new_destination_only: bool = True
+    exfil_familiar_ttl_s: float = 86_400
+    exfil_cooldown_s: float = 1800
+
     # Ingest stream (contract: XADD cybertron:flows MAXLEN ~200000, group "scorers")
     flow_stream: str = "cybertron:flows"
     flow_stream_maxlen: int = 200_000

@@ -396,6 +396,9 @@ class AlertOut(BaseModel):
     dst_port: int | None
     status: str
     kind: str | None = None
+    # Alert aggregation v2: how many times this activity was seen, and when last.
+    occurrences: int = 1
+    last_seen_at: UTCDateTime | None = None
 
 
 class AlertPatch(BaseModel):

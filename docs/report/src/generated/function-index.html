@@ -248,7 +248,7 @@
 <table class="fi"><colgroup><col class="c1"><col class="c2"></colgroup><tbody>
 <tr><td><code class="fi-name">Credentials</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Request body with email and password; the email is trimmed, lower-cased and checked loosely.</td></tr>
 <tr><td><code class="fi-name">Credentials._normalise_email</code><code class="fi-sig">(v)</code></td><td>Trims and lower-cases the email and checks it looks like x@y.</td></tr>
-<tr><td><code class="fi-name">RegisterRequest</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Sign-up body: password at least 8 characters, optional invite code.</td></tr>
+<tr><td><code class="fi-name">RegisterRequest</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Sign-up body: email, password and optional invite code (the password policy is checked in the endpoint).</td></tr>
 <tr><td><code class="fi-name">RegistrationOut</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>{open: bool} for GET /auth/registration.</td></tr>
 <tr><td><code class="fi-name">InviteCreated</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>Response with the new invite code, expiry and link.</td></tr>
 <tr><td><code class="fi-name">InviteOut</code><code class="fi-sig"></code> <span class="fi-kind">class</span></td><td>One pending invite in GET /auth/invites (no code: only id and dates).</td></tr>

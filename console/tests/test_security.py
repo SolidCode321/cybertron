@@ -27,7 +27,7 @@ CONSOLE_DIR = Path(__file__).resolve().parent.parent
 CSRF = {"X-CyberTron-CSRF": "1"}
 
 
-def _register(client, email, password="password123", invite_code=None, ip=None):
+def _register(client, email, password="Tr0ub4dor-cyber-2026", invite_code=None, ip=None):
     body = {"email": email, "password": password}
     if invite_code is not None:
         body["invite_code"] = invite_code
@@ -35,7 +35,7 @@ def _register(client, email, password="password123", invite_code=None, ip=None):
     return client.post(f"{API}/auth/register", json=body, headers=headers)
 
 
-def _login(client, email, password="password123", ip=None):
+def _login(client, email, password="Tr0ub4dor-cyber-2026", ip=None):
     headers = {"X-Forwarded-For": ip} if ip else {}
     return client.post(
         f"{API}/auth/login", json={"email": email, "password": password}, headers=headers
@@ -195,25 +195,26 @@ class TestRateLimits:
         r = _login(client, "r@example.com", ip="203.0.113.9")
         assert r.status_code == 429 and r.json() == {"detail": "rate_limited"}
         assert r.headers["Retry-After"] == "40"
-        # a different client IP (left-most X-Forwarded-For) is unaffected
-        assert _login(client, "r@example.com", ip="198.51.100.7, 10.0.0.1").status_code == 200
+        # a different client IP (right-most untrusted X-Forwarded-For hop) is unaffected
+        assert _login(client, "r@example.com", ip="203.0.113.9, 198.51.100.7").status_code == 200
         # next window
         t[0] += 60
         assert _login(client, "r@example.com", ip="203.0.113.9").status_code == 200
 
-    def test_login_failures_per_email(self, client, monkeypatch):
+    def test_login_failures_per_email_and_ip(self, client, monkeypatch):
         t = [2_000_000.0]
         monkeypatch.setattr(ratelimit, "now", lambda: t[0])
         _register(client, "f@example.com")
-        for i in range(5):
-            r = _login(client, "f@example.com", password="wrong-pass", ip=f"192.0.2.{i}")
+        for _ in range(5):
+            r = _login(client, "f@example.com", password="wrong-pass", ip="192.0.2.1")
             assert r.status_code == 401
-        # even the right password is refused now, from any IP
-        r = _login(client, "f@example.com", ip="192.0.2.99")
+        # that address is now refused, even with the right password ...
+        r = _login(client, "f@example.com", ip="192.0.2.1")
         assert r.status_code == 429 and int(r.headers["Retry-After"]) > 0
-        assert _login(client, "other@example.com", ip="192.0.2.99").status_code == 401
+        # ... other accounts from the same address are not (only the login-ip limit applies)
+        assert _login(client, "other@example.com", ip="192.0.2.1").status_code == 401
         t[0] += 900
-        assert _login(client, "f@example.com", ip="192.0.2.99").status_code == 200
+        assert _login(client, "f@example.com", ip="192.0.2.1").status_code == 200
 
     def test_successful_login_resets_failures(self, client, monkeypatch):
         monkeypatch.setattr(ratelimit, "now", lambda: 3_000_000.0)
@@ -272,7 +273,7 @@ class TestAccountDeletion:
         _register(client, "d@example.com")
         cookie = _cookie_header(_login(client, "d@example.com"))
         r = client.request(
-            "DELETE", f"{API}/auth/me", json={"password": "password123"}, headers=cookie
+            "DELETE", f"{API}/auth/me", json={"password": "Tr0ub4dor-cyber-2026"}, headers=cookie
         )
         assert r.status_code == 403 and r.json()["detail"] == "csrf"
 
@@ -305,7 +306,7 @@ class TestAccountDeletion:
         assert _register(client, "invited@example.com", invite_code=code).status_code == 201
 
         r = client.request(
-            "DELETE", f"{API}/auth/me", json={"password": "password123"}, headers=headers
+            "DELETE", f"{API}/auth/me", json={"password": "Tr0ub4dor-cyber-2026"}, headers=headers
         )
         assert r.status_code == 204
         assert _session_cookie(r)["ct_session"]["max-age"] == "0"

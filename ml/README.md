@@ -76,6 +76,7 @@ ml/.venv/bin/python -m cybertron_ml.evaluate --artifacts ml/artifacts --data ml/
 | `anomaly.joblib` | Tier 3: sklearn `Pipeline(arcsinh → IsolationForest)` fit on BENIGN only; `score_samples(X)`, higher = more normal |
 | `model_card.json` | `model_version`, `feature_version`, `features`, `classes`, `classifier`, `thresholds` (`malicious`, `suspicious`, `anomaly_score`), `dataset`, `trained_at`, `metrics` (see `docs/CONTRACT.md`) |
 | `cybertron-model.tar.gz` | the three files above at the archive root — the release asset |
+| `SHA256SUMS` | sha256 of the tarball and of the three files (`sha256sum -c` format) — published next to the tarball |
 | `train_meta.json` | split seed, hyper-parameters, validation comparison, threshold calibration (not shipped) |
 
 `ml/reports/` (committed): `REPORT.md` (the benchmark write-up), `metrics.json`,
@@ -87,14 +88,33 @@ The card `metrics` are test-set numbers: `macro_f1` (Tier 2 argmax), `attack_rec
 
 ## 5. Publish (lead)
 
+The `.joblib` artifacts are pickles: loading one runs code. Consoles therefore install a model
+only if its sha256 matches the `SHA256SUMS` published in the **same release**
+(`deploy/fetch-model.sh` fails closed otherwise). Always upload both files:
+
 ```bash
-gh release create model-$(jq -r .model_version ml/artifacts/model_card.json) \
-  ml/artifacts/cybertron-model.tar.gz --repo SolidCode321/cybertron \
-  --title "CyberTron model $(jq -r .model_version ml/artifacts/model_card.json)" \
-  --notes-file ml/reports/REPORT.md
+cd ml/artifacts
+sha256sum -c SHA256SUMS            # written by cybertron_ml.train; macOS: shasum -a 256 -c SHA256SUMS
+TAG=model-$(jq -r .model_version model_card.json)
+gh release create "$TAG" cybertron-model.tar.gz SHA256SUMS --repo SolidCode321/cybertron \
+  --title "CyberTron model $(jq -r .model_version model_card.json)" \
+  --notes-file ../reports/REPORT.md
 ```
 
-Consoles fetch it with `deploy/fetch-model.sh` / `make model-fetch`.
+Adding the checksum to an existing release (the tarball already uploaded): regenerate it from
+the exact file in the release and upload it next to it:
+
+```bash
+gh release download "$TAG" --repo SolidCode321/cybertron -p cybertron-model.tar.gz -D /tmp/rel
+(cd /tmp/rel && sha256sum cybertron-model.tar.gz) > /tmp/rel/SHA256SUMS   # must match ml/artifacts/SHA256SUMS line 1
+gh release upload "$TAG" /tmp/rel/SHA256SUMS --repo SolidCode321/cybertron
+```
+
+Consoles fetch it with `deploy/fetch-model.sh` / `make model-fetch` (which verify the
+checksum). To pin a digest independently of the release (e.g. one recorded in your own
+deployment notes): `deploy/fetch-model.sh --tag TAG --sha256 <hex>` or
+`make model-fetch MODEL_TAG=TAG MODEL_SHA256=<hex>`. A running console reports the sha256 of
+every artifact it loaded in `GET /api/v1/model` (`artifacts`) and in its startup log.
 
 ## 6. Tests
 

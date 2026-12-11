@@ -16,6 +16,7 @@ from app.api.deps import SESSION_COOKIE, get_current_user
 from app.core import ratelimit
 from app.core.config import get_settings
 from app.core.db import get_db
+from app.core.passwords import password_problem
 from app.core.security import create_access_token, hash_password, hash_secret, verify_password
 from app.ingest.stream import get_redis
 from app.models import Agent, Alert, EnrollmentToken, Flow, Invite, Rule, User
@@ -88,6 +89,9 @@ def register(
     is_open = _registration_open(db)
     if not is_open and not body.invite_code:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "invite_required")
+    problem = password_problem(body.password, body.email)
+    if problem is not None:
+        raise HTTPException(422, problem)
     if db.scalar(select(User.id).where(User.email == body.email)) is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered")
 
@@ -131,10 +135,16 @@ def login(
 ) -> TokenOut:
     settings = get_settings()
     window = settings.rate_limit_login_failure_window_s
-    ratelimit.hit(
-        rds, "login-ip", ratelimit.client_ip(request), settings.rate_limit_login_per_minute, 60
+    ip = ratelimit.client_ip(request)
+    ratelimit.hit(rds, "login-ip", ip, settings.rate_limit_login_per_minute, 60)
+    # CT-02: failed logins are limited per (email, client IP), so someone else's failures
+    # from another address cannot lock the owner out; a much higher per-email ceiling still
+    # stops guessing distributed over many addresses.
+    pair = f"{body.email}|{ip}"
+    ratelimit.check(rds, "login-fail", pair, settings.rate_limit_login_failures, window)
+    ratelimit.check(
+        rds, "login-fail-email", body.email, settings.rate_limit_login_failures_per_email, window
     )
-    ratelimit.check(rds, "login-fail", body.email, settings.rate_limit_login_failures, window)
 
     user = db.scalar(select(User).where(User.email == body.email))
     if user is None:
@@ -143,10 +153,13 @@ def login(
     else:
         ok = verify_password(body.password, user.password_hash)
     if not ok or user is None:
-        ratelimit.record(rds, "login-fail", body.email, window)
+        ratelimit.record(rds, "login-fail", pair, window)
+        ratelimit.record(rds, "login-fail-email", body.email, window)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
 
-    ratelimit.reset(rds, "login-fail", body.email, window)
+    # Only this (email, IP) pair is cleared: a success must not wipe an attacker's tally
+    # toward the per-email ceiling.
+    ratelimit.reset(rds, "login-fail", pair, window)
     token = create_access_token(user.id)
     _set_session_cookie(response, token)
     return TokenOut(access_token=token)

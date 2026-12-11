@@ -28,7 +28,8 @@ class Settings(BaseSettings):
 
     # Rate limits (Redis fixed windows; contract defaults). Fail open if Redis is down.
     rate_limit_login_per_minute: int = 10  # per client IP
-    rate_limit_login_failures: int = 5  # failed logins per email ...
+    rate_limit_login_failures: int = 5  # failed logins per (email, client IP) ...
+    rate_limit_login_failures_per_email: int = 50  # ... and per email from all IPs ...
     rate_limit_login_failure_window_s: int = 900  # ... per 15 minutes
     rate_limit_register_per_hour: int = 5  # per client IP
     rate_limit_enroll_per_hour: int = 20  # per client IP
@@ -52,6 +53,14 @@ class Settings(BaseSettings):
     flow_stream: str = "cybertron:flows"
     flow_stream_maxlen: int = 200_000
     consumer_group: str = "scorers"
+    # Poison messages (CT-01): retried this many times, then moved to the dead-letter stream.
+    flow_dead_letter_stream: str = "cybertron:flows:dead"
+    flow_max_deliveries: int = 5
+
+    # Reverse proxies whose X-Forwarded-For is honoured (CT-03). Comma-separated IPs/CIDRs.
+    # Default: loopback + Docker's default bridge address pools (the compose network Caddy
+    # lives on). The api port is never published, so only containers can be direct peers.
+    trusted_proxies: str = "127.0.0.1/32,::1/128,172.16.0.0/12,192.168.0.0/16"
 
     @model_validator(mode="after")
     def _check_prod_secret(self) -> "Settings":

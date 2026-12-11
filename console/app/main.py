@@ -1,11 +1,15 @@
 """FastAPI application entry point (``uvicorn app.main:app``)."""
 
+import math
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
 
 from app import __version__
 from app.api import api_router
@@ -18,6 +22,25 @@ def _dist_file(name: str) -> Path:
     if not path.is_file():
         raise HTTPException(status_code=404, detail=f"{name} is not available on this console")
     return path
+
+
+def _json_safe(value: Any) -> Any:
+    """Make validation-error details JSON-encodable: the offending input may be NaN/Infinity
+    (CT-01), which a strict JSON response cannot carry; echo it as a string instead."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_json_safe(v) for v in value]
+    return value
+
+
+async def _validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content={"detail": _json_safe(jsonable_encoder(exc.errors()))},
+    )
 
 
 @asynccontextmanager
@@ -36,6 +59,7 @@ def create_app() -> FastAPI:
         openapi_url="/api/openapi.json",
         lifespan=_lifespan,
     )
+    app.add_exception_handler(RequestValidationError, _validation_error)
     app.include_router(api_router)
 
     @app.get("/install.sh", include_in_schema=False)

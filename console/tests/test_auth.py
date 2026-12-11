@@ -3,7 +3,8 @@ from tests.conftest import register_and_login
 
 def test_register_login_me(client):
     r = client.post(
-        "/api/v1/auth/register", json={"email": "Bob@Example.com", "password": "hunter2hunter2"}
+        "/api/v1/auth/register",
+        json={"email": "Bob@Example.com", "password": "hunter2-is-not-enough"},
     )
     assert r.status_code == 201
     body = r.json()
@@ -11,7 +12,7 @@ def test_register_login_me(client):
     assert set(body) == {"id", "email", "created_at"}
 
     r = client.post(
-        "/api/v1/auth/login", json={"email": "bob@example.com", "password": "hunter2hunter2"}
+        "/api/v1/auth/login", json={"email": "bob@example.com", "password": "hunter2-is-not-enough"}
     )
     assert r.status_code == 200
     assert r.json()["token_type"] == "bearer"
@@ -25,7 +26,8 @@ def test_register_login_me(client):
 def test_duplicate_register_409(client):
     register_and_login(client, "dup@example.com")
     r = client.post(
-        "/api/v1/auth/register", json={"email": "DUP@example.com", "password": "password123"}
+        "/api/v1/auth/register",
+        json={"email": "DUP@example.com", "password": "Tr0ub4dor-cyber-2026"},
     )
     assert r.status_code == 409
 

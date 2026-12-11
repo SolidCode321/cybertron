@@ -11,9 +11,29 @@ function authError(err, isRegister, hadInvite) {
   if (err.status === 401) return A.badCredentials;
   if (err.status === 409) return A.emailTaken;
   if (err.status === 403) return hadInvite ? A.inviteInvalid : A.inviteOnly;
-  if (err.status === 422 && isRegister) return A.weakPassword;
+  if (err.status === 422 && isRegister) return passwordError(err.detail);
   if (err.status === 429) return copy.errors.tooMany;
   return err.message;
+}
+
+// Password policy (docs/CONTRACT.md "Password policy"): the API answers 422 with a code.
+const MIN_PASSWORD = 10;
+const MAX_PASSWORD = 256;
+
+function passwordError(detail) {
+  if (detail === 'password_too_long') return A.passwordTooLong;
+  if (detail === 'password_is_email') return A.passwordIsEmail;
+  if (detail === 'password_too_common') return A.passwordTooCommon;
+  return A.weakPassword;
+}
+
+function localPasswordProblem(password, email) {
+  if (password.length < MIN_PASSWORD) return 'password_too_short';
+  if (password.length > MAX_PASSWORD) return 'password_too_long';
+  const p = password.trim().toLowerCase();
+  const e = email.trim().toLowerCase();
+  if (e && (p === e || p === e.split('@')[0])) return 'password_is_email';
+  return null;
 }
 
 // #/register?invite=cti_... (the link from "Invite someone") opens the sign-up form prefilled.
@@ -48,8 +68,9 @@ export default function Login({ onLoggedIn }) {
   async function submit(e) {
     e.preventDefault();
     setError('');
-    if (isRegister && password.length < 8) {
-      setError(A.weakPassword);
+    const problem = isRegister ? localPasswordProblem(password, email) : null;
+    if (problem) {
+      setError(passwordError(problem));
       return;
     }
     setBusy(true);

@@ -21,7 +21,9 @@ Single source of truth shared by `console/`, `agent/`, `frontend/`, `deploy/`. C
 | `ENROLL_TOKEN_TTL_MINUTES` | `60` | |
 | `AGENT_DIST_DIR` | `/srv/agent-dist` | holds `install.sh` + `cybertron-agent.tar.gz` |
 Compose-only: `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `SITE_ADDRESS` (Caddy site, e.g. `1-2-3-4.sslip.io`, `console.example.com`, or `:80` for local HTTP), `HTTP_PORT`/`HTTPS_PORT` (host ports, default 80/443).
-Optional console: `MODEL_DIR` (default `/srv/models`, Tier 2/3 artifacts), `LOG_LEVEL`, `SEED_EMAIL`/`SEED_PASSWORD`.
+Optional console: `MODEL_DIR` (default `/srv/models`, Tier 2/3 artifacts), `LOG_LEVEL`, `SEED_EMAIL`/`SEED_PASSWORD`,
+`TRUSTED_PROXIES` (see "Rate limiting"), `FLOW_MAX_DELIVERIES` (default 5) / `FLOW_DEAD_LETTER_STREAM`
+(default `cybertron:flows:dead`, see "Ingest pipeline").
 
 ## Secrets / tokens
 - Enrollment token: `cte_` + urlsafe(32). Single-use, expires after `ENROLL_TOKEN_TTL_MINUTES`. Stored as sha256.
@@ -32,7 +34,7 @@ Optional console: `MODEL_DIR` (default `/srv/models`, Tier 2/3 artifacts), `LOG_
 | Method & path | Auth | Body → Response |
 |---|---|---|
 | `GET /health` | none | → `{"status":"ok","db":true,"redis":true}` (503 if a dep is down) |
-| `POST /auth/register` | none | `{email,password(min 8)}` → 201 `{id,email,created_at}`; 409 if exists; 403 if registration disabled |
+| `POST /auth/register` | none | `{email,password}` → 201 `{id,email,created_at}`; 409 if exists; 403 if registration disabled; 422 `{"detail":"password_too_short\|password_too_long\|password_is_email\|password_too_common"}` (see "Password policy") |
 | `POST /auth/login` | none | `{email,password}` → `{access_token,token_type:"bearer"}`; 401 bad creds |
 | `GET /auth/me` | user | → `{id,email,created_at}` |
 | `POST /agents/enrollment-tokens` | user | `{}` → 201 `{token,expires_at,install_command}` where install_command = `curl -fsSL {PUBLIC_URL}/install.sh \| sudo bash -s -- --console {PUBLIC_URL} --token {token}` |
@@ -65,8 +67,25 @@ Tenant isolation: every user-auth endpoint filters by the caller's `user_id`; ot
 ```
 Required: flow_start_ms, flow_end_ms, src_ip, src_port, dst_ip, dst_port, protocol, bidirectional_packets, bidirectional_bytes. Everything else optional. Unknown fields ignored. `features` = flat `{str: number}` of nfstream statistical features (used by Phase 1b ML).
 
+Value bounds (422 otherwise — security round 1, CT-01): every number must be finite (`NaN`,
+`Infinity`, `1e999` are rejected, also inside `features`); `flow_start_ms`/`flow_end_ms` are epoch
+ms between 2000-01-01T00:00:00Z and now + 1 day; ports 0–65535; `protocol`/`ip_version` 0–255;
+packet/byte counts and `duration_ms` 0 … 2^53−1; `features` has at most 256 entries with keys of
+1–64 characters; strings and feature names must not contain NUL (`\u0000`, unstorable in
+Postgres text). The 422 body is the usual validation-error list (non-finite inputs are echoed as
+strings).
+
 ## Ingest pipeline
-API validates → `XADD cybertron:flows` (MAXLEN ~200000) fields `user_id`, `agent_id`, `flows` (JSON array) → worker (`python -m app.worker`, consumer group `scorers`) inserts `flows` rows, runs detection, writes `alerts` for verdict `malicious`/`suspicious`, `XACK`s.
+API validates → `XADD cybertron:flows` (MAXLEN ~200000) fields `user_id`, `agent_id`, `flows` (strict JSON array, `allow_nan=False`) → worker (`python -m app.worker`, consumer group `scorers`) inserts `flows` rows, runs detection, writes `alerts` for verdict `malicious`/`suspicious`, `XACK`s.
+
+Poison-message handling (CT-01): the worker re-validates every record against FlowRecord and
+skips (and logs/counts) invalid ones instead of failing the message. A message whose processing
+still raises is rolled back and retried; after `FLOW_MAX_DELIVERIES` (5) attempts (counted in
+memory and via the XPENDING delivery count) it is `XADD`ed to the dead-letter stream
+`cybertron:flows:dead` (MAXLEN ~10000; fields `entry_id`, `user_id`, `agent_id`, `error`,
+`attempts`, `failed_at`, `flows` = original payload) and `XACK`ed, logged at ERROR. Later
+messages keep being processed. A database outage (the DB does not answer `SELECT 1`) is not
+counted against a message: everything stays pending until the database is back.
 
 ## Detection output
 `{verdict: benign|suspicious|malicious|unknown, confidence: 0..1, reason: str, tier: rules|ml|anomaly}`. Phase 1a ships Tier 1 only (user allow/deny rules + port-scan heuristics); Tier 2/3 are pluggable stubs for 1b.
@@ -145,7 +164,7 @@ own cooldown). Severity: malicious → high, suspicious → medium.
 | `PATCH /rules/{id}` | `{enabled: bool}` → rule (own only, else 404) |
 | `DELETE /rules/{id}` | → 204 (own only, else 404) |
 | `POST /alerts/{id}/promote` | `{action: deny\|allow, field?: dst_ip\|src_ip\|server_name}` (default field: `dst_ip` for deny, `dst_ip` for allow) → 201 `{rule, alert}`. Creates a rule with `source="promoted"` and reason `"Promoted from alert <id>: <alert reason>"`; sets the alert status to `resolved` (deny) or `false_positive` (allow). 409 if the same rule already exists. |
-| `GET /model` | → `{loaded: bool, model_version?, classifier?, classes?, thresholds?, metrics?, trained_at?}` (no auth needed beyond user) |
+| `GET /model` | → `{loaded: bool, model_version?, classifier?, classes?, thresholds?, metrics?, trained_at?, artifacts?: {file: sha256}}` (no auth needed beyond user). `artifacts` = sha256 of each artifact file found in `MODEL_DIR`, computed before unpickling and also logged at startup (CT-05). |
 
 ## Model distribution
 Trained artifacts are published as a GitHub Release asset `cybertron-model.tar.gz`
@@ -229,11 +248,36 @@ allow rule = "This is fine — stop warning me".
 ## Rate limiting (Redis, fixed windows)
 | Endpoint | Limit | On exceed |
 |---|---|---|
-| `POST /auth/login` | 10/min per client IP **and** 5 failed attempts / 15 min per email | 429 `{"detail":"rate_limited"}` + `Retry-After` |
+| `POST /auth/login` | 10/min per client IP **and** 5 failed attempts / 15 min per (email, client IP) **and** 50 failed attempts / 15 min per email from all IPs | 429 `{"detail":"rate_limited"}` + `Retry-After` |
 | `POST /auth/register` | 5 / hour per client IP | 429 |
 | `POST /agents/enroll` | 20 / hour per client IP | 429 |
-Client IP = the left-most `X-Forwarded-For` entry set by Caddy (uvicorn runs with proxy headers).
+Failed-login keys (CT-02): someone failing from their own address cannot lock the owner out from
+another address; the per-email ceiling (`RATE_LIMIT_LOGIN_FAILURES_PER_EMAIL`, default 50) still
+stops guessing spread over many addresses. A successful login clears only its own (email, IP)
+counter.
+Client IP (CT-03): `X-Forwarded-For` is honoured only when the direct TCP peer is in
+`TRUSTED_PROXIES` (comma-separated IPs/CIDRs; default `127.0.0.1/32,::1/128,172.16.0.0/12,192.168.0.0/16`
+= loopback + Docker's default bridge pools, i.e. Caddy on the compose network). The header is
+read right to left, skipping trusted hops; the right-most untrusted address is the client. From
+any other peer the header is ignored and the socket address is used. Uvicorn runs with
+`--no-proxy-headers` (the app is the only place that interprets the header); the api port is
+never published.
 If Redis is unavailable, limits fail **open** (log a warning) — never lock everyone out.
+
+## Password policy (CT-04)
+New accounts (`POST /auth/register`): 10–256 characters, not equal to the email address or its
+local part (case-insensitive), and not on the bundled deny-list `console/app/core/common_passwords.txt`
+(the 10,000 most common passwords of ≥ 10 characters from SecLists' xato-net 1M list, MIT;
+case-insensitive; shipped in the image, never downloaded at runtime). Violations → 422
+`{"detail": "<code>"}` with the codes above; the dashboard shows plain-language copy for each.
+On a closed (invite-only) console the 403 `invite_required` check runs first. Existing accounts
+are not affected (login never re-checks the policy).
+
+Open-registration enumeration (CT-06, accepted): with `ALLOW_REGISTRATION=true` a 409 tells that
+an address is registered. Accepted by design for an open sign-up form (the dashboard needs to say
+"try signing in instead"); mitigated by the 5/h-per-IP register limit (now not spoofable, CT-03)
+and by the production default being invite-only, where 403 precedes any existence check. Login
+does not enumerate (constant-ish timing via a dummy Argon2 verify).
 
 ## Account deletion (GDPR)
 `DELETE /auth/me` (user, requires body `{"password": "..."}`) → 204; deletes the user and, via
@@ -259,6 +303,7 @@ is deleted (`flow_id` → NULL). `GET /stats` unchanged.
 
 Clarifications (implemented):
 - Rate limits are configurable: `RATE_LIMIT_LOGIN_PER_MINUTE`, `RATE_LIMIT_LOGIN_FAILURES`,
+  `RATE_LIMIT_LOGIN_FAILURES_PER_EMAIL`,
   `RATE_LIMIT_LOGIN_FAILURE_WINDOW_S`, `RATE_LIMIT_REGISTER_PER_HOUR`, `RATE_LIMIT_ENROLL_PER_HOUR`
   (contract values are the defaults; dev sets register to 50/h for e2e re-runs).
 - `DELETE /auth/me` with a wrong password → 403 `{"detail":"invalid_password"}` (not 401, so the

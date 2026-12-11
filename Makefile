@@ -85,10 +85,11 @@ aws-destroy: ## Delete the AWS stack
 	./deploy/aws/deploy.sh --destroy $(AWS_ARGS)
 
 MODEL_TAG ?=
+MODEL_SHA256 ?=
 MODEL_FILES := classifier.joblib anomaly.joblib model_card.json
 
-model-fetch: ## Download the released model into deploy/models and restart api+worker (MODEL_TAG=... optional)
-	./deploy/fetch-model.sh $(if $(MODEL_TAG),--tag $(MODEL_TAG),)
+model-fetch: ## Download + sha256-verify the released model into deploy/models, restart api+worker (MODEL_TAG/MODEL_SHA256 optional)
+	./deploy/fetch-model.sh $(if $(MODEL_TAG),--tag $(MODEL_TAG),) $(if $(MODEL_SHA256),--sha256 $(MODEL_SHA256),)
 	@if [ -f deploy/models/model_card.json ]; then $(COMPOSE) restart api worker; fi
 
 model-train: ## Train the models on CIC-IDS2017 (ml/data) into ml/artifacts

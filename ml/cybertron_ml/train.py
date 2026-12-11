@@ -9,6 +9,8 @@ Produces (docs/CONTRACT.md "Model artifacts"):
   <out>/anomaly.joblib      Pipeline(arcsinh, IsolationForest) fit on BENIGN; score_samples
   <out>/model_card.json
   <out>/cybertron-model.tar.gz   the three files above at the archive root
+  <out>/SHA256SUMS          sha256 of the tarball + the three files (``sha256sum -c`` format),
+                            published next to the tarball; deploy/fetch-model.sh verifies it
   <out>/train_meta.json     split parameters + val comparison (used by standalone evaluate)
 and the benchmark report in <reports>/ (see cybertron_ml.evaluate).
 """
@@ -16,6 +18,7 @@ and the benchmark report in <reports>/ (see cybertron_ml.evaluate).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import platform
@@ -184,11 +187,27 @@ def calibrate_thresholds(
 
 
 # --- packaging -----------------------------------------------------------------------------
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def write_sha256sums(out: Path, names: list[str]) -> Path:
+    """``SHA256SUMS`` in ``sha256sum`` format (``<hex>  <name>``), the release integrity file."""
+    path = out / "SHA256SUMS"
+    path.write_text("".join(f"{_sha256(out / n)}  {n}\n" for n in names), encoding="utf-8")
+    return path
+
+
 def write_tarball(out: Path) -> Path:
     tar_path = out / "cybertron-model.tar.gz"
     with tarfile.open(tar_path, "w:gz") as tar:
         for name in CARD_FILES:
             tar.add(out / name, arcname=name)
+    write_sha256sums(out, [tar_path.name, *CARD_FILES])
     return tar_path
 
 

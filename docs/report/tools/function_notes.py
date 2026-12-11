@@ -184,7 +184,7 @@ NOTES = {
     # ------------------------------------------------------------------ schemas.py
     C + "schemas.py::Credentials": "Request body with email and password; the email is trimmed, lower-cased and checked loosely.",
     C + "schemas.py::Credentials._normalise_email": "Trims and lower-cases the email and checks it looks like x@y.",
-    C + "schemas.py::RegisterRequest": "Sign-up body: password at least 8 characters, optional invite code.",
+    C + "schemas.py::RegisterRequest": "Sign-up body: email, password and optional invite code (the password policy is checked in the endpoint).",
     C + "schemas.py::RegistrationOut": "{open: bool} for GET /auth/registration.",
     C + "schemas.py::InviteCreated": "Response with the new invite code, expiry and link.",
     C + "schemas.py::InviteOut": "One pending invite in GET /auth/invites (no code: only id and dates).",

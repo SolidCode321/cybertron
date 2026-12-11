@@ -5,6 +5,16 @@ detection engine (Tier 1 per flow, Tier 2/3 batch-vectorised per stream message)
 alerts for malicious/suspicious verdicts (deduplicated by the engine's AlertAggregator) and
 XACKs only after the database commit (at-least-once processing).
 
+Poison-pill resilience (docs/security/round-1.md CT-01): every flow record is re-validated
+against the ingest schema (``FlowRecord``) and bad records are skipped and counted, never
+allowed to fail the whole message. If a message still fails (an unforeseen bug, a database
+``DataError``, ...) it is rolled back and retried a bounded number of times
+(``FLOW_MAX_DELIVERIES``, counted in memory and via the stream's XPENDING delivery count, so
+restarts count too); after that it is moved to the dead-letter stream
+``cybertron:flows:dead`` (original payload + error, user_id, agent_id) and XACKed, so one
+message can never stop the worker. Database *outages* (the DB does not answer ``SELECT 1``)
+are not counted: the batch stays pending and is retried until the database is back.
+
 Rules are cached per user for 30 s in this process, so rule changes made through the API
 (including promoted alerts) take effect in the worker within ~30 s.
 
@@ -28,7 +38,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 import redis
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError, DisconnectionError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.baseline import run_baseline_cycle
@@ -39,6 +50,7 @@ from app.detection.engine import DetectionEngine
 from app.ingest.stream import get_redis
 from app.models import Agent, Alert, Flow
 from app.retention import run_cleanup
+from app.schemas import FlowRecord
 
 log = logging.getLogger("cybertron.worker")
 
@@ -47,6 +59,8 @@ READ_COUNT = 50
 BLOCK_MS = 2000
 RECLAIM_IDLE_MS = 60_000
 RECLAIM_EVERY_S = 30.0
+DEAD_LETTER_MAXLEN = 10_000
+MAX_TRACKED_FAILURES = 10_000
 
 
 def _ms_to_dt(ms: Any) -> datetime:
@@ -82,8 +96,9 @@ def _flow_row(user_id: uuid.UUID, agent_id: uuid.UUID, rec: dict[str, Any]) -> F
 def process_message(session: Session, engine: DetectionEngine, fields: dict[str, Any]) -> dict:
     """Store and score one stream message. Pure w.r.t. Redis, so it is unit-testable.
 
-    Returns ``{"flows": n, "alerts": m}``. Malformed messages are logged and skipped (the
-    caller still acks them); database errors propagate so the message is retried.
+    Returns ``{"flows": n, "alerts": m}`` (plus ``"skipped": k`` when k > 0 records were
+    invalid and dropped). Malformed messages are logged and skipped (the caller still acks
+    them); other errors propagate so the caller can retry / dead-letter the message.
     """
     try:
         user_id = uuid.UUID(str(fields["user_id"]))
@@ -91,7 +106,7 @@ def process_message(session: Session, engine: DetectionEngine, fields: dict[str,
         records = json.loads(fields["flows"])
         if not isinstance(records, list):
             raise ValueError("flows is not a list")
-    except (KeyError, ValueError, TypeError) as exc:
+    except (KeyError, ValueError, TypeError, RecursionError) as exc:
         log.warning("dropping malformed stream message: %s", exc)
         return {"flows": 0, "alerts": 0}
 
@@ -103,11 +118,24 @@ def process_message(session: Session, engine: DetectionEngine, fields: dict[str,
         return {"flows": 0, "alerts": 0}
 
     rows: list[tuple[Flow, dict[str, Any]]] = []
-    for rec in records:
+    skipped = 0
+    for raw in records:
+        # Re-validate against the ingest schema: the stream may hold entries written by an
+        # older API, or by anything else that can XADD. Bad records are skipped, not fatal.
         try:
+            rec = FlowRecord.model_validate(raw).model_dump(exclude_none=True)
             rows.append((_flow_row(user_id, agent_id, rec), rec))
-        except (KeyError, ValueError, TypeError, AttributeError) as exc:
-            log.warning("skipping malformed flow record: %s", exc)
+        except Exception as exc:  # noqa: BLE001 - one bad flow must not fail the message
+            skipped += 1
+            log.warning("skipping invalid flow record: %s", str(exc).splitlines()[0][:300])
+    if skipped:
+        log.warning(
+            "agent %s / user %s: skipped %d of %d invalid flow record(s)",
+            agent_id,
+            user_id,
+            skipped,
+            len(records),
+        )
 
     # Tier 1 per flow, then one vectorised Tier 2/3 call for the whole message.
     verdicts = engine.score_batch(session, user_id, agent_id, [rec for _, rec in rows])
@@ -141,7 +169,10 @@ def process_message(session: Session, engine: DetectionEngine, fields: dict[str,
             )
             n_alerts += 1
     session.commit()
-    return {"flows": n_flows, "alerts": n_alerts}
+    out = {"flows": n_flows, "alerts": n_alerts}
+    if skipped:
+        out["skipped"] = skipped
+    return out
 
 
 class Worker:
@@ -150,10 +181,17 @@ class Worker:
         self.client = client
         self.engine = engine
         self.stream = settings.flow_stream
+        self.dead_stream = settings.flow_dead_letter_stream
+        self.max_deliveries = max(1, settings.flow_max_deliveries)
         self.group = settings.consumer_group
         self.consumer = consumer
         self.sessions = get_sessionmaker()
         self.stopping = False
+        self.read_id = "0"  # first drain our own pending entries, then switch to new ones
+        self.last_reclaim = 0.0
+        self.retry_sleep_s = 2.0
+        self.block_ms = BLOCK_MS
+        self.failures: dict[str, int] = {}  # entry id -> failed attempts in this process
 
     def ensure_group(self) -> None:
         try:
@@ -163,22 +201,116 @@ class Worker:
             if "BUSYGROUP" not in str(exc):
                 raise
 
-    def handle(self, entries: list[tuple[str, dict]]) -> None:
+    # ------------------------------------------------------------ poison handling
+    def _db_alive(self) -> bool:
+        try:
+            with self.sessions() as session:
+                session.execute(text("SELECT 1"))
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _attempts(self, entry_id: str) -> int:
+        """Failed attempts so far: max(in-memory count, Redis delivery count)."""
+        n = self.failures.get(entry_id, 0)
+        try:
+            info = self.client.xpending_range(
+                self.stream, self.group, min=entry_id, max=entry_id, count=1
+            )
+            if info:
+                n = max(n, int(info[0]["times_delivered"]))
+        except Exception as exc:  # noqa: BLE001 - best effort, the in-memory count still bounds it
+            log.debug("xpending lookup for %s failed: %s", entry_id, exc)
+        return n
+
+    def dead_letter(self, entry_id: str, fields: dict, exc: BaseException, attempts: int) -> None:
+        user_id, agent_id = str(fields.get("user_id", "")), str(fields.get("agent_id", ""))
+        error = f"{type(exc).__name__}: {exc}"[:2000]
+        log.error(
+            "dead-lettering stream entry %s (user %s, agent %s) after %d attempt(s) to %s: %s",
+            entry_id,
+            user_id,
+            agent_id,
+            attempts,
+            self.dead_stream,
+            error,
+        )
+        self.client.xadd(
+            self.dead_stream,
+            {
+                "entry_id": str(entry_id),
+                "user_id": user_id,
+                "agent_id": agent_id,
+                "error": error,
+                "attempts": str(attempts),
+                "failed_at": datetime.now(UTC).isoformat(),
+                "flows": str(fields.get("flows", ""))[:5_000_000],
+            },
+            maxlen=DEAD_LETTER_MAXLEN,
+            approximate=True,
+        )
+        self.client.xack(self.stream, self.group, entry_id)
+        self.failures.pop(entry_id, None)
+
+    def handle(self, entries: list[tuple[str, dict]]) -> bool:
+        """Process stream entries. Returns True if some stay pending for a retry.
+
+        A failing entry never blocks the ones after it: it is retried up to
+        ``max_deliveries`` times, then dead-lettered and acked.
+        """
+        retry = False
         for entry_id, fields in entries:
             if fields is None:  # entry trimmed by MAXLEN while pending
                 self.client.xack(self.stream, self.group, entry_id)
+                self.failures.pop(entry_id, None)
                 continue
-            with self.sessions() as session:
-                try:
-                    result = process_message(session, self.engine, fields)
-                except Exception:
-                    session.rollback()
-                    raise
+            try:
+                with self.sessions() as session:
+                    try:
+                        result = process_message(session, self.engine, fields)
+                    except Exception:
+                        session.rollback()
+                        raise
+            except (OperationalError, DisconnectionError, DBAPIError) as exc:
+                if isinstance(exc, DBAPIError) and exc.connection_invalidated:
+                    raise  # connection lost: outage, keep everything pending
+                if not self._db_alive():
+                    raise  # database outage, not a poison message: retry the whole batch
+                retry |= self._failed(entry_id, fields, exc)
+                continue
+            except Exception as exc:  # noqa: BLE001 - poison message or bug: bounded retries
+                retry |= self._failed(entry_id, fields, exc)
+                continue
             self.client.xack(self.stream, self.group, entry_id)
-            if result["flows"]:
+            self.failures.pop(entry_id, None)
+            if result["flows"] or result.get("skipped"):
                 log.info(
-                    "entry %s: %d flows, %d alerts", entry_id, result["flows"], result["alerts"]
+                    "entry %s: %d flows, %d alerts, %d skipped",
+                    entry_id,
+                    result["flows"],
+                    result["alerts"],
+                    result.get("skipped", 0),
                 )
+        return retry
+
+    def _failed(self, entry_id: str, fields: dict, exc: BaseException) -> bool:
+        """Record one failed attempt; dead-letter at the limit. True = retry later."""
+        if len(self.failures) > MAX_TRACKED_FAILURES:
+            self.failures.clear()
+        self.failures[entry_id] = self.failures.get(entry_id, 0) + 1
+        attempts = self._attempts(entry_id)
+        if attempts >= self.max_deliveries:
+            self.dead_letter(entry_id, fields, exc, attempts)
+            return False
+        log.warning(
+            "stream entry %s failed (attempt %d/%d), will retry: %s: %s",
+            entry_id,
+            attempts,
+            self.max_deliveries,
+            type(exc).__name__,
+            str(exc)[:500],
+        )
+        return True
 
     def reclaim(self) -> None:
         """Take over entries left pending by dead consumers (e.g. a recreated container)."""
@@ -195,31 +327,40 @@ class Worker:
             start, entries = resp[0], resp[1]
             if entries:
                 log.info("reclaimed %d stale pending entries", len(entries))
-                self.handle(entries)
+                if self.handle(entries):
+                    self.read_id = "0"
             if start in ("0-0", b"0-0") or not entries:
                 break
 
+    def step(self) -> None:
+        """One read/process iteration (unit-testable; ``run`` loops it)."""
+        if time.monotonic() - self.last_reclaim > RECLAIM_EVERY_S:
+            self.reclaim()
+            self.last_reclaim = time.monotonic()
+        resp = self.client.xreadgroup(
+            self.group,
+            self.consumer,
+            {self.stream: self.read_id},
+            count=READ_COUNT,
+            block=None if self.read_id == "0" else self.block_ms,
+        )
+        entries = resp[0][1] if resp else []
+        if self.read_id == "0" and not entries:
+            self.read_id = ">"
+            return
+        if self.handle(entries):
+            # Some entries stay pending: re-drain them (bounded by max_deliveries).
+            self.read_id = "0"
+            time.sleep(self.retry_sleep_s)
+        elif self.read_id == "0" and len(entries) < READ_COUNT:
+            self.read_id = ">"
+
     def run(self) -> None:
         self.ensure_group()
-        read_id = "0"  # first drain our own pending entries, then switch to new ones
-        last_reclaim = 0.0
+        self.read_id = "0"
         while not self.stopping:
             try:
-                if time.monotonic() - last_reclaim > RECLAIM_EVERY_S:
-                    self.reclaim()
-                    last_reclaim = time.monotonic()
-                resp = self.client.xreadgroup(
-                    self.group,
-                    self.consumer,
-                    {self.stream: read_id},
-                    count=READ_COUNT,
-                    block=None if read_id == "0" else BLOCK_MS,
-                )
-                entries = resp[0][1] if resp else []
-                if read_id == "0" and not entries:
-                    read_id = ">"
-                    continue
-                self.handle(entries)
+                self.step()
             except redis.ResponseError as exc:
                 if "NOGROUP" in str(exc):
                     self.ensure_group()
@@ -227,9 +368,9 @@ class Worker:
                 log.exception("redis error; retrying")
                 time.sleep(2)
             except Exception:
-                log.exception("processing failed; will retry pending entries")
-                read_id = "0"
-                time.sleep(2)
+                log.exception("processing failed (database outage?); will retry pending entries")
+                self.read_id = "0"
+                time.sleep(self.retry_sleep_s)
         log.info("worker stopped")
 
 

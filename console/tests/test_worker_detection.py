@@ -173,7 +173,7 @@ def test_malformed_message_is_dropped(db, tenant):
     engine = DetectionEngine()
     assert process_message(db, engine, {"user_id": "nope"}) == {"flows": 0, "alerts": 0}
     msg = _msg(user, agent, [{"src_ip": "1.2.3.4"}, make_flow()])
-    assert process_message(db, engine, msg) == {"flows": 1, "alerts": 0}
+    assert process_message(db, engine, msg) == {"flows": 1, "alerts": 0, "skipped": 1}
     foreign = {"user_id": str(uuid.uuid4()), "agent_id": str(agent.id), "flows": "[]"}
     assert process_message(db, engine, foreign) == {"flows": 0, "alerts": 0}
 

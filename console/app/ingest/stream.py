@@ -35,7 +35,8 @@ def publish_flows(
         {
             "user_id": str(user_id),
             "agent_id": str(agent_id),
-            "flows": json.dumps(list(flows), separators=(",", ":")),
+            # allow_nan=False: non-finite numbers are not JSON and would poison the worker (CT-01).
+            "flows": json.dumps(list(flows), separators=(",", ":"), allow_nan=False),
         },
         maxlen=settings.flow_stream_maxlen,
         approximate=True,

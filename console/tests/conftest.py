@@ -57,7 +57,9 @@ def client(session_factory, redis_client) -> Iterator[TestClient]:
 
     app.dependency_overrides[get_db] = _get_db
     app.dependency_overrides[get_redis] = lambda: redis_client
-    with TestClient(app) as c:
+    # Peer = loopback, i.e. a trusted proxy (TRUSTED_PROXIES), so tests can set the client
+    # address with X-Forwarded-For like Caddy does.
+    with TestClient(app, client=("127.0.0.1", 50000)) as c:
         yield c
     app.dependency_overrides.clear()
 
@@ -68,7 +70,10 @@ def settings():
 
 
 # ------------------------------------------------------------------ helpers
-def register_and_login(client: TestClient, email: str, password: str = "password123") -> dict:
+TEST_PASSWORD = "Tr0ub4dor-cyber-2026"  # noqa: S105 - satisfies the CT-04 password policy
+
+
+def register_and_login(client: TestClient, email: str, password: str = TEST_PASSWORD) -> dict:
     r = client.post("/api/v1/auth/register", json={"email": email, "password": password})
     assert r.status_code == 201, r.text
     r = client.post("/api/v1/auth/login", json={"email": email, "password": password})

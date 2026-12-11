@@ -11,6 +11,10 @@ Semantics the console relies on:
   * ``thresholds.malicious`` / ``thresholds.suspicious`` apply to the top non-BENIGN class;
   * ``thresholds.anomaly_score``: ``score_samples < threshold`` means anomalous.
 
+The sha256 of every artifact file present is computed *before* anything is unpickled, logged
+and exposed in ``GET /model`` as ``artifacts: {file: sha256}`` (CT-05), so operators can
+compare it with the release's ``SHA256SUMS`` (``deploy/fetch-model.sh`` verifies that).
+
 Every problem (missing/corrupt file, feature-space mismatch, wrong class count, ...) is
 logged and disables the affected tier; the console then runs rules-only. Loading never
 raises. Each tier is loaded independently, but both need a valid model card.
@@ -18,6 +22,7 @@ raises. Each tier is loaded independently, but both need a valid model card.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -46,6 +51,7 @@ class ModelBundle:
     benign_index: int | None = None
     thresholds: dict[str, float] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
+    artifacts: dict[str, str] = field(default_factory=dict)  # file name -> sha256 hex
 
     @property
     def loaded(self) -> bool:
@@ -68,6 +74,8 @@ class ModelBundle:
                 trained_at=self.card.get("trained_at"),
                 dataset=self.card.get("dataset"),
             )
+        if self.artifacts:
+            out["artifacts"] = dict(self.artifacts)
         if self.errors:
             out["errors"] = list(self.errors)
         return out
@@ -84,6 +92,14 @@ def _float_threshold(thresholds: Any, name: str) -> float | None:
     except (KeyError, TypeError, ValueError):
         return None
     return v if math.isfinite(v) else None
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def _load_joblib(path: Path) -> Any:
@@ -131,6 +147,12 @@ def load_models(model_dir: str | Path | None) -> ModelBundle:
     if not present:
         log.info("no model artifacts in %s: Tier 2/3 disabled (rules-only)", base)
         return bundle
+    for name in present:
+        try:
+            bundle.artifacts[name] = sha256_file(base / name)
+            log.info("model artifact %s sha256=%s", base / name, bundle.artifacts[name])
+        except OSError as exc:
+            _fail(bundle, f"cannot read {base / name}: {exc}")
     try:
         return _load(bundle, base)
     except Exception as exc:  # noqa: BLE001 - never crash the console over a model

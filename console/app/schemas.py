@@ -2,6 +2,7 @@
 
 import ipaddress
 import re
+import time
 import uuid
 from datetime import datetime
 from typing import Annotated, Literal
@@ -43,7 +44,9 @@ class Credentials(BaseModel):
 
 
 class RegisterRequest(Credentials):
-    password: str = Field(min_length=8, max_length=1024)
+    # Length/deny-list policy is enforced in the endpoint (app.core.passwords) so the API can
+    # answer with a stable error code instead of a validation-error list.
+    password: str = Field(min_length=1, max_length=1024)
     invite_code: str | None = Field(default=None, max_length=128)
 
 
@@ -170,30 +173,69 @@ class ConsoleInfoOut(BaseModel):
 
 
 # ---------------------------------------------------------------- ingest
+# Bounds that keep every accepted record storable and scoreable (CT-01): finite numbers only,
+# timestamps in a sane range, counts that fit Postgres BIGINT / JSON doubles exactly.
+MIN_FLOW_TS_MS = 946_684_800_000  # 2000-01-01T00:00:00Z
+FLOW_TS_FUTURE_SLACK_MS = 86_400_000  # accept clocks up to one day ahead
+MAX_COUNT = 2**53 - 1
+MAX_FEATURES = 256
+MAX_FEATURE_KEY_LEN = 64
+
+Count = Annotated[int, Field(ge=0, le=MAX_COUNT)]
+FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
+FeatureKey = Annotated[str, Field(min_length=1, max_length=MAX_FEATURE_KEY_LEN)]
+
+
+def _now_ms() -> int:
+    return int(time.time() * 1000)
+
+
 class FlowRecord(BaseModel):
     """Agent → console flow record (the stable contract). Unknown fields are ignored."""
 
     model_config = ConfigDict(extra="ignore")
 
-    flow_start_ms: int = Field(ge=0)
-    flow_end_ms: int = Field(ge=0)
+    flow_start_ms: int
+    flow_end_ms: int
     src_ip: str = Field(min_length=1, max_length=45)
     src_port: int = Field(ge=0, le=65535)
     dst_ip: str = Field(min_length=1, max_length=45)
     dst_port: int = Field(ge=0, le=65535)
     protocol: int = Field(ge=0, le=255)
-    ip_version: int | None = None
+    ip_version: int | None = Field(default=None, ge=0, le=255)
     src_mac: str | None = Field(default=None, max_length=17)
-    bidirectional_packets: int = Field(ge=0)
-    bidirectional_bytes: int = Field(ge=0)
-    src2dst_packets: int | None = Field(default=None, ge=0)
-    src2dst_bytes: int | None = Field(default=None, ge=0)
-    dst2src_packets: int | None = Field(default=None, ge=0)
-    dst2src_bytes: int | None = Field(default=None, ge=0)
-    duration_ms: int | None = Field(default=None, ge=0)
+    bidirectional_packets: Count
+    bidirectional_bytes: Count
+    src2dst_packets: Count | None = None
+    src2dst_bytes: Count | None = None
+    dst2src_packets: Count | None = None
+    dst2src_bytes: Count | None = None
+    duration_ms: Count | None = None
     application_name: str | None = Field(default=None, max_length=128)
     requested_server_name: str | None = Field(default=None, max_length=255)
-    features: dict[str, float] | None = None
+    features: dict[FeatureKey, FiniteFloat] | None = Field(default=None, max_length=MAX_FEATURES)
+
+    @field_validator("src_ip", "dst_ip", "src_mac", "application_name", "requested_server_name")
+    @classmethod
+    def _no_nul(cls, v: str | None) -> str | None:
+        # Postgres text cannot store NUL: such a value would fail at the worker's commit.
+        if v is not None and "\x00" in v:
+            raise ValueError("must not contain NUL characters")
+        return v
+
+    @field_validator("features")
+    @classmethod
+    def _no_nul_keys(cls, v: dict[str, float] | None) -> dict[str, float] | None:
+        if v is not None and any("\x00" in k for k in v):
+            raise ValueError("feature names must not contain NUL characters")
+        return v
+
+    @field_validator("flow_start_ms", "flow_end_ms")
+    @classmethod
+    def _sane_timestamp(cls, v: int) -> int:
+        if not MIN_FLOW_TS_MS <= v <= _now_ms() + FLOW_TS_FUTURE_SLACK_MS:
+            raise ValueError("timestamp must be epoch ms between 2000-01-01 and now + 1 day")
+        return v
 
 
 class IngestBatch(BaseModel):

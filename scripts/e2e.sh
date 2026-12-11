@@ -80,6 +80,12 @@ PASSWORD="e2e-$(python3 -c 'import secrets; print(secrets.token_urlsafe(12))')"
 EMAIL_A="e2e-a-$RAND@example.com"
 EMAIL_B="e2e-b-$RAND@example.com"
 
+step "password policy (CT-04)"
+req POST "$API/auth/register" "{\"email\":\"e2e-weak-$RAND@example.com\",\"password\":\"password123\"}" >/dev/null
+expect_status 422 "register with a common password"
+grep -q password_too_common "$WORK/resp" || fail "weak password: unexpected body $(cat "$WORK/resp")"
+ok "common password rejected (422 password_too_common)"
+
 step "register + login user A ($EMAIL_A)"
 JWT_A="$(register_and_login "$EMAIL_A" "$PASSWORD")"
 req GET "$API/auth/me" "" "$JWT_A" > "$WORK/me.json"
@@ -124,6 +130,16 @@ step "enrollment token is single-use"
 req POST "$API/agents/enroll" "{\"token\":\"$ENROLL_TOKEN\",\"name\":\"replay\"}" >/dev/null
 expect_status 401 "re-using an enrollment token"
 ok "replay rejected (401)"
+
+step "ingest rejects poison values (CT-01)"
+AGENT_KEY="$(json_get 'd["api_key"]' < "$CONFIG")"
+NOW_MS="$(python3 -c 'import time; print(int(time.time()*1000))')"
+FLOW_BASE="\"flow_end_ms\":$NOW_MS,\"src_ip\":\"10.0.0.1\",\"src_port\":1,\"dst_ip\":\"10.0.0.2\",\"dst_port\":2,\"protocol\":6,\"bidirectional_packets\":1,\"bidirectional_bytes\":1"
+req POST "$API/ingest" "{\"flow_start_ms\":$NOW_MS,$FLOW_BASE,\"features\":{\"x\":NaN}}" "$AGENT_KEY" >/dev/null
+expect_status 422 "ingest with a NaN feature"
+req POST "$API/ingest" "{\"flow_start_ms\":1000000000000000000000000000000,$FLOW_BASE}" "$AGENT_KEY" >/dev/null
+expect_status 422 "ingest with an overflowing timestamp"
+ok "NaN feature and huge timestamp rejected (422)"
 
 step "run synthetic agent for ${RUN_SECONDS}s"
 "$AGENT" run --synthetic --config "$CONFIG" > "$WORK/agent.log" 2>&1 &

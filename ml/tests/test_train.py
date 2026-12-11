@@ -1,3 +1,4 @@
+import hashlib
 import json
 import tarfile
 
@@ -32,6 +33,15 @@ def test_train_end_to_end(cic_dir, tmp_path):
 
     with tarfile.open(out / "cybertron-model.tar.gz") as tar:
         assert sorted(tar.getnames()) == ["anomaly.joblib", "classifier.joblib", "model_card.json"]
+    # CT-05: release integrity file next to the tarball, sha256sum format
+    sums = dict(
+        reversed(line.split("  ", 1)) for line in (out / "SHA256SUMS").read_text().splitlines()
+    )
+    assert set(sums) == {
+        "cybertron-model.tar.gz", "classifier.joblib", "anomaly.joblib", "model_card.json",
+    }  # fmt: skip
+    for name, digest in sums.items():
+        assert digest == hashlib.sha256((out / name).read_bytes()).hexdigest()
     for f in ("metrics.json", "REPORT.md", "confusion_matrix.png", "confusion_matrix_counts.png"):
         assert (rep / f).exists()
     m = json.loads((rep / "metrics.json").read_text())

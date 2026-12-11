@@ -1,0 +1,159 @@
+<section data-arabic="2">
+<h1 class="part" data-num="II" id="part-architecture">Architecture</h1>
+<p class="part-intro">This part shows the whole system from above: which programs exist, where they run, how they talk to each other, what happens to a single connection from the moment it leaves a laptop until a warning appears on a phone, and which parts must trust which.</p>
+
+<h2>The big picture: a cloud console and many agents</h2>
+<p>CyberTron has two halves.</p>
+<ul>
+<li>The <b>agent</b> (<code>agent/</code>, Python package <code>cybertron-agent</code>) is installed on each computer to protect. It is a "dumb sensor": it captures flows, stores them safely on disk, and uploads them. It never decides whether something is an attack and never blocks anything.</li>
+<li>The <b>console</b> (<code>console/</code>, <code>frontend/</code>, <code>deploy/</code>) runs on one server on the internet (in the project, an Amazon EC2 virtual machine). It receives flows from all agents of all users, runs the single detection engine, stores everything in a database and serves the web dashboard.</li>
+</ul>
+<p>The console is <b>multi-tenant</b>: many independent households (tenants) share it, and each only ever sees its own devices, flows, alerts and rules. Every row in the database carries a <code>user_id</code> (and, where relevant, an <code>agent_id</code>), and every query filters on it (section 4.5).</p>
+<div class="callout why"><span class="label">Why a central console instead of a box at home</span><p>A single place to run the heavy machine-learning models, to update them for everyone at once, to keep history and to show the dashboard from anywhere. Agents stay small (a Python program using little CPU). The trade-off, discussed in Part IX, is that flow metadata leaves the home, and that each agent sees only its own computer's traffic.</p></div>
+
+<h2>The components</h2>
+<figure>
+<svg viewBox="0 0 720 430" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#0369a1"/></marker>
+<marker id="a3g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#64748b"/></marker></defs>
+<!-- homes -->
+<rect x="8" y="10" width="190" height="300" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-dasharray="5 4"/>
+<text x="103" y="30" text-anchor="middle" font-size="12" font-weight="700" fill="#475569">Homes (anywhere)</text>
+<g font-size="10.5">
+<rect x="22" y="44" width="162" height="92" rx="9" fill="#fff" stroke="#0369a1"/>
+<text x="34" y="62" font-weight="700">Laptop · cybertron-agent</text>
+<text x="34" y="80">nfstream flow capture</text><text x="34" y="96">SQLite retry buffer</text><text x="34" y="112">shipper + heartbeat threads</text><text x="34" y="128" fill="#475569">systemd, user cybertron</text>
+<rect x="22" y="148" width="162" height="50" rx="9" fill="#fff" stroke="#0369a1"/><text x="34" y="168" font-weight="700">Raspberry Pi · agent</text><text x="34" y="185" fill="#475569">same program</text>
+<rect x="22" y="210" width="162" height="40" rx="9" fill="#fff" stroke="#64748b"/><text x="34" y="234" font-weight="700">Browser (dashboard)</text>
+<rect x="22" y="262" width="162" height="38" rx="9" fill="#fff" stroke="#64748b"/><text x="34" y="285">Phone browser</text>
+</g>
+<!-- arrows -->
+<line x1="184" y1="90" x2="272" y2="90" stroke="#0369a1" stroke-width="2" marker-end="url(#a3)"/>
+<line x1="184" y1="172" x2="272" y2="100" stroke="#0369a1" stroke-width="2" marker-end="url(#a3)"/>
+<text x="202" y="66" font-size="8.5" fill="#075985">HTTPS +</text>
+<text x="202" y="77" font-size="8.5" fill="#075985">agent key</text>
+<line x1="184" y1="230" x2="272" y2="130" stroke="#64748b" stroke-width="2" marker-end="url(#a3g)"/>
+<line x1="184" y1="281" x2="272" y2="138" stroke="#64748b" stroke-width="2" marker-end="url(#a3g)"/>
+<text x="202" y="246" font-size="8.5" fill="#475569">HTTPS +</text><text x="202" y="257" font-size="8.5" fill="#475569">cookie</text>
+<!-- console -->
+<rect x="275" y="10" width="438" height="410" rx="12" fill="#f0f9ff" stroke="#0369a1"/>
+<text x="494" y="30" text-anchor="middle" font-size="12" font-weight="700" fill="#075985">Console host (one server, Docker Compose)</text>
+<g font-size="10.5">
+<rect x="290" y="44" width="408" height="98" rx="9" fill="#fff" stroke="#0369a1"/>
+<text x="302" y="62" font-weight="700">web: Caddy (ports 80/443) · automatic HTTPS · security headers</text>
+<text x="302" y="80">/api/*, /install.sh, /downloads/*  →  api:8000</text>
+<text x="302" y="96">everything else  →  React dashboard (static files, /srv/www)</text>
+<text x="302" y="112" fill="#475569">Let's Encrypt certificate for &lt;ip&gt;.sslip.io or your domain</text>
+<text x="302" y="128" fill="#475569">10 MB request limit on the API</text>
+<line x1="400" y1="142" x2="400" y2="160" stroke="#0369a1" stroke-width="2" marker-end="url(#a3)"/>
+<rect x="290" y="162" width="200" height="118" rx="9" fill="#fff" stroke="#0369a1"/>
+<text x="302" y="180" font-weight="700">api: FastAPI (uvicorn)</text>
+<text x="302" y="197">auth, invites, rate limits</text><text x="302" y="212">enrolment, heartbeat</text><text x="302" y="227">ingest → XADD to Redis</text><text x="302" y="242">read APIs, rules, promote</text><text x="302" y="257">runs migrations at start</text><text x="302" y="272" fill="#475569">serves install.sh + agent tarball</text>
+<rect x="505" y="162" width="193" height="118" rx="9" fill="#fff" stroke="#0369a1"/>
+<text x="517" y="180" font-weight="700">worker: python -m app.worker</text>
+<text x="517" y="197">reads the stream (group scorers)</text><text x="517" y="212">detection engine:</text><text x="517" y="227">  Tier 1 rules + scan heuristics</text><text x="517" y="242">  Tier 2 classifier · Tier 3 anomaly</text><text x="517" y="257">alerts · retention (1 h)</text><text x="517" y="272">device baselines (15 min)</text>
+<rect x="290" y="300" width="200" height="50" rx="9" fill="#fef3c7" stroke="#b45309"/><text x="302" y="320" font-weight="700">redis: Redis 7 (AOF on)</text><text x="302" y="337">stream cybertron:flows · rate limits</text>
+<rect x="505" y="300" width="193" height="50" rx="9" fill="#dcfce7" stroke="#15803d"/><text x="517" y="320" font-weight="700">postgres: PostgreSQL 16</text><text x="517" y="337">users, agents, flows, alerts, rules...</text>
+<rect x="290" y="364" width="408" height="44" rx="9" fill="#ede9fe" stroke="#6d28d9"/><text x="302" y="382" font-weight="700">deploy/models (read-only mount at /srv/models)</text><text x="302" y="398">classifier.joblib · anomaly.joblib · model_card.json (from a GitHub Release)</text>
+</g>
+<line x1="390" y1="280" x2="390" y2="298" stroke="#0369a1" stroke-width="2" marker-end="url(#a3)"/>
+<text x="396" y="293" font-size="9" fill="#075985">XADD</text>
+<line x1="490" y1="320" x2="507" y2="232" stroke="#b45309" stroke-width="1.6" marker-end="url(#a3g)"/>
+<text x="440" y="293" font-size="9" fill="#b45309">XREADGROUP</text>
+<line x1="600" y1="280" x2="600" y2="298" stroke="#15803d" stroke-width="2" marker-end="url(#a3g)"/>
+</svg>
+<figcaption><b>Figure 8.</b> Components and connections. Only Caddy publishes ports; Postgres and Redis are reachable only on the internal Docker network. Defined in <code>deploy/docker-compose.yml</code>.</figcaption>
+</figure>
+<table class="compact">
+<thead><tr><th>Component</th><th>Technology</th><th>Code</th><th>Role</th></tr></thead>
+<tbody>
+<tr><td>Agent</td><td>Python 3.12, nfstream 6.6.0, requests, SQLite</td><td><code>agent/cybertron_agent/</code></td><td>capture, buffer, upload, heartbeat</td></tr>
+<tr><td>Reverse proxy</td><td>Caddy 2.8.4</td><td><code>deploy/Caddyfile</code>, <code>deploy/web.Dockerfile</code></td><td>HTTPS, routing, headers, static dashboard</td></tr>
+<tr><td>API</td><td>FastAPI 0.166, uvicorn, Pydantic 2, SQLAlchemy 2.1, PyJWT, argon2-cffi</td><td><code>console/app/api/</code>, <code>console/app/main.py</code></td><td>every HTTP endpoint</td></tr>
+<tr><td>Worker</td><td>same image as the API; scikit-learn 1.10, XGBoost 3.4, numpy</td><td><code>console/app/worker.py</code>, <code>console/app/detection/</code></td><td>scoring, alerts, retention, baselines</td></tr>
+<tr><td>Queue</td><td>Redis 7 Streams</td><td><code>console/app/ingest/stream.py</code></td><td>buffer between ingest and scoring</td></tr>
+<tr><td>Database</td><td>PostgreSQL 16, Alembic migrations</td><td><code>console/app/models/</code>, <code>console/alembic/</code></td><td>all persistent state</td></tr>
+<tr><td>Dashboard</td><td>React 18, Vite 6, plain CSS</td><td><code>frontend/src/</code></td><td>the user interface</td></tr>
+<tr><td>Shared feature code</td><td>Python package <code>cybertron-ml</code></td><td><code>ml/cybertron_ml/features.py</code></td><td>the 42 features, used by training and by the console</td></tr>
+<tr><td>Training</td><td>pandas, scikit-learn, XGBoost, matplotlib</td><td><code>ml/cybertron_ml/</code></td><td>builds the model files offline</td></tr>
+</tbody>
+</table>
+<p>The interface between the components is written down in <code>docs/CONTRACT.md</code>, which the code follows. Its most important part is the <b>FlowRecord</b>: the JSON format of one flow sent by an agent. Because both sides agree on that format, the capture method underneath could change (for example to a Raspberry Pi sensor) without changing the console.</p>
+
+<h2>The journey of one connection</h2>
+<p>Let us follow one real event: someone on the internet tries to guess the SSH password of the "Living room Pi". Each step names the code that does it and how long it takes.</p>
+<figure>
+<svg viewBox="0 0 720 420" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#0369a1"/></marker></defs>
+<g font-size="10.5">
+<g>
+<rect x="10" y="10" width="220" height="62" rx="9" fill="#e0f2fe" stroke="#0369a1"/><text x="22" y="28" font-weight="700">1 · Packets on the network card</text><text x="22" y="45">attacker → Pi:22, SYN, ACK, ...</text><text x="22" y="61" fill="#475569">libpcap copies headers to nfstream</text>
+<rect x="250" y="10" width="220" height="62" rx="9" fill="#e0f2fe" stroke="#0369a1"/><text x="262" y="28" font-weight="700">2 · nfstream builds the flow</text><text x="262" y="45">counts, sizes, timings, flags</text><text x="262" y="61" fill="#475569">exported 15 s after the last packet</text>
+<rect x="490" y="10" width="220" height="62" rx="9" fill="#e0f2fe" stroke="#0369a1"/><text x="502" y="28" font-weight="700">3 · flow_to_record + filter</text><text x="502" y="45">FlowRecord JSON (contract)</text><text x="502" y="61" fill="#475569">own uploads to the console dropped</text>
+<rect x="490" y="92" width="220" height="62" rx="9" fill="#e0f2fe" stroke="#0369a1"/><text x="502" y="110" font-weight="700">4 · SQLite buffer (on disk)</text><text x="502" y="127">/var/lib/cybertron/buffer.db</text><text x="502" y="143" fill="#475569">survives crashes and reboots</text>
+<rect x="250" y="92" width="220" height="62" rx="9" fill="#e0f2fe" stroke="#0369a1"/><text x="262" y="110" font-weight="700">5 · Shipper thread</text><text x="262" y="127">every 5 s (or at 500 flows)</text><text x="262" y="143" fill="#475569">POST /api/v1/ingest/batch, Bearer ctk_</text>
+<rect x="10" y="92" width="220" height="62" rx="9" fill="#f0f9ff" stroke="#0369a1"/><text x="22" y="110" font-weight="700">6 · Caddy → API</text><text x="22" y="127">TLS ends at Caddy; key hash checked;</text><text x="22" y="143" fill="#475569">Pydantic validates each FlowRecord</text>
+<rect x="10" y="174" width="220" height="62" rx="9" fill="#fef3c7" stroke="#b45309"/><text x="22" y="192" font-weight="700">7 · XADD cybertron:flows</text><text x="22" y="209">one message = whole batch (JSON)</text><text x="22" y="225" fill="#475569">API answers 202 Accepted at once</text>
+<rect x="250" y="174" width="220" height="62" rx="9" fill="#fef3c7" stroke="#b45309"/><text x="262" y="192" font-weight="700">8 · Worker XREADGROUP</text><text x="262" y="209">up to 50 messages, waits ≤ 2 s</text><text x="262" y="225" fill="#475569">consumer group "scorers"</text>
+<rect x="490" y="174" width="220" height="62" rx="9" fill="#ede9fe" stroke="#6d28d9"/><text x="502" y="192" font-weight="700">9 · Detection cascade</text><text x="502" y="209">Tier 1 rules + scans, per flow</text><text x="502" y="225" fill="#475569">Tier 2/3 on the batch at once</text>
+<rect x="490" y="256" width="220" height="62" rx="9" fill="#ede9fe" stroke="#6d28d9"/><text x="502" y="274" font-weight="700">10 · Verdict per flow</text><text x="502" y="291">"ML: BruteForce (p=0.97)"</text><text x="502" y="307" fill="#475569">malicious, tier ml, kind brute_force</text>
+<rect x="250" y="256" width="220" height="62" rx="9" fill="#dcfce7" stroke="#15803d"/><text x="262" y="274" font-weight="700">11 · Postgres + alert</text><text x="262" y="291">flow row saved with its verdict;</text><text x="262" y="307" fill="#475569">alert unless a duplicate; XACK</text>
+<rect x="10" y="256" width="220" height="62" rx="9" fill="#dcfce7" stroke="#15803d"/><text x="22" y="274" font-weight="700">12 · Dashboard</text><text x="22" y="291">polls GET /alerts every 15 s</text><text x="22" y="307" fill="#475569">"Someone repeatedly tried passwords..."</text>
+</g>
+<g stroke="#0369a1" stroke-width="1.8">
+<line x1="230" y1="41" x2="248" y2="41" marker-end="url(#a4)"/><line x1="470" y1="41" x2="488" y2="41" marker-end="url(#a4)"/>
+<line x1="600" y1="72" x2="600" y2="90" marker-end="url(#a4)"/><line x1="490" y1="123" x2="472" y2="123" marker-end="url(#a4)"/>
+<line x1="250" y1="123" x2="232" y2="123" marker-end="url(#a4)"/><line x1="120" y1="154" x2="120" y2="172" marker-end="url(#a4)"/>
+<line x1="230" y1="205" x2="248" y2="205" marker-end="url(#a4)"/><line x1="470" y1="205" x2="488" y2="205" marker-end="url(#a4)"/>
+<line x1="600" y1="236" x2="600" y2="254" marker-end="url(#a4)"/><line x1="490" y1="287" x2="472" y2="287" marker-end="url(#a4)"/>
+<line x1="250" y1="287" x2="232" y2="287" marker-end="url(#a4)"/>
+</g>
+<rect x="10" y="338" width="700" height="74" rx="9" fill="#fff" stroke="#cbd5e1"/>
+<text x="22" y="357" font-size="11" font-weight="700">Typical timing (measured in the lab, section 8.4)</text>
+<text x="22" y="376" font-size="10.5">last packet → flow exported: 15 s (idle timeout) · buffer → upload: ≤ 5 s (lab: 2 s) · ingest → stored and scored: well under 1 s</text>
+<text x="22" y="393" font-size="10.5">flow end → row in Postgres ("export lag"), median per scenario: 17.9 to 25.6 s · attack start → first alert: 15.6 to 21.8 s</text>
+<text x="22" y="408" font-size="10.5" fill="#475569">+ up to 15 s until the dashboard's next poll shows it</text>
+</g>
+</svg>
+<figcaption><b>Figure 9.</b> The journey of one connection. Steps 1 to 5 run on the protected device, 6 to 11 on the console, 12 in the user's browser.</figcaption>
+</figure>
+<p>A few details matter for understanding later parts:</p>
+<ul>
+<li><b>Decoupling by a queue (step 7).</b> The API only checks and enqueues; it never scores. If scoring is slow or the worker restarts, agents are not slowed down: messages wait in Redis. If Redis is down, the API answers 503 and the agent keeps the batch in its buffer and retries later.</li>
+<li><b>At-least-once processing (step 11).</b> The worker acknowledges a stream message (<code>XACK</code>) only after the database commit. If the worker crashes in between, the message is processed again later (section 4.8). In the worst case a flow can be stored twice; it is never silently lost.</li>
+<li><b>Batch scoring (step 9).</b> The machine-learning tiers run once per stream message on all its undecided flows together, which is far faster than one flow at a time (16,626 flows per second in the benchmark, section 5.12).</li>
+<li><b>Alerts are rarer than flagged flows (step 11).</b> Every flow keeps its own verdict, but a burst of similar flagged flows produces one alert, not hundreds (section 4.15).</li>
+</ul>
+
+<h2>Trust boundaries and threat model</h2>
+<p>A <b>trust boundary</b> is a line where data passes from something we control to something we do not, so it must be checked. A <b>threat model</b> lists who might attack the system itself, how, and what protects against it.</p>
+<figure class="w75">
+<svg viewBox="0 0 600 170" xmlns="http://www.w3.org/2000/svg">
+<g font-size="10.5">
+<rect x="8" y="20" width="120" height="120" rx="10" fill="#f8fafc" stroke="#64748b"/><text x="68" y="40" text-anchor="middle" font-weight="700">Device</text><text x="68" y="62" text-anchor="middle">agent (non-root)</text><text x="68" y="78" text-anchor="middle">key in agent.json</text><text x="68" y="94" text-anchor="middle">mode 0640</text>
+<rect x="160" y="20" width="110" height="120" rx="10" fill="#fff7ed" stroke="#b45309" stroke-dasharray="4 3"/><text x="215" y="40" text-anchor="middle" font-weight="700">Internet</text><text x="215" y="62" text-anchor="middle">untrusted</text><text x="215" y="78" text-anchor="middle">TLS protects</text><text x="215" y="94" text-anchor="middle">confidentiality</text>
+<rect x="300" y="20" width="100" height="120" rx="10" fill="#e0f2fe" stroke="#0369a1"/><text x="350" y="40" text-anchor="middle" font-weight="700">Caddy</text><text x="350" y="62" text-anchor="middle">TLS ends</text><text x="350" y="78" text-anchor="middle">headers, CSP</text><text x="350" y="94" text-anchor="middle">size limit</text>
+<rect x="430" y="20" width="160" height="120" rx="10" fill="#dcfce7" stroke="#15803d"/><text x="510" y="40" text-anchor="middle" font-weight="700">Internal network</text><text x="510" y="62" text-anchor="middle">api checks every request</text><text x="510" y="78" text-anchor="middle">(auth, validation, tenant)</text><text x="510" y="94" text-anchor="middle">worker, Redis, Postgres</text><text x="510" y="110" text-anchor="middle">no published ports</text>
+</g>
+<g stroke="#b91c1c" stroke-width="2.5" stroke-dasharray="6 4"><line x1="144" y1="10" x2="144" y2="150"/><line x1="285" y1="10" x2="285" y2="150"/><line x1="415" y1="10" x2="415" y2="150"/></g>
+<text x="300" y="166" text-anchor="middle" font-size="10" fill="#b91c1c">red dashed lines = trust boundaries where input is verified</text>
+</svg>
+<figcaption><b>Figure 10.</b> Trust boundaries.</figcaption>
+</figure>
+<table>
+<thead><tr><th style="width:24%">Threat</th><th>Protection in the code</th><th style="width:22%">Where</th></tr></thead>
+<tbody>
+<tr><td>Someone reads or alters flows on the way</td><td>HTTPS with a real certificate (Caddy + Let's Encrypt); the agent verifies certificates unless installed with <code>--insecure</code>.</td><td>Caddyfile; <code>verify_tls</code> in agent config</td></tr>
+<tr><td>Password guessing against the dashboard</td><td>Argon2id hashes; 10 logins/min per IP; 5 failed logins per email per 15 min; same response time for unknown emails.</td><td><code>api/auth.py</code>, <code>core/ratelimit.py</code></td></tr>
+<tr><td>Stolen session through a malicious script (XSS)</td><td>Session cookie is <code>HttpOnly</code> (scripts cannot read it); strict Content-Security-Policy allows only the dashboard's own scripts; React escapes text.</td><td><code>api/auth.py</code>, Caddyfile</td></tr>
+<tr><td>Another website making the browser act (CSRF)</td><td>Cookie is <code>SameSite=Strict</code>; state-changing cookie requests need the custom header <code>X-CyberTron-CSRF: 1</code>, which other sites cannot send.</td><td><code>api/deps.py</code></td></tr>
+<tr><td>One tenant reading another's data</td><td>Every query filters by the caller's <code>user_id</code>; foreign ids answer 404; the worker checks that an agent belongs to the user of each stream message.</td><td>all of <code>api/</code>, <code>worker.py</code></td></tr>
+<tr><td>Fake agent sending data</td><td>Ingest requires a valid, non-revoked <code>ctk_</code> key; keys only come from single-use, 60-minute enrolment tokens created by a signed-in user; keys can be revoked.</td><td><code>api/agents.py</code>, <code>api/deps.py</code></td></tr>
+<tr><td>Database leak</td><td>Passwords stored as Argon2id hashes; agent keys, enrolment tokens and invites stored only as SHA-256 hashes; Postgres not exposed; backups mode 600.</td><td><code>core/security.py</code>, <code>backup.sh</code></td></tr>
+<tr><td>Flooding the API</td><td>Rate limits on login, sign-up and enrolment; 10 MB request limit; at most 2,000 flows per batch; stream capped at about 200,000 messages.</td><td>Caddyfile, <code>schemas.py</code>, <code>config.py</code></td></tr>
+<tr><td>Compromised agent process on a device</td><td>Runs as an unprivileged user with only two network capabilities and a hardened systemd sandbox; it cannot change system files.</td><td><code>cybertron-agent.service</code></td></tr>
+<tr><td>A broken or malicious model file</td><td>Models come from the project's own GitHub Releases; the loader validates feature list, classes and thresholds and falls back to rules-only on any problem. (Joblib files can contain code, so they must only come from a trusted source; this is stated in the code.)</td><td><code>detection/models.py</code>, <code>fetch-model.sh</code></td></tr>
+</tbody>
+</table>
+<div class="callout warn"><span class="label">Not covered by the threat model</span><p>An attacker who controls a protected device can lie in the flows it sends (or stop the agent). An attacker who controls the console server sees all tenants' metadata. A slow attack that stays under every threshold, or that happens while a device baseline is learning, can go unnoticed (baseline poisoning, Part IX). These are known limits of the current design.</p></div>
+</section>

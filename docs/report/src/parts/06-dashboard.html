@@ -1,0 +1,123 @@
+<section data-arabic="6">
+<h1 class="part" data-num="VI" id="part-dashboard">The dashboard</h1>
+<p class="part-intro">The dashboard is what the people in the household see. Its target audience is explicitly non-technical (<code>docs/CONTRACT.md</code>, Phase 1c-a): the console provides structured facts, and the dashboard turns them into plain sentences. The screenshots in this part show the real dashboard code connected to a simulated server with invented example data.</p>
+
+<h2>Architecture</h2>
+<p>The dashboard (<code>frontend/</code>) is a <b>single-page application</b> written with <b>React 18</b> and built with <b>Vite 6</b>: the browser downloads one HTML page, one JavaScript bundle and one stylesheet, and from then on only exchanges JSON with the API. It uses no UI framework, only plain CSS (<code>styles.css</code>) and the self-hosted font Inter. The production build is served by Caddy as static files (section 7.2); during development <code>npm run dev</code> proxies <code>/api</code> to a local console.</p>
+<ul>
+<li><b>Routing</b> uses the part of the address after <code>#</code>: <code>#/home</code>, <code>#/devices</code>, <code>#/warnings</code>, <code>#/activity</code>, <code>#/rules</code> (<code>viewFromHash</code> in <code>App.jsx</code>; old names such as <code>#/alerts</code> still work). Changing page moves keyboard focus to the main area so screen readers announce it.</li>
+<li><b>Session check</b>: at start, <code>App</code> calls <code>GET /auth/me</code>. If the cookie is valid the app opens, otherwise the sign-in page. Any 401 during use fires a <code>cybertron:logout</code> event that returns to sign-in.</li>
+<li><b>The API client</b> (<code>api.js</code>): one <code>request()</code> function used by every call. It sends cookies (<code>credentials: "same-origin"</code>), the CSRF header <code>X-CyberTron-CSRF: 1</code>, JSON bodies, and converts errors into friendly sentences by status code (<code>plainMessage</code>: offline, signed out, not found, invalid, too many attempts, generic). The raw server message is kept for debugging but never shown. The JWT in the login answer is deliberately ignored: the dashboard relies only on the HttpOnly cookie.</li>
+<li><b>Polling</b>: the dashboard asks the server for fresh data at fixed intervals, only while the browser tab is visible (<code>usePoll</code>). <code>DataProvider</code> (<code>data.jsx</code>) polls the data every page needs once: devices every 30 s, alerts every 15 s, console info every 5 min. Pages add their own: activity every 10 s, statistics every 15 s, rules every 30 s, model information every 5 min.</li>
+</ul>
+<div class="callout why"><span class="label">Why polling instead of push</span><p>Polling every 15 s is simple, works through any proxy, and matches the detection delay anyway (a flow reaches the console 15 to 25 s after it ends). The page title shows the count of new warnings, for example "(3) Warnings · CyberTron".</p></div>
+
+<h2>Signing in, inviting, deleting</h2>
+<div class="grid2">
+<figure><img class="shot" src="../assets/ui-login.png" alt="Sign-in page"><figcaption><b>Figure 17.</b> Sign-in. The privacy promise is printed under the form.</figcaption></figure>
+<figure><img class="shot" src="../assets/ui-register-invite.png" alt="Sign-up with invite"><figcaption><b>Figure 18.</b> Sign-up opened from an invite link: the code is pre-filled.</figcaption></figure>
+</div>
+<p><code>Login.jsx</code> switches between "Welcome back" and "Create your account". In sign-up mode it asks <code>GET /auth/registration</code> whether an invite is needed and then shows the invite field; a link of the form <code>#/register?invite=cti_…</code> opens sign-up with the code filled in (<code>inviteFromHash</code>). The password must have at least 8 characters (checked before sending, and again by the server). After a successful sign-up it signs in immediately. Errors are mapped to sentences (<code>authError</code>): 401 "That email and password don't match", 409 "There's already an account with this email", 403 "CyberTron is invite-only..." or "That invite code doesn't work...", 429 "Too many attempts".</p>
+<p>The account menu (top right) shows the signed-in email and offers <b>Invite someone</b> (<code>InviteDialog</code>: creates an invite and shows the link with a Copy button; the invitee gets a separate account), <b>Delete my account</b> (<code>DeleteAccountDialog</code>: lists what will be deleted and asks for the password; a wrong password shows "That password isn't right") and <b>Sign out</b>.</p>
+
+<h2>The plain-language system</h2>
+<p>Every sentence the user can read lives in one file, <code>frontend/src/copy.js</code>, so wording can change (or be translated to French) without touching logic. Its rules, stated at the top of the file: no emoji, and never the word "Block", because Phase 1 only detects (the "wording contract"): a deny rule is called <b>"Always warn me"</b> and an allow rule <b>"This is fine — stop warning me"</b>. Severities become "Important" (high), "Worth a look" (medium) and "Low priority" (low); statuses become "New", "Seen", "Handled", "Not a problem"; tiers become "Rules", "AI model", "Unusual behaviour".</p>
+<p>For each alert kind, <code>copy.kinds</code> provides a headline template, an explanation ("What happened?") and advice ("What should I do?"). <code>describeAlert</code> (<code>alerts.js</code>) picks the kind with <code>kindOf</code> (the alert's <code>kind</code>, or, for alerts older than that column, a guess from the reason text), resolves the two addresses to names (next section) and fills the template:</p>
+<table class="compact">
+<thead><tr><th>Kind</th><th>Headline template</th><th>Explanation (abridged)</th></tr></thead>
+<tbody>
+<tr><td><code>port_scan</code></td><td>Port scan from {src} to {dst}</td><td>a computer knocking on many doors to see which are open</td></tr>
+<tr><td><code>network_sweep</code></td><td>{src} checked many devices on your network</td><td>one computer trying to reach lots of devices, to map what is there</td></tr>
+<tr><td><code>dos</code>, <code>ddos</code></td><td>Possible flood attack from {src} on {dst}</td><td>far more traffic than normal to overwhelm a device</td></tr>
+<tr><td><code>brute_force</code></td><td>Someone repeatedly tried passwords on {dst}</td><td>password guessing</td></tr>
+<tr><td><code>web_attack</code></td><td>Possible attack on a website or web service on {dst}</td><td>crafted requests to a web page</td></tr>
+<tr><td><code>botnet</code></td><td>{device} may be controlled by attackers</td><td>talking the way hijacked computers do</td></tr>
+<tr><td><code>flagged_by_rule</code></td><td>Traffic you asked to be warned about: {src} talked to {dst}</td><td>you (or the built-in list) asked to be warned</td></tr>
+<tr><td><code>unusual_activity</code></td><td>Unusual activity on {device}</td><td>unlike the normal traffic CyberTron has learned; may be harmless or new</td></tr>
+</tbody>
+</table>
+<p>For one-sided kinds (botnet, unusual activity) the subject is the user's own device when one side is theirs. <code>isUrgent</code> marks an alert urgent when it is open, high severity and less than 24 hours old.</p>
+
+<h2>The name resolver</h2>
+<p>An IP address means nothing to most people. <code>buildDirectory</code> in <code>people.js</code> builds a lookup from two sources: the IP addresses each non-revoked device reported in its heartbeat (<code>GET /agents</code>), and the console's own public addresses (<code>GET /console-info</code>). <code>resolve(ip, agentId)</code> returns, in this order:</p>
+<ol>
+<li><b>own</b>: the address belongs to one of the user's devices: its name ("Living room Pi"). If several devices report the same private address (possible across homes behind NAT), the device that reported the flow wins;</li>
+<li><b>server</b>: it is the console itself: "your CyberTron server";</li>
+<li><b>lan</b>: a private, link-local or loopback address (<code>isPrivateIp</code>: 10/8, 172.16/12, 192.168/16, 169.254/16, 127/8, and IPv6 fc00::/7, fe80::/10, ::1): "a device on your network";</li>
+<li><b>outside</b>: anything else: "an outside computer".</li>
+</ol>
+<p>Addresses are normalised first (<code>normIp</code>: lower case, IPv4-mapped IPv6 such as <code>::ffff:192.168.1.20</code> reduced to <code>192.168.1.20</code>). <code>deviceIcon</code> guesses an icon from the device's name and OS (Raspberry Pi, router, TV, phone, server, desktop, else laptop). On the Activity page, if a flow has a website name (SNI) and the far side is not the user's own, the website name is shown instead.</p>
+
+<h2>Home</h2>
+<p><code>homeStatus</code> chooses one of four banners:</p>
+<ul>
+<li><b>neutral</b> "Let's protect your first device" with an Add button, when there is no device;</li>
+<li><b>red</b> "Possible attack — please review" if any open alert is urgent;</li>
+<li><b>amber</b> "N things need your attention" if there are open alerts;</li>
+<li><b>green</b> "Your home network looks safe" otherwise.</li>
+</ul>
+<figure class="w75"><img class="shot" src="../assets/ui-home.png" alt="Home page"><figcaption><b>Figure 19.</b> Home with an urgent warning (red banner), the devices and "How CyberTron protects you".</figcaption></figure>
+<p>The subtitle counts protected devices and says when one last checked in. "See the numbers" shows four counters from <code>GET /stats</code> (devices, checking in now, connections checked today, open warnings). Below, device tiles and the three protection layers. When a model is loaded, the strip shows its test metrics from <code>GET /model</code> in plain words: "Attacks caught in testing 99.8%", with the hint "Out of every 1,000 attacks in our test set, about 998 were caught", "False alarms on normal traffic 1.0%", and "Never-seen-before attacks caught 43%", with the note that they were measured on CIC-IDS2017. Percentages use <code>pct()</code>, which never rounds 99.78% up to "100%" or 0.04% down to "0%".</p>
+<div class="grid2">
+<figure><img class="shot" src="../assets/ui-home-numbers.png" alt="Home with numbers"><figcaption><b>Figure 20.</b> "See the numbers" open.</figcaption></figure>
+<figure><img class="shot" src="../assets/ui-home-dark.png" alt="Home in dark mode"><figcaption><b>Figure 21.</b> Dark mode follows the operating system setting.</figcaption></figure>
+</div>
+
+<h2>Devices and "Add a device"</h2>
+<div class="grid2">
+<figure><img class="shot" src="../assets/ui-devices.png" alt="Devices page"><figcaption><b>Figure 22.</b> Devices: presence, last check-in and the per-device baseline status ("Knows this device's normal behaviour", or "Learning ... 62%" with a progress bar).</figcaption></figure>
+<figure><img class="shot" src="../assets/ui-enroll.png" alt="Add a device dialog"><figcaption><b>Figure 23.</b> "Add a device": a single-use command, valid 60 minutes, with a Copy button.</figcaption></figure>
+</div>
+<p>Each device card (<code>DeviceCard</code>) shows a coloured presence dot with words, never colour alone: "Protected" (online, seen in the last 120 s), "Not checking in · last seen 5 hours ago", "Waiting for its first check-in", or "Stopped" for revoked devices. Details list its network addresses (from heartbeats), computer name, operating system, CyberTron version, date added and key prefix. The baseline line comes from the <code>baseline</code> object of <code>GET /agents</code>: while learning it shows "Still learning: 312 of 500 everyday connections seen so far. Until then, CyberTron compares it with typical home traffic." "Stop protecting this device" asks for confirmation and revokes the device; revoked devices move to a collapsed "Removed devices" list.</p>
+<p><code>EnrollDialog</code> creates an enrolment token as soon as it opens and shows a three-step guide: open the Terminal on that device, paste the command, wait about a minute (the device appears by itself). The Copy button (<code>CopyButton</code>) uses the clipboard, or selects the text when the clipboard is unavailable (plain HTTP).</p>
+
+<h2>Warnings</h2>
+<figure class="w60"><img class="shot" src="../assets/ui-warnings.png" alt="Warnings page"><figcaption><b>Figure 24.</b> Warnings, grouped by Today / Yesterday / Earlier, with New and All tabs.</figcaption></figure>
+<figure class="w75"><img class="shot" src="../assets/ui-warning-expanded.png" alt="Expanded warning"><figcaption><b>Figure 25.</b> An expanded warning: explanation, advice, status buttons and technical details.</figcaption></figure>
+<p>Each <code>AlertItem</code> shows the headline, a severity tag with icon and word, the device, the time ("4 minutes ago") and two primary actions: <b>Always warn me</b> and <b>This is fine</b>. "Details" opens "What happened?" and "What should I do?" from <code>copy.kinds</code>, buttons to change the status (New → "Mark as seen" / "Mark as handled"; Seen → "Mark as handled"; otherwise "Mark as new"), and a "Technical details" section: detecting tier, confidence, source, destination and port, verdict, time, the raw reason and the alert id.</p>
+
+<h2>The promote dialog: turning a warning into a rule</h2>
+<div class="grid2">
+<figure><img class="shot" src="../assets/ui-promote-warn.png" alt="Always warn me dialog"><figcaption><b>Figure 26.</b> "Always warn me": the outside computer is pre-selected; scope defaults to all devices.</figcaption></figure>
+<figure><img class="shot" src="../assets/ui-promote-trust.png" alt="This is fine dialog"><figcaption><b>Figure 27.</b> "This is fine": scope defaults to this device only, with a caution.</figcaption></figure>
+</div>
+<p><code>PromoteDialog</code> asks two questions and previews the result in one sentence before anything is saved:</p>
+<ol class="steps">
+<li><b>Who?</b> The two sides of the alert are offered (destination, then source), described with the resolver: "The outside computer 198.51.100.23", "Your device Living room Pi", "Your CyberTron server (…)", "The device on your network at …". The default is the side that is <i>not</i> the user's own device: first an outside computer, else a LAN/unknown one, else any non-own side.</li>
+<li><b>Where?</b> "On all my devices" or "Only on {device}". Default: all devices for "warn", this device for "fine" (matching the server defaults, section 4.17).</li>
+<li><b>Preview</b>: e.g. "From now on, CyberTron will warn you whenever any of your devices talks to 198.51.100.23." For "This is fine" an extra line warns: "Only choose this if you recognise the activity. CyberTron will treat it as safe and won't check it again."</li>
+<li><b>Safety check</b>: choosing "warn" about the user's own device or the CyberTron server would flag all their normal traffic, so the dialog shows a caution and the confirm button stays disabled until "I understand, warn me anyway" is ticked.</li>
+<li><b>Save</b>: <code>POST /alerts/{id}/promote</code> with <code>{action, field, scope}</code>. Success shows "Your rule is saved. This warning has been marked as handled." (or "not a problem"); 409 shows "You already have this rule"; 422 shows that the address cannot be turned into a rule.</li>
+</ol>
+
+<h2>Activity</h2>
+<div class="grid2">
+<figure><img class="shot" src="../assets/ui-activity.png" alt="Activity page"><figcaption><b>Figure 28.</b> Activity in plain words: who talked to whom, which service, how much, the result.</figcaption></figure>
+<figure><img class="shot" src="../assets/ui-activity-tech.png" alt="Activity technical table"><figcaption><b>Figure 29.</b> "Show technical details": the same flows as a table.</figcaption></figure>
+</div>
+<p>The Activity page shows the 150 most recent flows (polled every 10 s), each as "Living room Pi → www.google.com · Secure web · 3.1 KB · a few seconds ago" with a result chip ("Looks safe", "Suspicious", "Threat", "Not checked"). <code>serviceName</code> turns nDPI application names and ports into words ("Secure web", "Name lookup", "Clock sync", "Remote login"...). "Only flagged" filters suspicious and malicious flows; "Show technical details" switches to a table with time, device, endpoints, protocol, application, size and packets, verdict, deciding tier and confidence.</p>
+
+<h2>Your rules</h2>
+<div class="grid2">
+<figure><img class="shot" src="../assets/ui-rules.png" alt="Rules page"><figcaption><b>Figure 30.</b> Your rules, each as a sentence, with an on/off switch; built-in rules collapsed below.</figcaption></figure>
+<figure><img class="shot" src="../assets/ui-addrule.png" alt="Add a rule"><figcaption><b>Figure 31.</b> Add a rule by website, computer address or port, for all devices or one.</figcaption></figure>
+</div>
+<p><code>ruleSentence</code> writes each rule as a sentence: "Always warn me about 203.0.113.66 — on all devices", "Never warn me about the website *.backup.example.com — only on Study desktop", "Always warn me about connections on port 23 (Insecure remote login)". A chip shows where it came from ("From a warning", "Added by you"). Rules can be switched off and on or deleted (with confirmation). Built-in global rules are listed separately and cannot be changed. <code>AddRuleDialog</code> validates input before sending (website name pattern, IPv4/IPv6 with optional prefix, port 0-65535), but the server's validation is the one that counts.</p>
+
+<h2>Accessibility and design tokens</h2>
+<div class="grid2">
+<div>
+<p>The interface was built to the WCAG 2 AA level, as noted in <code>styles.css</code>:</p>
+<ul>
+<li>colours are defined once as <b>design tokens</b> (CSS variables) for light and dark themes; the file records the contrast ratio of each text colour (e.g. brand blue <code>#0369a1</code> 5.9:1 on white, body text 17.8:1);</li>
+<li>status is never shown by colour alone: severity tags, presence and verdicts always have a word and an icon;</li>
+<li>a "Skip to content" link, visible focus rings (<code>:focus-visible</code>), landmarks, <code>aria-live</code> regions for status changes, labelled progress bars and switches;</li>
+<li>dialogs use the native <code>&lt;dialog&gt;</code> element (<code>Modal.jsx</code>): the rest of the page becomes inert, Esc closes, and focus returns to the button that opened it;</li>
+<li>animations are reduced when the system asks for it (<code>prefers-reduced-motion</code>);</li>
+<li>on narrow screens the navigation moves to a bottom tab bar and tables scroll inside their card.</li>
+</ul>
+<p>The visual direction is "calm and friendly consumer security": security blue plus "protected" green, soft cool neutrals, rounded cards, generous white space, the Inter font (self-hosted, so no third-party requests, which the strict CSP would block anyway), a 4/8-pixel spacing scale and a type scale from 12 to 36 px. This report reuses the same palette and font.</p>
+</div>
+<figure><img class="shot" src="../assets/ui-mobile-warnings.png" alt="Mobile view" style="max-height:150mm"><figcaption><b>Figure 32.</b> Phone layout: same content, bottom navigation.</figcaption></figure>
+</div>
+</section>

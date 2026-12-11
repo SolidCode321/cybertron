@@ -1,0 +1,262 @@
+<section data-arabic="A">
+<h1 class="part appendix" data-num="A" id="appendix-glossary">Glossary</h1>
+<table class="gloss compact">
+<tbody>
+<tr><td>ACME</td><td>Protocol used by Let's Encrypt to issue HTTPS certificates automatically after proving control of a domain.</td></tr>
+<tr><td>Agent</td><td>CyberTron's program on a protected computer: captures flows and uploads them; never decides or blocks.</td></tr>
+<tr><td>Agent API key</td><td>Long random secret <code>ctk_…</code> identifying one agent; stored on the console only as a SHA-256 hash; revocable.</td></tr>
+<tr><td>Alembic / migration</td><td>Tool and scripts that change the database structure step by step while keeping data.</td></tr>
+<tr><td>Alert (warning)</td><td>A notification raised for a suspicious or malicious flow, after de-duplication; has a severity and a status.</td></tr>
+<tr><td>Alert aggregation</td><td>Keeping one alert per attacker/target/family per 5 minutes (anomaly: per source per 15 minutes) instead of one per flow.</td></tr>
+<tr><td>Anomaly detection</td><td>Finding data that differs from what was learned as normal, without labels.</td></tr>
+<tr><td>arcsinh</td><td>Inverse hyperbolic sine; behaves like a logarithm for large numbers but is defined at 0; used to compress feature ranges.</td></tr>
+<tr><td>Argon2id</td><td>Modern slow, memory-hard password-hashing function.</td></tr>
+<tr><td>At-least-once</td><td>Processing guarantee where nothing is lost but something may be processed twice.</td></tr>
+<tr><td>Backoff (exponential, jitter)</td><td>Waiting longer after each consecutive failure (1, 2, 4 ... s up to a cap), with a random factor so many clients do not retry together.</td></tr>
+<tr><td>Bagging</td><td>Training each tree of a forest on a random sample drawn with replacement.</td></tr>
+<tr><td>Baseline (device baseline)</td><td>An anomaly model trained on one device's own normal traffic.</td></tr>
+<tr><td>Base rate</td><td>How common something is; rare attacks among many normal flows make even small false-positive rates produce many false alarms.</td></tr>
+<tr><td>Batch</td><td>A group of flows sent or scored together (agent: 500 per upload; worker: one stream message).</td></tr>
+<tr><td>Beaconing</td><td>Regular "I'm here" messages from a hijacked device to its controller.</td></tr>
+<tr><td>Botnet / C2</td><td>A network of hijacked devices / the command-and-control server that gives them orders.</td></tr>
+<tr><td>Brute force</td><td>Guessing passwords by trying many in quick succession.</td></tr>
+<tr><td>Byte</td><td>8 bits; enough to store one character.</td></tr>
+<tr><td>Caddy</td><td>Web server and reverse proxy with automatic HTTPS, the console's front door.</td></tr>
+<tr><td>Capability (Linux)</td><td>A single slice of administrator power (e.g. CAP_NET_RAW for raw packet capture).</td></tr>
+<tr><td>Cascade</td><td>CyberTron's order of decision: rules, then scan heuristics, then classifier, then anomaly model.</td></tr>
+<tr><td>CIC-IDS2017</td><td>Public labelled intrusion-detection dataset from the Canadian Institute for Cybersecurity, used for training.</td></tr>
+<tr><td>CICFlowMeter</td><td>The tool that produced CIC-IDS2017's flow features.</td></tr>
+<tr><td>CIDR</td><td>Notation for an address range, e.g. <code>192.168.0.0/16</code> (first 16 bits fixed).</td></tr>
+<tr><td>Class weight</td><td>Factor making rare classes count more during training.</td></tr>
+<tr><td>Classifier</td><td>A model that predicts a category (here an attack family) and its probability.</td></tr>
+<tr><td>Confusion matrix</td><td>Table of true class versus predicted class.</td></tr>
+<tr><td>Console</td><td>The central server: API, worker, database, dashboard.</td></tr>
+<tr><td>Consumer group / PEL</td><td>Redis Streams mechanism sharing messages among workers; the pending entries list holds delivered but unacknowledged messages.</td></tr>
+<tr><td>Container / Docker / Compose</td><td>Isolated package of a program and its dependencies / the tool that runs it / the tool that runs several together.</td></tr>
+<tr><td>Cookie (HttpOnly, SameSite, Secure)</td><td>Small value a browser stores and resends; HttpOnly hides it from scripts, SameSite=Strict stops cross-site sending, Secure means HTTPS only.</td></tr>
+<tr><td>CSP</td><td>Content Security Policy: header listing where a page may load scripts, styles, images and data from.</td></tr>
+<tr><td>CSRF</td><td>Cross-site request forgery: another site making your browser act on a site where you are signed in.</td></tr>
+<tr><td>Deduplication</td><td>Removing identical rows so they cannot appear in both training and test data.</td></tr>
+<tr><td>DNS / resolver</td><td>The internet's name-to-address directory / the server that answers name questions.</td></tr>
+<tr><td>DNS tunnelling</td><td>Hiding data inside DNS queries.</td></tr>
+<tr><td>DoS / DDoS</td><td>(Distributed) denial of service: overwhelming a service so it stops answering.</td></tr>
+<tr><td>Domain shift</td><td>When live data differs from training data, so a model behaves worse than in testing.</td></tr>
+<tr><td>Eligible flow</td><td>A flow a device baseline may learn from: recent and not flagged by rules or the classifier.</td></tr>
+<tr><td>Enrolment token</td><td>Single-use, 60-minute secret <code>cte_…</code> exchanged by the installer for an agent key.</td></tr>
+<tr><td>Exfiltration</td><td>Stealing data by sending it out.</td></tr>
+<tr><td>False positive / negative</td><td>A false alarm / a missed attack.</td></tr>
+<tr><td>Feature</td><td>A number describing an example (one of the 42 per flow).</td></tr>
+<tr><td>Feature importance</td><td>How much each feature contributed to the forest's splits.</td></tr>
+<tr><td>Fixed window (rate limit)</td><td>Counting requests per consecutive time slot of fixed length.</td></tr>
+<tr><td>Flag (TCP)</td><td>A bit in a TCP header: SYN, ACK, PSH, FIN, RST, URG, ECE, CWR.</td></tr>
+<tr><td>Flow / FlowRecord</td><td>Summary of one conversation (5-tuple, both directions) / its JSON format sent by the agent.</td></tr>
+<tr><td>F1, macro-F1, weighted-F1</td><td>Harmonic mean of precision and recall / its plain average over classes / its average weighted by class size.</td></tr>
+<tr><td>Gini impurity</td><td>1 − Σ p², the mixing measure decision trees minimise.</td></tr>
+<tr><td>Gradient boosting / XGBoost</td><td>Building trees one after another, each correcting the previous errors / a popular implementation.</td></tr>
+<tr><td>Hash (SHA-256)</td><td>One-way fingerprint of data; SHA-256 is fast and used for random secrets.</td></tr>
+<tr><td>Heartbeat</td><td>Periodic agent message with host details and IP addresses (every 10 minutes).</td></tr>
+<tr><td>Heartbleed</td><td>2014 OpenSSL bug leaking server memory via malformed TLS heartbeats.</td></tr>
+<tr><td>HTTPS / TLS</td><td>Encrypted web traffic / the encryption protocol.</td></tr>
+<tr><td>IAT</td><td>Inter-arrival time: time between consecutive packets.</td></tr>
+<tr><td>IDS / IPS / NIDS / HIDS</td><td>Intrusion detection / prevention system; network-based / host-based.</td></tr>
+<tr><td>IMDSv2</td><td>Hardened version of AWS's instance metadata service, requiring a session token.</td></tr>
+<tr><td>Infiltration</td><td>In CIC-IDS2017, an inside machine compromised and then used to scan the network.</td></tr>
+<tr><td>Invite code</td><td>Single-use, 7-day secret <code>cti_…</code> allowing sign-up on an invite-only console.</td></tr>
+<tr><td>IP address (v4/v6, private/public)</td><td>Device address on a network; private ranges are reused inside homes, public addresses are unique on the internet.</td></tr>
+<tr><td>Isolation Forest</td><td>Anomaly detector that isolates points with random cuts; unusual points need fewer cuts.</td></tr>
+<tr><td>joblib</td><td>Python format for saving trained models.</td></tr>
+<tr><td>JWT</td><td>JSON Web Token: signed token carrying the user id and an expiry.</td></tr>
+<tr><td>Kind (alert)</td><td>Machine-readable alert category (port_scan, dos, unusual_activity...).</td></tr>
+<tr><td>Label / family</td><td>The right answer for a training example / the grouped attack category (7 families).</td></tr>
+<tr><td>Leakage</td><td>Test information reaching training, inflating scores.</td></tr>
+<tr><td>Let's Encrypt</td><td>Free certificate authority used by Caddy.</td></tr>
+<tr><td>libpcap / nDPI / nfstream</td><td>Packet-capture library / application-identification library / the flow-building library the agent uses.</td></tr>
+<tr><td>Model card</td><td>JSON file describing a trained model (features, classes, thresholds, metrics).</td></tr>
+<tr><td>Multi-tenant / tenant isolation</td><td>Many independent users on one system / ensuring none sees another's data.</td></tr>
+<tr><td>NAT</td><td>Router technique sharing one public address among a home's private addresses.</td></tr>
+<tr><td>Overfitting</td><td>Fitting training data so closely that new data is handled worse.</td></tr>
+<tr><td>Packet / header / payload</td><td>Unit of network data / its address part / its content.</td></tr>
+<tr><td>Path length</td><td>Number of random cuts an Isolation Forest needs to isolate a point.</td></tr>
+<tr><td>Polling</td><td>Asking the server for fresh data at fixed intervals.</td></tr>
+<tr><td>Port / 5-tuple</td><td>Number selecting a program on a computer / the five values identifying a conversation.</td></tr>
+<tr><td>Port scan / network sweep</td><td>Probing many ports of one host / one port on many hosts.</td></tr>
+<tr><td>Precision / recall</td><td>Share of alarms that are right / share of attacks caught.</td></tr>
+<tr><td>Promotion (feedback loop)</td><td>Turning a warning into an allow or deny rule.</td></tr>
+<tr><td>Protocol (TCP, UDP, ICMP)</td><td>Rules of a conversation: reliable connection / single messages / control messages.</td></tr>
+<tr><td>Quantile</td><td>Value below which a given share of data lies (1% quantile: 1% below).</td></tr>
+<tr><td>Random forest</td><td>Many randomised decision trees whose probabilities are averaged.</td></tr>
+<tr><td>Rate limiting</td><td>Capping how many requests a client may make in a time window.</td></tr>
+<tr><td>Redis / Redis Stream</td><td>In-memory data store / its append-only message log used as the ingest queue.</td></tr>
+<tr><td>Reverse proxy</td><td>Front server forwarding each request to the right internal service.</td></tr>
+<tr><td>Rule (allow/deny, global, device-scoped)</td><td>Tier-1 instruction "this is fine" / "always warn me"; global = for every user; device-scoped = one agent only.</td></tr>
+<tr><td>Salt</td><td>Random value mixed into a password hash so equal passwords hash differently.</td></tr>
+<tr><td>Severity</td><td>high (malicious), medium (suspicious from rules or ML), low (anomaly).</td></tr>
+<tr><td>Sliding window</td><td>Memory of only the last N seconds of events.</td></tr>
+<tr><td>SNI</td><td>Server Name Indication: the website name sent in clear at the start of TLS.</td></tr>
+<tr><td>sslip.io</td><td>Public DNS service mapping <code>a-b-c-d.sslip.io</code> to the IP a.b.c.d.</td></tr>
+<tr><td>SSM</td><td>AWS Systems Manager Session Manager: shell access without SSH.</td></tr>
+<tr><td>Stratified split</td><td>Splitting data so each part keeps every class's proportion.</td></tr>
+<tr><td>Supervised / unsupervised learning</td><td>Learning from labelled examples / from unlabelled data.</td></tr>
+<tr><td>systemd</td><td>Linux service manager that starts, restarts and sandboxes the agent.</td></tr>
+<tr><td>Threshold</td><td>Cut-off turning a probability or score into a decision (0.80, 0.50, anomaly −0.6166).</td></tr>
+<tr><td>Tier 1 / 2 / 3</td><td>Rules and scan heuristics / supervised classifier / anomaly detection.</td></tr>
+<tr><td>Training / validation / test set</td><td>Data to learn from / to tune choices / to measure once at the end.</td></tr>
+<tr><td>uv</td><td>Fast Python package and interpreter manager used by the installer and Makefile.</td></tr>
+<tr><td>Verdict / confidence / reason</td><td>Per-flow decision (benign, suspicious, malicious, unknown) / its strength / its explanation.</td></tr>
+<tr><td>WAL</td><td>Write-ahead log: SQLite mode that keeps data safe across crashes and lets readers and writers work together.</td></tr>
+<tr><td>Worker</td><td>Console process that reads the stream, runs detection and writes flows and alerts.</td></tr>
+</tbody>
+</table>
+</section>
+
+<section data-arabic="B">
+<h1 class="part appendix" data-num="B" id="appendix-api">API reference</h1>
+<p>Prefix <code>/api/v1</code> unless marked. Auth: none, user (JWT Bearer or <code>ct_session</code> cookie + <code>X-CyberTron-CSRF: 1</code> for changes), agent (<code>Bearer ctk_…</code>).</p>
+<table class="compact">
+<thead><tr><th>Method and path</th><th>Auth</th><th>Body → success</th><th>Errors</th></tr></thead>
+<tbody>
+<tr><td><code>GET /health</code></td><td>none</td><td>→ 200 <code>{status, db, redis}</code></td><td>503 degraded</td></tr>
+<tr><td><code>GET /auth/registration</code></td><td>none</td><td>→ <code>{open}</code></td><td></td></tr>
+<tr><td><code>POST /auth/register</code></td><td>none</td><td><code>{email, password≥8, invite_code?}</code> → 201 user</td><td>403 invite_required, 409, 422, 429</td></tr>
+<tr><td><code>POST /auth/login</code></td><td>none</td><td><code>{email, password}</code> → <code>{access_token, token_type}</code> + cookie</td><td>401, 429</td></tr>
+<tr><td><code>POST /auth/logout</code></td><td>none</td><td>→ 204, cookie cleared</td><td></td></tr>
+<tr><td><code>GET /auth/me</code></td><td>user</td><td>→ <code>{id, email, created_at}</code></td><td>401</td></tr>
+<tr><td><code>DELETE /auth/me</code></td><td>user</td><td><code>{password}</code> → 204</td><td>403 invalid_password / csrf</td></tr>
+<tr><td><code>POST /auth/invites</code></td><td>user</td><td>→ 201 <code>{code, expires_at, invite_url}</code></td><td></td></tr>
+<tr><td><code>GET /auth/invites</code></td><td>user</td><td>→ <code>[{id, expires_at, created_at}]</code></td><td></td></tr>
+<tr><td><code>POST /agents/enrollment-tokens</code></td><td>user</td><td><code>{}</code> → 201 <code>{token, expires_at, install_command}</code></td><td></td></tr>
+<tr><td><code>POST /agents/enroll</code></td><td>token in body</td><td><code>{token, name, hostname?, os?, agent_version?}</code> → 201 <code>{agent_id, api_key, ingest_url}</code></td><td>401, 422, 429</td></tr>
+<tr><td><code>POST /agents/heartbeat</code></td><td>agent</td><td><code>{hostname?, os?, agent_version?, ips[≤32]}</code> → <code>{ok}</code></td><td>401, 422</td></tr>
+<tr><td><code>GET /agents</code></td><td>user</td><td>→ list with <code>online, ips, baseline</code></td><td></td></tr>
+<tr><td><code>DELETE /agents/{id}</code></td><td>user</td><td>→ 204 (revoke)</td><td>404</td></tr>
+<tr><td><code>POST /ingest</code></td><td>agent</td><td>FlowRecord → 202 <code>{accepted: 1}</code></td><td>401, 422, 503</td></tr>
+<tr><td><code>POST /ingest/batch</code></td><td>agent</td><td><code>{flows: [1..2000]}</code> → 202 <code>{accepted}</code></td><td>401, 422, 503</td></tr>
+<tr><td><code>GET /flows?limit&amp;agent_id</code></td><td>user</td><td>→ newest flows (≤ 500)</td><td></td></tr>
+<tr><td><code>GET /alerts?status&amp;limit</code></td><td>user</td><td>→ newest alerts (≤ 500)</td><td></td></tr>
+<tr><td><code>PATCH /alerts/{id}</code></td><td>user</td><td><code>{status}</code> → alert</td><td>404, 422</td></tr>
+<tr><td><code>POST /alerts/{id}/promote</code></td><td>user</td><td><code>{action, field?, scope?}</code> → 201 <code>{rule, alert}</code></td><td>404, 409, 422</td></tr>
+<tr><td><code>GET /rules</code></td><td>user</td><td>→ own + global rules</td><td></td></tr>
+<tr><td><code>POST /rules</code></td><td>user</td><td><code>{action, field, value, reason?, agent_id?}</code> → 201 rule</td><td>404, 422</td></tr>
+<tr><td><code>PATCH /rules/{id}</code></td><td>user</td><td><code>{enabled}</code> → rule</td><td>404</td></tr>
+<tr><td><code>DELETE /rules/{id}</code></td><td>user</td><td>→ 204</td><td>404</td></tr>
+<tr><td><code>GET /stats</code></td><td>user</td><td>→ <code>{agents, agents_online, flows_24h, alerts_open}</code></td><td></td></tr>
+<tr><td><code>GET /model</code></td><td>user</td><td>→ model status, card fields, errors</td><td></td></tr>
+<tr><td><code>GET /console-info</code></td><td>user</td><td>→ <code>{public_url, public_ips}</code></td><td></td></tr>
+<tr><td><code>GET /install.sh</code> (no prefix)</td><td>none</td><td>→ installer script</td><td>404 if missing</td></tr>
+<tr><td><code>GET /downloads/cybertron-agent.tar.gz</code> (no prefix)</td><td>none</td><td>→ agent source</td><td>404 if missing</td></tr>
+<tr><td><code>GET /api/docs</code>, <code>/api/openapi.json</code></td><td>none</td><td>interactive API documentation</td><td></td></tr>
+</tbody>
+</table>
+</section>
+
+<section data-arabic="C">
+<h1 class="part appendix" data-num="C" id="appendix-env">Environment variables</h1>
+<h3 class="nonum">Console (API and worker), <code>console/app/core/config.py</code></h3>
+<table class="compact">
+<thead><tr><th>Variable</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>ENV</code></td><td>dev</td><td>dev or prod (prod requires a strong SECRET_KEY)</td></tr>
+<tr><td><code>DATABASE_URL</code></td><td>postgresql+psycopg://…@localhost:5432/cybertron</td><td>Postgres connection (Compose builds it)</td></tr>
+<tr><td><code>REDIS_URL</code></td><td>redis://localhost:6379/0</td><td>Redis connection</td></tr>
+<tr><td><code>SECRET_KEY</code></td><td>dev placeholder</td><td>JWT signing key (≥ 32 chars in prod)</td></tr>
+<tr><td><code>PUBLIC_URL</code></td><td>http://localhost</td><td>public base URL</td></tr>
+<tr><td><code>ALLOW_REGISTRATION</code></td><td>true</td><td>open sign-up</td></tr>
+<tr><td><code>JWT_EXPIRE_MINUTES</code></td><td>720</td><td>session length</td></tr>
+<tr><td><code>ENROLL_TOKEN_TTL_MINUTES</code></td><td>60</td><td>enrolment token life</td></tr>
+<tr><td><code>AGENT_DIST_DIR</code></td><td>/srv/agent-dist</td><td>installer and agent tarball folder</td></tr>
+<tr><td><code>MODEL_DIR</code></td><td>/srv/models</td><td>model artifacts folder</td></tr>
+<tr><td><code>INVITE_TTL_DAYS</code></td><td>7</td><td>invite life</td></tr>
+<tr><td><code>RATE_LIMIT_LOGIN_PER_MINUTE</code></td><td>10</td><td>logins per minute per IP</td></tr>
+<tr><td><code>RATE_LIMIT_LOGIN_FAILURES</code></td><td>5</td><td>failed logins per email per window</td></tr>
+<tr><td><code>RATE_LIMIT_LOGIN_FAILURE_WINDOW_S</code></td><td>900</td><td>failure window (seconds)</td></tr>
+<tr><td><code>RATE_LIMIT_REGISTER_PER_HOUR</code></td><td>5</td><td>sign-ups per hour per IP</td></tr>
+<tr><td><code>RATE_LIMIT_ENROLL_PER_HOUR</code></td><td>20</td><td>enrolments per hour per IP</td></tr>
+<tr><td><code>FLOW_RETENTION_DAYS</code> / <code>ALERT_RETENTION_DAYS</code></td><td>30 / 365</td><td>data retention</td></tr>
+<tr><td><code>TOKEN_RETENTION_DAYS</code></td><td>7</td><td>keep used/expired tokens and invites</td></tr>
+<tr><td><code>CLEANUP_INTERVAL_S</code></td><td>3600</td><td>retention run interval</td></tr>
+<tr><td><code>BASELINE_INTERVAL_MIN</code></td><td>15</td><td>baseline cycle interval</td></tr>
+<tr><td><code>BASELINE_WINDOW_DAYS</code></td><td>7</td><td>learn from flows of the last N days</td></tr>
+<tr><td><code>BASELINE_MIN_FLOWS</code></td><td>500</td><td>flows needed before a baseline is used</td></tr>
+<tr><td><code>BASELINE_RETRAIN_HOURS</code></td><td>24</td><td>retraining period</td></tr>
+<tr><td><code>BASELINE_MAX_FLOWS</code></td><td>20000</td><td>newest flows per training</td></tr>
+<tr><td><code>BASELINE_FPR</code></td><td>0.01</td><td>quantile for the device threshold</td></tr>
+<tr><td><code>BASELINE_CACHE_TTL_S</code></td><td>60</td><td>worker baseline cache</td></tr>
+<tr><td><code>FLOW_STREAM</code>, <code>FLOW_STREAM_MAXLEN</code>, <code>CONSUMER_GROUP</code></td><td>cybertron:flows / 200000 / scorers</td><td>Redis stream</td></tr>
+<tr><td><code>LOG_LEVEL</code></td><td>INFO</td><td>worker log level</td></tr>
+<tr><td><code>WORKER_CONSUMER</code></td><td>hostname-pid</td><td>worker consumer name</td></tr>
+<tr><td><code>SEED_EMAIL</code> / <code>SEED_PASSWORD</code></td><td>demo values</td><td>demo user for <code>app.seed</code></td></tr>
+</tbody>
+</table>
+<h3 class="nonum">Compose and scripts (<code>deploy/.env</code>)</h3>
+<table class="compact">
+<tbody>
+<tr><td><code>POSTGRES_USER</code> / <code>POSTGRES_PASSWORD</code> / <code>POSTGRES_DB</code></td><td>database account (password generated by gen-env.sh)</td></tr>
+<tr><td><code>SITE_ADDRESS</code></td><td>Caddy site: <code>:80</code>, <code>a-b-c-d.sslip.io</code> or a domain</td></tr>
+<tr><td><code>HTTP_PORT</code> / <code>HTTPS_PORT</code></td><td>host ports (80/443)</td></tr>
+<tr><td><code>BACKUP_DIR</code> / <code>BACKUP_KEEP</code></td><td>backup folder and number of dumps kept (14)</td></tr>
+</tbody>
+</table>
+<p class="small">Compose passes only a subset of the console variables (those listed in <code>deploy/docker-compose.yml</code>); the others keep their defaults unless the file is extended. Agent: <code>CYBERTRON_CONFIG</code> (configuration path). Dashboard development server: <code>CONSOLE_URL</code> (proxy target).</p>
+</section>
+
+<section data-arabic="D">
+<h1 class="part appendix" data-num="D" id="appendix-files">Repository map</h1>
+<pre class="tree long">agent/
+  cybertron_agent/   __init__ (version 0.3.0), __main__, cli, config, capture, schema,
+                     buffer, shipper, heartbeat, netinfo, synthetic        (Part III)
+  install.sh                  one-line installer (native or --docker, upgrade, uninstall)
+  cybertron-agent.service     hardened systemd unit
+  Dockerfile, pyproject.toml, README.md, tests/ (46 tests)
+console/
+  app/main.py                 FastAPI application, download routes
+  app/api/                    agents, alerts, auth, console_info, deps, flows, health,
+                              ingest, model, rules, stats                     (4.6)
+  app/core/                   config, db, ratelimit, security                 (4.1, 4.5)
+  app/models/                 SQLAlchemy tables                               (4.3)
+  app/detection/engine.py     rules, scan heuristics, ML tiers, aggregation   (4.9-4.15)
+  app/detection/models.py     model loading and validation                    (4.16)
+  app/detection/baselines.py  per-device baseline cache                       (4.13)
+  app/ingest/stream.py        Redis Streams producer                          (4.7)
+  app/worker.py               stream consumer, alerts, background threads     (4.8)
+  app/baseline.py             per-device baseline training                    (4.13)
+  app/baseline_eval.py        baseline evaluation tool                        (8.5)
+  app/retention.py, app/seed.py, app/schemas.py
+  alembic/versions/0001..0004 migrations                                      (4.4)
+  Dockerfile, docker-entrypoint.sh, requirements*.txt, tests/ (156 tests)
+ml/
+  cybertron_ml/features.py    the 42 features, label families                 (5.4)
+  cybertron_ml/data.py        load, clean, deduplicate, split                 (5.2-5.5)
+  cybertron_ml/train.py       RF vs XGBoost, thresholds, IsolationForest      (5.6-5.8)
+  cybertron_ml/evaluate.py    benchmark report and charts                     (5.9-5.12)
+  reports/                    REPORT.md, metrics.json, confusion matrices, PR curves
+  tests/ (18 tests); data/ and artifacts/ are not committed
+frontend/
+  src/App.jsx, main.jsx       shell and routing
+  src/api.js, usePoll.js, data.jsx   API client and polling
+  src/copy.js, people.js, alerts.js, format.js   plain-language layer
+  src/views/                  Home, Devices, Warnings, Activity, Rules, Login
+  src/components/             AlertItem, PromoteDialog, DeviceCard, EnrollDialog, Modal, Nav, ...
+  src/styles.css              design tokens and styles
+deploy/
+  docker-compose.yml, Caddyfile, web.Dockerfile   the stack                   (7.1, 7.2)
+  gen-env.sh, .env.example    secrets and settings                            (7.3)
+  bootstrap.sh                server installer                                (7.4)
+  aws/                        CloudFormation template, deploy.sh, README      (7.5)
+  fetch-model.sh, models/     model download                                  (7.6)
+  backup.sh, restore.sh, systemd/   backups                                   (7.7)
+benchmark/
+  lab/                        attack lab: compose, images, attack scripts     (8.3)
+  run_scenarios.sh, lib.sh, score.py   harness and scoring
+  adaptivity_demo.sh, adaptivity_baseline.py, adaptivity_report.py            (8.5)
+  results/                    committed run results
+scripts/e2e.sh                end-to-end test                                 (8.2)
+docs/CONTRACT.md              interface contract;  docs/report/  this report
+.github/workflows/ci.yml      continuous integration                          (7.9)
+Makefile, README.md, PLAN.md, CLAUDE.md</pre>
+</section>
+
+<section data-arabic="E">
+<h1 class="part appendix" data-num="E" id="appendix-functions">Function index</h1>
+<p>Every function, method and class of the console, agent and ML packages, and the functions and exports of the dashboard's modules, with a short plain explanation. Pydantic schema classes in <code>schemas.py</code> describe request and response bodies.</p>
+<!-- include: ../generated/function-index.html -->
+</section>

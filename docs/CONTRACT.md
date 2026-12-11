@@ -134,6 +134,8 @@ Tier-1 verdicts are final; the cascade never downgrades a Tier-1 result.
 Flows always get their verdict. Alerts are deduplicated: at most one alert per
 `(agent_id, src_ip, dst_ip, tier, family-or-rule)` per 5 minutes (the scan heuristic keeps its
 own cooldown). Severity: malicious → high, suspicious → medium.
+**Anomaly-tier alerts** (weak signals) are grouped more coarsely — at most one per
+`(agent_id, src_ip)` per 15 minutes whatever the destination — and get severity **low**.
 
 ## Feedback loop / rules API (prefix `/api/v1`, user auth, tenant-scoped)
 | Method & path | Body → Response |
@@ -256,8 +258,8 @@ is deleted (`flow_id` → NULL). `GET /stats` unchanged.
 `cybertron-backup.timer` (daily 03:00 server time, Persistent=true).
 
 Clarifications (implemented):
-- Rate limits are configurable: `RATE_LIMIT_LOGIN_PER_MIN`, `RATE_LIMIT_LOGIN_FAILS`,
-  `RATE_LIMIT_LOGIN_FAIL_WINDOW_MIN`, `RATE_LIMIT_REGISTER_PER_HOUR`, `RATE_LIMIT_ENROLL_PER_HOUR`
+- Rate limits are configurable: `RATE_LIMIT_LOGIN_PER_MINUTE`, `RATE_LIMIT_LOGIN_FAILURES`,
+  `RATE_LIMIT_LOGIN_FAILURE_WINDOW_S`, `RATE_LIMIT_REGISTER_PER_HOUR`, `RATE_LIMIT_ENROLL_PER_HOUR`
   (contract values are the defaults; dev sets register to 50/h for e2e re-runs).
 - `DELETE /auth/me` with a wrong password → 403 `{"detail":"invalid_password"}` (not 401, so the
   dashboard doesn't treat it as an expired session).

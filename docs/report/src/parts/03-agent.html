@@ -1,0 +1,224 @@
+<section data-arabic="3">
+<h1 class="part" data-num="III" id="part-agent">The agent</h1>
+<p class="part-intro">The agent is the only CyberTron code that runs on a protected computer. It is deliberately simple and careful: capture flows, never lose them, never leak secrets, never use more rights than it needs. This part walks through every module and function, then the installer, the system service and the failure cases.</p>
+
+<h2>Overview and files</h2>
+<p>The agent (version <code>0.3.0</code>, <code>agent/cybertron_agent/__init__.py</code>) is a Python package with one command, <code>cybertron-agent</code>. Its only required dependency is <code>requests</code> (HTTP client); live capture needs the optional extra <code>capture</code> = <code>nfstream==6.6.0</code>, which needs the system library <b>libpcap</b> (the standard packet-capture library).</p>
+<figure>
+<svg viewBox="0 0 720 165" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#0369a1"/></marker></defs>
+<g font-size="10.5">
+<rect x="5" y="40" width="120" height="58" rx="9" fill="#e0f2fe" stroke="#0369a1"/><text x="65" y="62" text-anchor="middle" font-weight="700">capture.py</text><text x="65" y="78" text-anchor="middle">nfstream (or</text><text x="65" y="92" text-anchor="middle">synthetic.py)</text>
+<rect x="150" y="40" width="120" height="58" rx="9" fill="#e0f2fe" stroke="#0369a1"/><text x="210" y="62" text-anchor="middle" font-weight="700">schema.py</text><text x="210" y="78" text-anchor="middle">flow_to_record</text><text x="210" y="92" text-anchor="middle">→ FlowRecord</text>
+<rect x="295" y="40" width="130" height="58" rx="9" fill="#fef3c7" stroke="#b45309"/><text x="360" y="62" text-anchor="middle" font-weight="700">cli.py main loop</text><text x="360" y="78" text-anchor="middle">drop console traffic</text><text x="360" y="92" text-anchor="middle">buffer.put()</text>
+<rect x="450" y="40" width="120" height="58" rx="9" fill="#dcfce7" stroke="#15803d"/><text x="510" y="62" text-anchor="middle" font-weight="700">buffer.py</text><text x="510" y="78" text-anchor="middle">SQLite WAL</text><text x="510" y="92" text-anchor="middle">FIFO on disk</text>
+<rect x="595" y="40" width="120" height="58" rx="9" fill="#ede9fe" stroke="#6d28d9"/><text x="655" y="62" text-anchor="middle" font-weight="700">shipper.py</text><text x="655" y="78" text-anchor="middle">thread: batches,</text><text x="655" y="92" text-anchor="middle">backoff, HTTPS</text>
+<rect x="450" y="116" width="265" height="40" rx="9" fill="#f1f5f9" stroke="#64748b"/><text x="582" y="133" text-anchor="middle" font-weight="700">heartbeat.py + netinfo.py</text><text x="582" y="148" text-anchor="middle">thread: IPs + host details every 10 min</text>
+<rect x="5" y="116" width="420" height="40" rx="9" fill="#f1f5f9" stroke="#64748b"/><text x="215" y="133" text-anchor="middle" font-weight="700">config.py</text><text x="215" y="148" text-anchor="middle">/etc/cybertron/agent.json (console URL, API key, agent id, tuning)</text>
+<text x="360" y="22" text-anchor="middle" font-size="11.5" font-weight="700">Main thread produces · shipper thread consumes · the buffer sits between them</text>
+</g>
+<g stroke="#0369a1" stroke-width="1.8"><line x1="125" y1="69" x2="148" y2="69" marker-end="url(#a5)"/><line x1="270" y1="69" x2="293" y2="69" marker-end="url(#a5)"/><line x1="425" y1="69" x2="448" y2="69" marker-end="url(#a5)"/><line x1="570" y1="69" x2="593" y2="69" marker-end="url(#a5)"/></g>
+</svg>
+<figcaption><b>Figure 11.</b> Inside the agent. The main thread reads flows and writes them to the buffer; two background threads upload flows and send heartbeats.</figcaption>
+</figure>
+<table class="compact">
+<thead><tr><th>File</th><th>Purpose</th></tr></thead>
+<tbody>
+<tr><td><code>cli.py</code></td><td>command line (<code>enroll</code>, <code>run</code>, <code>status</code>), main loop, signal handling, self-traffic filter</td></tr>
+<tr><td><code>config.py</code></td><td>the JSON configuration file: load, validate, save atomically</td></tr>
+<tr><td><code>capture.py</code></td><td>finds the network interface and runs nfstream</td></tr>
+<tr><td><code>schema.py</code></td><td>converts an nfstream flow into a FlowRecord</td></tr>
+<tr><td><code>buffer.py</code></td><td>persistent first-in-first-out queue in SQLite</td></tr>
+<tr><td><code>shipper.py</code></td><td>uploads batches with retry, backoff and status handling</td></tr>
+<tr><td><code>heartbeat.py</code>, <code>netinfo.py</code></td><td>periodic "I'm alive, these are my IP addresses"</td></tr>
+<tr><td><code>synthetic.py</code></td><td>fake but realistic flows for tests and demos (no root, no nfstream)</td></tr>
+<tr><td><code>install.sh</code>, <code>cybertron-agent.service</code>, <code>Dockerfile</code></td><td>installation, system service, container option</td></tr>
+</tbody>
+</table>
+
+<h2>Configuration (<code>config.py</code>)</h2>
+<p>The configuration is a small JSON file, by default <code>/etc/cybertron/agent.json</code>. Its location is chosen by <code>resolve_config_path</code>: the <code>--config</code> option wins, then the environment variable <code>CYBERTRON_CONFIG</code>, then the default. The dataclass <code>AgentConfig</code> defines the keys:</p>
+<table class="compact">
+<thead><tr><th>Key</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>console_url</code></td><td>(required)</td><td>console base URL; a trailing slash is removed (<code>__post_init__</code>)</td></tr>
+<tr><td><code>api_key</code></td><td>(required)</td><td>the agent's secret key, <code>ctk_…</code></td></tr>
+<tr><td><code>agent_id</code></td><td>(required)</td><td>the agent's id on the console (a UUID)</td></tr>
+<tr><td><code>interface</code></td><td><code>null</code></td><td>network interface to capture on; null = the one holding the default route</td></tr>
+<tr><td><code>verify_tls</code></td><td><code>true</code></td><td>check the console's HTTPS certificate (false only with <code>--insecure</code>)</td></tr>
+<tr><td><code>batch_size</code></td><td>500</td><td>flows per upload (capped at 2,000 by the shipper, the console's limit)</td></tr>
+<tr><td><code>flush_interval_s</code></td><td>5</td><td>seconds between uploads</td></tr>
+<tr><td><code>buffer_path</code></td><td><code>/var/lib/cybertron/buffer.db</code></td><td>SQLite buffer file</td></tr>
+<tr><td><code>max_buffer_rows</code></td><td>200,000</td><td>buffer size limit; beyond it the oldest flows are dropped</td></tr>
+</tbody>
+</table>
+<p><code>from_dict</code> ignores unknown keys (so an older agent can read a newer file) and refuses a file without the three required keys. <code>save_config</code> writes atomically: it creates a temporary file in the same folder with permissions 0640 (owner read/write, group read, others nothing), writes, flushes to disk with <code>fsync</code>, then renames it over the old file. A crash in the middle can therefore never leave a half-written configuration, and the key is never readable by other users.</p>
+
+<h2>The command line (<code>cli.py</code>)</h2>
+<p><code>build_parser</code> defines three sub-commands plus <code>--version</code> and <code>-v/--verbose</code>; <code>main</code> sets up logging (<code>_setup_logging</code>: messages to standard error, debug level with <code>-v</code>, the noisy <code>urllib3</code> library quietened) and runs the chosen command.</p>
+<h3><code>enroll</code>: exchanging a token for a key</h3>
+<ol class="steps">
+<li>Checks that <code>--console</code> starts with <code>http://</code> or <code>https://</code>.</li>
+<li>Sends <code>POST /api/v1/agents/enroll</code> with the token, a display name (default: the computer's host name), host name, operating system string (<code>platform.platform()</code>) and agent version.</li>
+<li>On 401 prints "enrollment token rejected (invalid, already used, or expired)"; on any other non-201 answer prints the HTTP status.</li>
+<li>Reads <code>agent_id</code> and <code>api_key</code> from the answer. If a configuration already exists (re-enrolment), its tuning values (batch size, flush interval, buffer path, buffer limit) are kept, while identity values are replaced.</li>
+<li>Saves the configuration atomically and prints only the agent id and file path. The key itself is <b>never printed</b> (a test, <code>test_enroll_saves_key_and_does_not_print_it</code>, checks this).</li>
+<li>Sends one heartbeat immediately, so the dashboard shows the device's IP addresses even before the service starts.</li>
+</ol>
+<h3><code>run</code>: the main loop</h3>
+<ol class="steps">
+<li>Loads the configuration; chooses the flow source: <code>generate()</code> from <code>synthetic.py</code> with <code>--synthetic</code>, otherwise <code>capture_flows(interface)</code>. The capture generator is lazy: nfstream (which can take about a minute to start) only starts on the first read, after the shipper is already running, so any backlog from a previous run is uploaded immediately.</li>
+<li>Resolves the console's address(es) for the self-traffic filter (section 3.10).</li>
+<li>Opens the buffer, creates the <code>Shipper</code> and <code>Heartbeat</code> (they share one HTTP session), installs handlers for SIGTERM and SIGINT, starts both threads.</li>
+<li>For each flow: skip it if it is traffic to or from the console; otherwise <code>buffer.put(rec)</code>; every 50 flows call <code>shipper.notify()</code>, which wakes the shipper early if a full batch is waiting.</li>
+<li>On a signal, a capture error or the end of the source: restore the old signal handlers, close the source, stop the heartbeat, stop the shipper with a final flush, log the counters (produced, skipped_self, shipped, dropped, buffered) and close the buffer. The exit code is 1 if capture failed (for example "needs root or CAP_NET_RAW+CAP_NET_ADMIN").</li>
+</ol>
+<div class="callout note"><span class="label">A subtle detail: signal handling with forked processes</span><p>nfstream starts helper processes ("meters") by forking after the agent installed its signal handler, so they inherit it. The handler <code>_on_signal</code> therefore checks the process id: in a child, it restores the default behaviour and re-sends the signal to itself, so nfstream can stop its helpers normally; only in the main process does it raise the internal <code>_Shutdown</code> exception that ends the loop. A second signal during shutdown is ignored.</p></div>
+<h3><code>status</code>: a health check</h3>
+<p>Prints the configuration path, console URL, agent id, interface (or "auto (eth0)"), the local IP addresses, how many flows are waiting in the buffer, then calls <code>GET /api/v1/health</code> on the console and prints "ok", "DEGRADED" or "UNREACHABLE". Exit code 0 only when the console is healthy. The installer runs it at the end.</p>
+
+<h2>Capture with nfstream (<code>capture.py</code>)</h2>
+<p><code>default_interface()</code> finds the network interface that carries the default route (the one used to reach the internet):</p>
+<ul>
+<li>on Linux, <code>_linux_default_interface</code> reads <code>/proc/net/route</code>, keeps lines whose destination is <code>00000000</code> (the default route) and whose "up" flag is set, and picks the one with the lowest metric (priority);</li>
+<li>on macOS, <code>_macos_default_interface</code> runs <code>route -n get default</code> and reads the <code>interface:</code> line.</li>
+</ul>
+<p><code>capture_flows</code> then starts nfstream with these settings:</p>
+<table class="compact">
+<thead><tr><th>Setting</th><th>Value</th><th>Meaning and reason</th></tr></thead>
+<tbody>
+<tr><td><code>source</code></td><td>the interface</td><td>which network card to listen on</td></tr>
+<tr><td><code>statistical_analysis</code></td><td><code>True</code></td><td>compute the packet-size, timing and flag statistics the ML model needs</td></tr>
+<tr><td><code>idle_timeout</code></td><td>15 s</td><td>a flow with no packet for 15 s is finished and exported</td></tr>
+<tr><td><code>active_timeout</code></td><td>120 s</td><td>a flow still active after 120 s is exported anyway (and a new one starts), so long downloads are seen within 2 minutes</td></tr>
+<tr><td><code>promiscuous_mode</code></td><td><code>True</code></td><td>ask the card to deliver packets not addressed to this computer too (useful on a mirror port; on a normal switched network only the computer's own traffic arrives anyway)</td></tr>
+<tr><td><code>accounting_mode</code></td><td>3</td><td>count only the transport <b>payload</b> bytes of each packet (not IP/TCP headers). The CIC-IDS2017 training data was produced by a tool (CICFlowMeter) that also counts payload bytes, so live and training sizes mean the same thing (section 5.4).</td></tr>
+</tbody>
+</table>
+<p>nfstream itself uses <b>nDPI</b>, a deep-packet-inspection library, to name the application (for example <code>TLS.Google</code>, <code>DNS</code>) and extract the requested server name from TLS, DNS or HTTP headers. If nfstream is not installed, <code>_import_streamer</code> raises <code>CaptureUnavailable</code> with installation advice.</p>
+
+<h2>The FlowRecord (<code>schema.py</code>)</h2>
+<p><code>flow_to_record</code> copies attributes of an nfstream flow into the agreed JSON format:</p>
+<table class="compact">
+<thead><tr><th>FlowRecord key</th><th>nfstream attribute</th><th>Required</th></tr></thead>
+<tbody>
+<tr><td><code>flow_start_ms</code>, <code>flow_end_ms</code></td><td><code>bidirectional_first_seen_ms</code>, <code>..._last_seen_ms</code></td><td>yes</td></tr>
+<tr><td><code>src_ip</code>, <code>src_port</code>, <code>dst_ip</code>, <code>dst_port</code>, <code>protocol</code></td><td>same names</td><td>yes</td></tr>
+<tr><td><code>bidirectional_packets</code>, <code>bidirectional_bytes</code></td><td>same names</td><td>yes</td></tr>
+<tr><td><code>src2dst_packets/bytes</code>, <code>dst2src_packets/bytes</code></td><td>same names (per direction)</td><td>no</td></tr>
+<tr><td><code>duration_ms</code></td><td><code>bidirectional_duration_ms</code></td><td>no</td></tr>
+<tr><td><code>ip_version</code>, <code>src_mac</code></td><td>same names</td><td>no</td></tr>
+<tr><td><code>application_name</code>, <code>requested_server_name</code></td><td>same names (from nDPI)</td><td>no</td></tr>
+<tr><td><code>features</code> (dictionary)</td><td>48 statistics: for each direction (bidirectional, src2dst, dst2src) the min/mean/stddev/max of packet size (<code>_ps</code>) and of packet inter-arrival time in ms (<code>_piat_ms</code>), plus the count of packets with each TCP flag (syn, cwr, ece, urg, ack, psh, rst, fin)</td><td>no</td></tr>
+</tbody>
+</table>
+<p>Two small helpers make the conversion safe: <code>_num</code> accepts only finite numbers (rejecting booleans, NaN "not a number" and infinity) and <code>_to_int</code> converts to whole numbers. Missing or empty optional values are omitted rather than sent as null. If any required field is missing (for example non-IP traffic), the function returns <code>None</code> and the flow is skipped. Here is a complete example of what travels over the network:</p>
+<pre>{"flow_start_ms": 1733800000000, "flow_end_ms": 1733800001234,
+ "src_ip": "192.168.1.10", "src_port": 51544, "dst_ip": "93.184.216.34", "dst_port": 443,
+ "protocol": 6, "ip_version": 4, "src_mac": "aa:bb:cc:dd:ee:ff",
+ "bidirectional_packets": 12, "bidirectional_bytes": 4200,
+ "src2dst_packets": 6, "src2dst_bytes": 900, "dst2src_packets": 6, "dst2src_bytes": 3300,
+ "duration_ms": 1234, "application_name": "TLS.Google", "requested_server_name": "example.com",
+ "features": {"bidirectional_mean_ps": 350.0, "src2dst_max_piat_ms": 410, "bidirectional_syn_packets": 2, ...}}</pre>
+
+<h2>The disk buffer (<code>buffer.py</code>)</h2>
+<p><code>FlowBuffer</code> is a queue stored in an SQLite database file (SQLite is a small database engine contained in a single file). It has one table, <code>flows(id INTEGER PRIMARY KEY AUTOINCREMENT, record TEXT)</code>, where <code>record</code> is the compact JSON of one FlowRecord and the increasing id gives the order.</p>
+<ul>
+<li><b>WAL mode</b> (<code>PRAGMA journal_mode=WAL</code>, "write-ahead log"): new data is first appended to a separate log file and merged later. Readers and the writer do not block each other, and after a crash SQLite replays the log, so committed rows survive. <code>synchronous=NORMAL</code> is the usual safe setting for WAL.</li>
+<li><b>Thread safety</b>: the main thread writes and the shipper thread reads and deletes, so every operation takes a lock; the connection is opened with <code>check_same_thread=False</code> to allow that.</li>
+<li><code>put_many</code> inserts in one transaction; <code>peek(n)</code> returns the oldest <i>n</i> rows without removing them; <code>delete(ids)</code> removes them only after a successful upload (500 ids per SQL statement); <code>count()</code> returns an in-memory counter (initialised from <code>SELECT COUNT(*)</code> at start).</li>
+<li><b>Limit</b>: after each insert, <code>_trim_locked</code> deletes the oldest rows beyond <code>max_rows</code> (200,000) and logs "buffer full ... dropped N oldest flow(s)". This protects the disk if the console is unreachable for days; the oldest data is sacrificed first.</li>
+</ul>
+<div class="callout plain"><span class="label">In plain words</span><p>Flows are written to disk before any upload is tried, and erased only after the console confirmed it received them. If the network, the console or the computer fails in between, the flows are still there next time.</p></div>
+
+<h2>Uploading (<code>shipper.py</code>)</h2>
+<p>The <code>Shipper</code> runs in its own thread. Its loop (<code>_run</code>) waits <code>flush_interval_s</code> seconds (or less if <code>notify()</code> signals a full batch, or until a backoff period ends), then calls <code>drain()</code>, which repeats <code>send_batch()</code> until the buffer is empty or something fails. Errors inside the loop are logged and turned into a backoff; the thread never dies.</p>
+<p><code>send_batch()</code> takes the oldest <code>batch_size</code> flows, POSTs <code>{"flows": [...]}</code> to <code>/api/v1/ingest/batch</code> with <code>Authorization: Bearer ctk_…</code> and a 15-second timeout, then reacts to the answer:</p>
+<table class="compact">
+<thead><tr><th>Console answer</th><th>Outcome</th><th>What the agent does</th></tr></thead>
+<tbody>
+<tr><td>2xx (202 Accepted)</td><td><code>OK</code></td><td>delete the batch from the buffer, reset the backoff</td></tr>
+<tr><td>422 (invalid data)</td><td><code>DROPPED</code></td><td>delete the batch and log an error: a "poison" batch that would be rejected forever must not block everything behind it</td></tr>
+<tr><td>401 or 403 (key rejected, e.g. revoked)</td><td><code>AUTH</code></td><td>keep the data, wait 300 s, log "agent key rejected (revoked?)"</td></tr>
+<tr><td>429, 5xx, timeout, network error</td><td><code>RETRY</code></td><td>keep the data, exponential backoff</td></tr>
+</tbody>
+</table>
+<p><b>Exponential backoff with jitter</b> (<code>_schedule_backoff</code>): the base delay starts at 1 s and doubles after each consecutive failure up to 300 s; the actual delay is the base multiplied by a random factor between 0.5 and 1.5 (still capped at 300 s).</p>
+<div class="callout example"><span class="label">Example</span><p>The console is down. Failures 1 to 6 wait about 1, 2, 4, 8, 16, 32 s (each ±50%), then 64, 128, 256, and from then on 300 s at most. When the console returns, the first successful upload resets the delay to 0. The random factor ("jitter") prevents thousands of agents from retrying at exactly the same instant after an outage.</p></div>
+<p><code>stop()</code> sets the stop flag, wakes and joins the thread (up to 20 s), then, unless in backoff, tries up to 5 more batches; whatever remains is logged as "remain buffered for the next run".</p>
+
+<h2>Heartbeat and IP discovery (<code>heartbeat.py</code>, <code>netinfo.py</code>)</h2>
+<p>The <code>Heartbeat</code> thread sends <code>POST /api/v1/agents/heartbeat</code> immediately at start and then every 600 s (10 minutes), with the host name, OS string, agent version and the device's IP addresses. <code>send_heartbeat</code> never raises: network errors and HTTP errors are logged as warnings, and a 404 (an older console without this endpoint) is ignored quietly. The dashboard uses these IP addresses to replace raw numbers by device names (section 6.4).</p>
+<p><code>local_ips()</code> tries three sources in order and uses the first that yields addresses: <code>ip -j addr show</code> (Linux, JSON output, parsed by <code>parse_ip_json</code>), then <code>ifconfig</code> (macOS/BSD, parsed with a regular expression by <code>parse_ifconfig</code>), then sockets (<code>_from_sockets</code>: the address the operating system would use to reach 1.1.1.1, found by "connecting" a UDP socket, which sends no packet, plus the addresses of the host name). <code>filter_ips</code> removes loopback (127.0.0.1, ::1), link-local (169.254.x.x, fe80::), multicast and unspecified addresses, converts IPv4-mapped IPv6 addresses back to IPv4, removes duplicates, puts IPv4 first and keeps at most 32 (the console's limit).</p>
+
+<h2>The synthetic flow generator (<code>synthetic.py</code>)</h2>
+<p>For development, continuous integration and demos, <code>cybertron-agent run --synthetic</code> produces realistic fake flows without root rights or nfstream. <code>generate(rate=20)</code> yields about 20 flows per second. <code>benign_flow</code> draws one benign flow from hosts 192.168.1.10 to .60: 45% DNS queries (UDP 53 to 192.168.1.1, 1.1.1.1 or 8.8.8.8), 47% HTTPS sessions to seven well-known sites with realistic packet counts and flags, 5% plain HTTP, 3% NTP. Five seconds after start and then every 60 seconds, <code>scan_burst</code> adds a vertical port scan: one source (192.168.1.200 to .250) sends 30 tiny flows to 30 different ports of one target (common ports such as 22, 80, 445, 3389 first). Since 30 is more than the console's threshold of 20 ports, the scan heuristic raises a port-scan alert within seconds, which is exactly what the end-to-end test checks (section 8.2). With <code>--seed</code> the output is reproducible.</p>
+
+<h2>The self-traffic filter</h2>
+<p>The agent's own uploads to the console are network traffic too. If they were captured and uploaded, each upload would create new flows to upload, forever. <code>_console_endpoints</code> resolves the console's host name to its IP addresses once at start and builds the set of (IP, port) pairs (port 443 for https, 80 for http, unless the URL says otherwise). <code>_is_console_traffic</code> drops any flow whose destination or source is one of these pairs; the count appears as <code>skipped_self</code> in the final log line. If the name cannot be resolved, a warning is logged and nothing is filtered.</p>
+
+<h2>Installation script (<code>install.sh</code>) step by step</h2>
+<p>The dashboard shows a personal command such as:</p>
+<pre>curl -fsSL https://console.example.com/install.sh | sudo bash -s -- --console https://console.example.com --token cte_…</pre>
+<p><code>curl</code> downloads the script from the console, <code>sudo bash</code> runs it as administrator, and everything after <code>--</code> is passed to the script. The whole script is wrapped in a <code>main</code> function called on the last line, so that a download cut off in the middle cannot run half a script. It runs with <code>set -euo pipefail</code> (stop at the first error).</p>
+<ol class="steps">
+<li><b>Arguments</b> (<code>parse_args</code>): <code>--console</code>, <code>--token</code>, <code>--name</code>, <code>--interface</code>, <code>--insecure</code>, <code>--docker</code>, <code>--uninstall</code>.</li>
+<li><b>Root check</b> (<code>require_root</code>), then uninstall if requested, then a URL sanity check.</li>
+<li><b>Mode</b> (<code>resolve_mode</code>): with a token, "enroll" (and a warning if the token does not start with <code>cte_</code>); without a token but with an existing <code>/etc/cybertron/agent.json</code>, "upgrade": the console URL and the TLS setting are read back from the file (with <code>sed</code>, so neither Python nor jq is needed); otherwise an error.</li>
+<li><b>Operating system</b> (<code>detect_os</code>): Linux only. It reads <code>/etc/os-release</code> in a sub-shell (sourcing it directly would overwrite the script's own <code>NAME</code> variable, a bug that was fixed): Ubuntu, Debian and Raspberry Pi OS use apt; Fedora, RHEL, Rocky, AlmaLinux, CentOS and Amazon Linux use dnf on a best-effort basis; anything else stops (suggesting <code>--docker</code>). Non-64-bit architectures get a warning (no prebuilt nfstream package).</li>
+<li><b>System packages</b> (<code>install_packages</code>): <code>curl ca-certificates tar libpcap0.8</code> (apt) or <code>libpcap</code> (dnf).</li>
+<li><b>Agent source</b> (<code>fetch_source</code>): downloads <code>&lt;console&gt;/downloads/cybertron-agent.tar.gz</code> (with 3 retries; <code>-k</code> with <code>--insecure</code>), checks that it contains <code>agent/pyproject.toml</code> and replaces <code>/opt/cybertron/src/agent</code>. Installs therefore do not depend on GitHub: the console serves its own agent.</li>
+<li><b>uv</b> (<code>install_uv</code>): installs the <code>uv</code> Python package manager into <code>/opt/cybertron/bin</code> (once).</li>
+<li><b>Python environment</b> (<code>install_venv</code>): uv downloads its own CPython 3.12 into <code>/opt/cybertron/python</code> (independent of the system Python), creates the virtual environment <code>/opt/cybertron/venv</code> and installs the agent with the <code>capture</code> extra (forcing reinstallation of the agent itself on upgrades), then makes <code>/opt/cybertron</code> world-readable.</li>
+<li><b>User and folders</b> (<code>create_user_and_dirs</code>): creates the system user <code>cybertron</code> with no login shell and no home folder; <code>/etc/cybertron</code> owned by root, group cybertron, mode 0750; <code>/var/lib/cybertron</code> owned by cybertron, mode 0750.</li>
+<li><b>Enrolment</b> (enroll mode only): runs <code>cybertron-agent enroll ... --config /etc/cybertron/agent.json</code> as root.</li>
+<li><b>Lock the key</b> (<code>secure_config</code>): <code>agent.json</code> becomes root:cybertron, mode 0640: the service can read it but not change it; other users cannot read it.</li>
+<li><b>Service</b>: copies <code>cybertron-agent.service</code> to <code>/etc/systemd/system/</code>, reloads systemd, enables the service at boot, restarts it, waits 3 s, reports whether it is active and runs <code>cybertron-agent status</code>.</li>
+</ol>
+
+<h2>The systemd service, line by line</h2>
+<p><b>systemd</b> is the program that starts and supervises services on modern Linux. <code>agent/cybertron-agent.service</code> tells it how to run the agent:</p>
+<table class="compact">
+<thead><tr><th style="width:38%">Line</th><th>Effect</th></tr></thead>
+<tbody>
+<tr><td><code>After=/Wants=network-online.target</code></td><td>start once the network is up</td></tr>
+<tr><td><code class="wrap">Type=simple</code>, <code class="wrap">ExecStart=/opt/cybertron/venv/bin/cybertron-agent run --config /etc/cybertron/agent.json</code></td><td>the command to run, in the foreground</td></tr>
+<tr><td><code>User=cybertron</code>, <code>Group=cybertron</code></td><td>run as the unprivileged user, not as root</td></tr>
+<tr><td><code>Restart=always</code>, <code>RestartSec=5</code></td><td>if the agent stops for any reason, start it again after 5 s</td></tr>
+<tr><td><code class="wrap">AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN</code></td><td>Linux "capabilities" are slices of root's power. CAP_NET_RAW allows raw packet capture; CAP_NET_ADMIN allows promiscuous mode. The agent gets exactly these two.</td></tr>
+<tr><td><code>CapabilityBoundingSet=</code> (same two)</td><td>the process can never gain any other capability</td></tr>
+<tr><td><code>NoNewPrivileges=yes</code></td><td>no program started by the agent can gain privileges (e.g. via setuid)</td></tr>
+<tr><td><code>ProtectSystem=strict</code></td><td>the whole file system is read-only for the agent...</td></tr>
+<tr><td><code class="wrap">ReadWritePaths=/var/lib/cybertron</code>, <code class="wrap">ReadOnlyPaths=/etc/cybertron</code></td><td>...except its buffer folder (writable) and its configuration (read-only)</td></tr>
+<tr><td><code>ProtectHome=yes</code>, <code>PrivateTmp=yes</code></td><td>users' home folders are invisible; a private /tmp</td></tr>
+<tr><td><code class="wrap">ProtectKernelTunables/Modules=yes</code>, <code class="wrap">ProtectControlGroups=yes</code></td><td>cannot change kernel settings, load kernel modules or alter resource groups</td></tr>
+<tr><td><code>RestrictSUIDSGID=yes</code>, <code>LockPersonality=yes</code></td><td>cannot create setuid files or change execution personality</td></tr>
+<tr><td><code>Environment=PYTHONUNBUFFERED=1</code></td><td>log lines appear immediately in the journal (<code>journalctl -u cybertron-agent</code>)</td></tr>
+<tr><td><code>TimeoutStopSec=30</code>, <code>KillSignal=SIGTERM</code></td><td>on stop, send SIGTERM and allow 30 s for the final flush</td></tr>
+<tr><td><code>WantedBy=multi-user.target</code></td><td>start at every boot</td></tr>
+</tbody>
+</table>
+
+<h2>Docker mode, upgrade and uninstall</h2>
+<p><b>Docker mode</b> (<code>install.sh --docker</code>) is for Linux systems where the native install does not fit. It downloads the same source, builds the image from <code>agent/Dockerfile</code> (Python 3.12 slim + libpcap; entry point <code>cybertron-agent</code>), enrols with a one-off container, then runs <code>cybertron-agent</code> as a container with <code>--network host</code> (so it sees the host's real network cards), <code>--cap-add NET_RAW --cap-add NET_ADMIN</code> (only these two, never <code>--privileged</code>), <code>--restart unless-stopped</code>, and the two folders mounted as volumes. Inside the container the process runs as root, because capture needs raw sockets; the container isolation and the two capabilities are the limits.</p>
+<p><b>Upgrade</b>: running the install command again without <code>--token</code> keeps the enrolment, downloads the new agent code from the console, reinstalls it and restarts the service. <code>--name</code> and <code>--interface</code> are ignored on upgrade (re-enrol with a new token to change them).</p>
+<p><b>Uninstall</b> (<code>--uninstall</code>): stops and disables the service, deletes the unit, removes the container and image if Docker is present, deletes <code>/opt/cybertron</code>, <code>/etc/cybertron</code>, <code>/var/lib/cybertron</code> and the <code>cybertron</code> user, and reminds the user to revoke the device in the dashboard (which invalidates the key on the console side).</p>
+
+<h2>Crashes, restarts and reboots</h2>
+<p>Three mechanisms together make the agent robust:</p>
+<ol>
+<li>systemd restarts the process 5 s after any exit (<code>Restart=always</code>) and starts it at boot;</li>
+<li>flows are on disk (SQLite WAL) before any upload attempt and are deleted only after a 2xx answer;</li>
+<li>at start, <code>run</code> starts the shipper before nfstream warms up, so the backlog is sent first.</li>
+</ol>
+<div class="callout example"><span class="label">Evidence from a development test</span><p>During development the agent (then version 0.1.0) was run in synthetic mode against a console address where nothing was listening. The log shows the shipper backing off ("retrying in 1.3s ... 1.4s ... 2.7s ... 9.1s"), and on SIGTERM: "252 flow(s) remain buffered for the next run". The agent was then started against a working console: its first log line reports <code>buffered=252</code>, and at the end "produced=173 shipped=425 dropped=0 buffered=0", i.e. the 252 flows from the first run plus the 173 new ones were all delivered. (Logs kept in the development scratch space, not in the repository.)</p></div>
+<div class="callout warn"><span class="label">What can still be lost or duplicated</span><p>Flows still inside nfstream's memory (not yet exported) when the process is killed are lost. If the agent crashes after the console accepted a batch but before deleting it locally, that batch is sent again (duplicate rows on the console). A reboot test on real hardware is not recorded in the repository; the reasoning above follows from the code and the systemd unit.</p></div>
+
+<h2>The nfstream flow-expiry delay found in the lab</h2>
+<p>While building the attack lab (Part VIII), flows of finished attacks sometimes reached the console very late or never. Investigation (documented in <code>benchmark/README.md</code> and <code>benchmark/lab/scripts/ticker.py</code>) found two properties of nfstream's flow cache:</p>
+<ul>
+<li><b>Expiry is driven by packets.</b> nfstream's clock is the time stamp of the packets it receives. It only checks for idle flows when a new packet arrives. In a silent network, a finished flow is never declared idle and never exported.</li>
+<li><b>The cache is scanned in insertion order.</b> nfstream scans its flows oldest-<i>inserted</i> first and stops at the first one still active (the cache does not move a flow to the end when it is updated). One long-lived connection at the head of the cache therefore blocks every younger flow until its own 120-second active timeout: the lab measured 60 to 90 seconds of export lag.</li>
+</ul>
+<p>The lab works around this with <code>ticker.py</code> on the victim: one tiny UDP broadcast packet per second, each from a new source port to 10.77.255.255. Every tick advances nfstream's clock, and each tick flow itself expires 15 s later instead of becoming a long-lived blocker. On a real home network, background traffic usually advances the clock, but the head-of-cache blocking can happen whenever a long-lived connection is open. The README suggests reporting it to the nfstream maintainers; the measured "export lag" (section 8.4) shows the effect in the lab.</p>
+</section>

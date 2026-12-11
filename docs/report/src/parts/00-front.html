@@ -1,0 +1,36 @@
+<section class="cover">
+  <svg class="rings" viewBox="0 0 200 200" aria-hidden="true">
+    <g fill="none" stroke="#fff" stroke-width="1.2">
+      <circle cx="100" cy="100" r="30"/><circle cx="100" cy="100" r="50"/><circle cx="100" cy="100" r="70"/><circle cx="100" cy="100" r="90"/>
+    </g>
+    <path d="M100 62 72 73v20c0 17 12 31 28 35 16-4 28-18 28-35V73Z" fill="none" stroke="#fff" stroke-width="4" stroke-linejoin="round"/>
+    <path d="m88 96 8 8 16-17" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>
+  <div class="mark">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#fff"/><path d="M16 6.5 9 9.3v5.2c0 4.3 3 7.9 7 8.9 4-1 7-4.6 7-8.9V9.3L16 6.5Z" fill="none" stroke="#0369a1" stroke-width="2" stroke-linejoin="round"/><path d="m12.9 14.9 2.2 2.2 4-4.2" fill="none" stroke="#0369a1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    CyberTron
+  </div>
+  <h1>The complete<br>technical report</h1>
+  <p class="sub">How an adaptive home cyberattack detection system works, explained from zero: every component, every algorithm, every step, and what the measurements really show.</p>
+  <div class="tags"><span>Flow-based detection</span><span>Rules + machine learning + anomaly detection</span><span>Cloud console + endpoint agents</span></div>
+  <div class="meta">
+    <div>Version<b>1.0</b></div>
+    <div>Date<b>10 December 2026</b></div>
+    <div>Context<b>ECE Paris MSc Cybersecurity Management, proposal P2027-4, group G4.4</b></div>
+  </div>
+</section>
+
+<section class="front">
+  <h1 class="plain" style="break-before:auto;padding-top:0">Abstract</h1>
+  <p class="lead">CyberTron watches the network traffic of the computers in a home and tells the people living there, in plain words, when something looks like an attack.</p>
+  <p>A small program, the <b>agent</b>, runs on each protected computer. It never reads what people type, write or watch. Instead it writes down short summaries of every conversation the computer has with another machine on the network: who talked to whom, on which "door" (port), for how long, how many messages went each way and how big they were. Such a summary is called a <b>flow</b>. The agent sends these summaries over an encrypted connection to a central server on the internet, the <b>console</b>.</p>
+  <p>The console checks every flow in three layers. First, <b>rules</b>: lists of known good and known bad addresses, plus simple counting tricks that recognise someone scanning for open doors. Second, a <b>machine-learning model</b> (a "random forest" of 100 decision trees) that learned from 2.8 million labelled examples in a public research dataset what floods, password-guessing, port scans, web attacks and hijacked computers look like. Third, an <b>anomaly detector</b> (an "isolation forest") that learns what is normal for each individual device and points out traffic that does not fit. When a flow is judged suspicious or malicious, the console raises a warning that the owner sees in a web dashboard written for non-technical people. The owner can answer "always warn me about this" or "this is fine", and the system turns that answer into a new rule: this is how CyberTron adapts.</p>
+  <p>On the held-out part of the research dataset, the model recognised 99.8% of attack flows while wrongly flagging 1.05% of normal flows. In a small controlled attack lab with real attack tools, CyberTron raised a warning for 5 of 8 attack scenarios, typically 15 to 22 seconds after the attack started; after one piece of user feedback and one learning period, it caught all 4 attacks of a follow-up test and stopped all false alarms on the lab's normal traffic. On real traffic from a cloud server, learning each device's own normal behaviour cut the anomaly layer's false alarms from 6.6% to 2.4% of unseen flows. The report explains these numbers, how they were produced, and, just as importantly, what they do not prove.</p>
+  <div class="callout note"><span class="label">How this report was checked</span><p>Every behaviour described here was read in the source code. The function index in Appendix E was generated automatically from the code (so that no function is forgotten) and then explained by hand. All 220 automated tests of the console, agent and ML packages were run while writing this report and passed (156 + 46 + 18). Dashboard screenshots were taken from the real dashboard code connected to a simulated server with invented example data, so that no personal data appears.</p></div>
+  <p class="small muted">This report describes the code as it exists in the repository on the date above. Wherever the documentation and the code disagreed, the code was taken as the truth and the difference is noted in the text.</p>
+</section>
+
+<nav class="toc">
+  <h1>Contents</h1>
+  <ol id="toc-list"></ol>
+</nav>

@@ -1,0 +1,386 @@
+<section data-arabic="4">
+<h1 class="part" data-num="IV" id="part-console">The console</h1>
+<p class="part-intro">The console is the brain: a web API that accepts data and serves the dashboard, a queue, a worker that runs the detection engine, and a database. This part explains its configuration, its data model, its security mechanisms, every endpoint, and then the detection engine algorithm by algorithm.</p>
+
+<h2>Configuration</h2>
+<p>All settings live in one class, <code>Settings</code> in <code>console/app/core/config.py</code>, built with the <code>pydantic-settings</code> library: each attribute is read from the environment variable of the same name (upper case), with the default shown when the variable is absent. <code>get_settings()</code> creates the object once and caches it. The full list with defaults is in Appendix C; the most important are:</p>
+<table class="compact">
+<thead><tr><th>Setting</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>ENV</code></td><td><code>dev</code></td><td><code>dev</code> or <code>prod</code>. In <code>prod</code>, start-up fails if <code>SECRET_KEY</code> is the default value or shorter than 32 characters (<code>_check_prod_secret</code>).</td></tr>
+<tr><td><code>DATABASE_URL</code>, <code>REDIS_URL</code></td><td>local defaults</td><td>where Postgres and Redis are (Compose builds them from <code>deploy/.env</code>)</td></tr>
+<tr><td><code>SECRET_KEY</code></td><td>dev placeholder</td><td>key that signs the login tokens (JWT); 64 random hex characters in practice</td></tr>
+<tr><td><code>PUBLIC_URL</code></td><td><code>http://localhost</code></td><td>address users and agents use; written into install commands and invite links; decides the cookie's <code>Secure</code> flag</td></tr>
+<tr><td><code>ALLOW_REGISTRATION</code></td><td><code>true</code></td><td>open sign-up; production installs set it to <code>false</code> (invite-only)</td></tr>
+<tr><td><code>JWT_EXPIRE_MINUTES</code></td><td>720</td><td>session lifetime: 12 hours</td></tr>
+<tr><td><code>ENROLL_TOKEN_TTL_MINUTES</code></td><td>60</td><td>lifetime of a device enrolment token</td></tr>
+<tr><td><code>MODEL_DIR</code></td><td><code>/srv/models</code></td><td>folder with the Tier 2/3 model files</td></tr>
+<tr><td><code>RATE_LIMIT_*</code></td><td>10 / 5 / 900 s / 5 / 20</td><td>login per minute per IP, failed logins per email, failure window, sign-ups per hour, enrolments per hour</td></tr>
+<tr><td><code>FLOW_RETENTION_DAYS</code>, <code>ALERT_RETENTION_DAYS</code></td><td>30, 365</td><td>how long data is kept</td></tr>
+<tr><td><code>BASELINE_*</code></td><td>15 min, 7 days, 500, 24 h, 20,000, 0.01</td><td>per-device baseline schedule and parameters (section 4.13)</td></tr>
+<tr><td><code>FLOW_STREAM</code>, <code>FLOW_STREAM_MAXLEN</code>, <code>CONSUMER_GROUP</code></td><td><code>cybertron:flows</code>, 200,000, <code>scorers</code></td><td>Redis stream settings</td></tr>
+</tbody>
+</table>
+<div class="callout warn"><span class="label">Documentation versus code</span><p><code>docs/CONTRACT.md</code> names three rate-limit variables <code>RATE_LIMIT_LOGIN_PER_MIN</code>, <code>RATE_LIMIT_LOGIN_FAILS</code> and <code>RATE_LIMIT_LOGIN_FAIL_WINDOW_MIN</code>. The code reads <code>RATE_LIMIT_LOGIN_PER_MINUTE</code>, <code>RATE_LIMIT_LOGIN_FAILURES</code> and <code>RATE_LIMIT_LOGIN_FAILURE_WINDOW_S</code> (in seconds). The code names are the ones that work (and the ones used in <code>deploy/.env.example</code> and <code>docker-compose.yml</code>).</p></div>
+
+<h2>Start-up and the request pipeline</h2>
+<p>The API and the worker share one Docker image (<code>console/Dockerfile</code>). Building it has two stages: the first packs the agent's source code into <code>cybertron-agent.tar.gz</code> and copies <code>install.sh</code> into <code>/srv/agent-dist</code> (this is what devices download); the second installs Python 3.12 dependencies (exact versions, <code>console/requirements.txt</code>), the shared <code>cybertron_ml</code> feature package (checking it has exactly 42 features), the application, and runs as an unprivileged user <code>cybertron</code> (uid 10001).</p>
+<p>The container's entry point <code>docker-entrypoint.sh</code>, when started as <code>api</code>, first runs <code>alembic upgrade head</code> (bring the database schema up to date, section 4.4), retrying every 2 s up to 30 times while Postgres starts, then launches <code>uvicorn app.main:app</code> on port 8000 with <code>--proxy-headers --forwarded-allow-ips='*'</code> (trust Caddy's <code>X-Forwarded-For</code>, so the API sees the real client address). Any other command (for example <code>python -m app.worker</code>) is run as given.</p>
+<p><code>create_app()</code> in <code>main.py</code> validates the settings (fail fast), creates the FastAPI application with its documentation at <code>/api/docs</code>, mounts all routers under <code>/api/v1</code>, and adds two download routes outside that prefix: <code>/install.sh</code> and <code>/downloads/cybertron-agent.tar.gz</code>. Its start-up hook loads the ML models once (section 4.16).</p>
+<p>For each request, FastAPI (1) parses and validates the JSON body against a Pydantic schema from <code>schemas.py</code> (wrong types or out-of-range values give 422 automatically), (2) runs the "dependencies" declared by the endpoint: a database session (<code>get_db</code>, always closed afterwards), a Redis client, and an identity check (<code>get_current_user</code> or <code>get_current_agent</code>), then (3) runs the endpoint function and converts its result to JSON with the response schema.</p>
+
+<h2>Database schema</h2>
+<p>PostgreSQL stores everything in eight tables. The models are defined with SQLAlchemy in <code>console/app/models/</code>; identifiers are random UUIDs except for flows, which use a fast 64-bit counter because they are by far the most numerous.</p>
+<figure>
+<svg viewBox="0 0 720 470" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="crow" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 6 11 6 M11 1 4 6 11 11" fill="none" stroke="#475569" stroke-width="1.4"/></marker></defs>
+<g font-size="9.6">
+<g><rect x="270" y="8" width="180" height="78" rx="7" fill="#fff" stroke="#0369a1"/><rect x="270" y="8" width="180" height="18" rx="7" fill="#0369a1"/><text x="360" y="21" text-anchor="middle" fill="#fff" font-weight="700">users</text>
+<text x="278" y="40">id UUID PK</text><text x="278" y="53">email (unique, lower-case)</text><text x="278" y="66">password_hash (Argon2id)</text><text x="278" y="79">created_at</text></g>
+<g><rect x="10" y="120" width="200" height="155" rx="7" fill="#fff" stroke="#0369a1"/><rect x="10" y="120" width="200" height="18" rx="7" fill="#0369a1"/><text x="110" y="133" text-anchor="middle" fill="#fff" font-weight="700">agents</text>
+<text x="18" y="152">id UUID PK</text><text x="18" y="165">user_id FK → users (cascade)</text><text x="18" y="178">name, hostname, os, agent_version</text><text x="18" y="191">ips JSON (from heartbeat)</text><text x="18" y="204">key_hash (sha256, unique)</text><text x="18" y="217">key_prefix ("ctk_" + 8)</text><text x="18" y="230">created_at, last_seen_at</text><text x="18" y="243">revoked_at</text></g>
+<g><rect x="10" y="300" width="200" height="105" rx="7" fill="#fff" stroke="#0369a1"/><rect x="10" y="300" width="200" height="18" rx="7" fill="#0369a1"/><text x="110" y="313" text-anchor="middle" fill="#fff" font-weight="700">device_baselines</text>
+<text x="18" y="332">agent_id PK, FK → agents (cascade)</text><text x="18" y="345">user_id FK → users</text><text x="18" y="358">status learning|active</text><text x="18" y="371">eligible_flows, n_train, threshold</text><text x="18" y="384">model (joblib bytes), feature_version</text><text x="18" y="397">trained_at, version</text></g>
+<g><rect x="260" y="120" width="210" height="220" rx="7" fill="#fff" stroke="#15803d"/><rect x="260" y="120" width="210" height="18" rx="7" fill="#15803d"/><text x="365" y="133" text-anchor="middle" fill="#fff" font-weight="700">flows</text>
+<text x="268" y="152">id BIGINT PK (identity)</text><text x="268" y="165">user_id, agent_id FK (cascade)</text><text x="268" y="178">received_at (indexed)</text><text x="268" y="191">flow_start, flow_end</text><text x="268" y="204">src_ip, src_port, dst_ip, dst_port</text><text x="268" y="217">protocol, ip_version, src_mac</text><text x="268" y="230">packets, bytes (both directions)</text><text x="268" y="243">src2dst_/dst2src_ packets, bytes</text><text x="268" y="256">duration_ms, application, server_name</text><text x="268" y="269">features JSON (48 statistics)</text><text x="268" y="282">verdict, confidence, reason, tier</text><text x="268" y="300" fill="#475569">indexes: (user_id, flow_start),</text><text x="268" y="313" fill="#475569">(agent_id, flow_start), received_at</text></g>
+<g><rect x="510" y="120" width="200" height="190" rx="7" fill="#fff" stroke="#b91c1c"/><rect x="510" y="120" width="200" height="18" rx="7" fill="#b91c1c"/><text x="610" y="133" text-anchor="middle" fill="#fff" font-weight="700">alerts</text>
+<text x="518" y="152">id UUID PK</text><text x="518" y="165">user_id, agent_id FK (cascade)</text><text x="518" y="178">flow_id FK → flows (SET NULL)</text><text x="518" y="191">created_at, updated_at</text><text x="518" y="204">severity high|medium|low</text><text x="518" y="217">verdict, confidence, tier</text><text x="518" y="230">kind (port_scan, dos, ...)</text><text x="518" y="243">reason (≤ 512 chars)</text><text x="518" y="256">src_ip, dst_ip, dst_port</text><text x="518" y="269">status open|acknowledged|</text><text x="518" y="282">  resolved|false_positive</text></g>
+<g><rect x="510" y="330" width="200" height="130" rx="7" fill="#fff" stroke="#6d28d9"/><rect x="510" y="330" width="200" height="18" rx="7" fill="#6d28d9"/><text x="610" y="343" text-anchor="middle" fill="#fff" font-weight="700">rules</text>
+<text x="518" y="362">id UUID PK</text><text x="518" y="375">user_id FK (NULL = global)</text><text x="518" y="388">agent_id FK (NULL = all devices)</text><text x="518" y="401">action allow|deny</text><text x="518" y="414">field dst_ip|src_ip|dst_port|server_name</text><text x="518" y="427">value, reason</text><text x="518" y="440">source manual|promoted, enabled</text><text x="518" y="453">created_at</text></g>
+<g><rect x="490" y="8" width="220" height="92" rx="7" fill="#fff" stroke="#b45309"/><rect x="490" y="8" width="220" height="18" rx="7" fill="#b45309"/><text x="600" y="21" text-anchor="middle" fill="#fff" font-weight="700">enrollment_tokens · invites</text>
+<text x="498" y="40">id, user_id FK (cascade)</text><text x="498" y="53">token_hash / code_hash (sha256, unique)</text><text x="498" y="66">created_at, expires_at, used_at</text><text x="498" y="79">agent_id (tokens) · used_by_user_id</text><text x="498" y="92">(invites, SET NULL)</text></g>
+<g><rect x="260" y="360" width="210" height="100" rx="7" fill="#f8fafc" stroke="#cbd5e1"/><text x="270" y="380" font-weight="700">Reading the diagram</text><text x="270" y="397">FK = foreign key (points to a row of</text><text x="270" y="410">another table). "cascade": deleting the</text><text x="270" y="423">parent deletes these rows. "SET NULL":</text><text x="270" y="436">the link is cleared instead.</text><text x="270" y="451">Crow's foot = "many" side.</text></g>
+</g>
+<g stroke="#475569" stroke-width="1.3" fill="none">
+<path d="M300 86 L150 118" marker-end="url(#crow)"/>
+<path d="M360 86 L360 118" marker-end="url(#crow)"/>
+<path d="M420 86 Q520 100 560 118" marker-end="url(#crow)"/>
+<path d="M450 40 L488 40" marker-end="url(#crow)"/>
+<path d="M210 200 L258 200" marker-end="url(#crow)"/>
+<path d="M110 275 L110 298" marker-end="url(#crow)"/>
+<path d="M470 230 L508 230" marker-end="url(#crow)"/>
+</g>
+</svg>
+<figcaption><b>Figure 12.</b> Entity-relationship diagram. Every table except <code>users</code> is scoped by <code>user_id</code>; global rules are the only rows with no owner.</figcaption>
+</figure>
+<p>Column details worth knowing:</p>
+<ul>
+<li><b>users</b>: the email is unique and stored lower-case (the API lower-cases and trims it); the password is never stored, only its Argon2id hash.</li>
+<li><b>agents</b>: the API key is never stored, only <code>key_hash</code> (SHA-256) and the first 12 characters <code>key_prefix</code> (<code>ctk_</code> + 8), which the dashboard shows as "Device key" so a user can tell keys apart. <code>revoked_at</code> set = key disabled; the row is kept so history remains.</li>
+<li><b>flows</b>: everything the agent sent, plus the verdict. The full FlowRecord numbers (directional counts and the <code>features</code> dictionary) are kept so the per-device baseline can later rebuild the exact feature vector (<code>flow_row_to_record</code>, section 4.13). Indexes on (user, start time) and (agent, start time) make "latest flows" fast; the index on <code>received_at</code> makes retention deletes fast.</li>
+<li><b>alerts</b>: a copy of the essentials (addresses, port, reason) so the alert stays meaningful after its flow is deleted by retention (<code>flow_id</code> then becomes NULL). Indexes: (user, created_at), (user, status), agent, flow.</li>
+<li><b>rules</b>: <code>user_id</code> NULL = global rule for every tenant (read-only for users; created by <code>app.seed</code>); <code>agent_id</code> NULL = all of the owner's devices.</li>
+<li><b>device_baselines</b>: one row per agent; the trained model is stored as compressed bytes inside the database (marked "deferred", so it is only read when needed).</li>
+</ul>
+
+<h2>Migrations 0001 to 0004</h2>
+<p>A <b>migration</b> is a script that changes the database structure from one version to the next, so existing data is kept when the code evolves. CyberTron uses <b>Alembic</b>; the API applies all pending migrations at every start. Each migration also has a <code>downgrade()</code> that undoes it; tests run upgrade and downgrade on SQLite and check that the result matches the models exactly (<code>test_alembic_upgrade_head_matches_models</code>).</p>
+<table class="compact">
+<thead><tr><th>Revision</th><th>Phase</th><th>Changes</th></tr></thead>
+<tbody>
+<tr><td><code>0001_initial</code></td><td>1a</td><td>tables users, agents, enrollment_tokens, flows, alerts, rules with their indexes</td></tr>
+<tr><td><code>0002_ux_scoping</code></td><td>1c-a</td><td><code>alerts.kind</code>, <code>agents.ips</code>, <code>rules.agent_id</code> (foreign key with cascade, index). Uses Alembic's "batch" mode so it also works on SQLite, which cannot add a constraint to an existing table.</td></tr>
+<tr><td><code>0003_security</code></td><td>1c-b</td><td>table invites; index on <code>flows.received_at</code> (retention) and on <code>alerts.flow_id</code> (without it, every deleted flow would scan the alerts table to clear its link)</td></tr>
+<tr><td><code>0004_device_baselines</code></td><td>1c-c</td><td>table device_baselines</td></tr>
+</tbody>
+</table>
+
+<h2>Security in depth</h2>
+<h3>Passwords: Argon2id</h3>
+<p>A <b>hash function</b> turns a password into a fixed-length fingerprint from which the password cannot be computed back. Password hashes must also be slow and memory-hungry so that an attacker who steals the database cannot try billions of guesses per second. <code>hash_password</code> uses <b>Argon2id</b>, the winner of the Password Hashing Competition, through <code>argon2-cffi</code>'s <code>PasswordHasher</code> with its default parameters; each hash includes a random <b>salt</b>, so two users with the same password get different hashes. <code>verify_password</code> treats any error as "wrong password". At sign-up the password must have at least 8 characters.</p>
+<p>When someone tries to log in with an unknown email, <code>login</code> still verifies the password against a dummy hash computed at start-up. Both cases take the same time, so an attacker cannot discover which emails have accounts by measuring response times.</p>
+<h3>Sessions: JWT in an HttpOnly cookie</h3>
+<p>After a successful login, <code>create_access_token</code> creates a <b>JSON Web Token</b> (JWT): a small signed document containing the user id (<code>sub</code>), a type marker (<code>typ: "user"</code>), the issue time and the expiry (12 hours). It is signed with HMAC-SHA256 (<code>HS256</code>) using <code>SECRET_KEY</code>; anyone can read it, but nobody without the key can create or modify one. <code>decode_access_token</code> checks the signature, requires <code>sub</code> and <code>exp</code>, refuses expired tokens and tokens whose type is not "user".</p>
+<p>The token is delivered in two ways. The JSON answer contains it (useful for scripts and tests, which send <code>Authorization: Bearer &lt;jwt&gt;</code>). The browser receives it as a <b>cookie</b> named <code>ct_session</code> with these attributes:</p>
+<ul>
+<li><code>HttpOnly</code>: JavaScript cannot read the cookie, so even a malicious script injected into the page could not steal the session. The dashboard never stores the token anywhere (no "local storage").</li>
+<li><code>SameSite=Strict</code>: the browser sends the cookie only for requests that start from the console's own pages, never from links or forms on other sites.</li>
+<li><code>Secure</code> (when <code>PUBLIC_URL</code> is https): only sent over HTTPS.</li>
+<li><code>Path=/</code>, <code>Max-Age</code> = 43,200 s (12 h). <code>POST /auth/logout</code> deletes it.</li>
+</ul>
+<h3>CSRF protection</h3>
+<p><b>Cross-site request forgery</b> (CSRF) is when another website makes your browser send a request to a site where you are signed in, riding on your cookie. Besides SameSite, <code>get_current_user</code> requires that every cookie-authenticated request that changes something (POST, PUT, PATCH, DELETE) carries the header <code>X-CyberTron-CSRF: 1</code>; otherwise it answers 403 <code>csrf</code>. Browsers do not let a foreign page add custom headers to a cross-site request unless the target site allows it through CORS, and the API sends no CORS permissions at all. The dashboard's <code>request()</code> adds the header to every call. Requests with a Bearer token are exempt, because browsers never attach those automatically.</p>
+<h3>Registration and invites</h3>
+<p><code>_registration_open</code> decides whether anyone may sign up: yes if <code>ALLOW_REGISTRATION</code> is true, or if there is no user at all (so the very first account of a fresh install can always be created). Otherwise, sign-up needs an <b>invite code</b> (<code>cti_</code> + 16 random bytes, URL-safe). A signed-in user creates one from the account menu; it is stored hashed, valid 7 days and single-use, and its link <code>{PUBLIC_URL}/#/register?invite=cti_…</code> opens the sign-up form pre-filled. <code>register</code> creates the user and claims the invite in the <i>same</i> transaction with one conditional update ("set used_at where the hash matches, used_at is empty and expires_at is in the future"); only if exactly one row changed does it commit. If anything fails (for example the email already exists), the whole transaction rolls back and the invite stays usable (tested by <code>test_duplicate_email_does_not_consume_invite</code>). <code>GET /auth/registration</code> tells the form whether to show the invite field.</p>
+<h3>Rate limiting with fixed windows</h3>
+<p>Rate limits stop password guessing and abuse. <code>core/ratelimit.py</code> counts requests in Redis using <b>fixed time windows</b>: time is cut into consecutive windows of <i>W</i> seconds; window number = floor(now / <i>W</i>). For each (limit name, identity, window) there is one Redis counter, key <code>rl:&lt;name&gt;:&lt;sha256(identity)[:32]&gt;:&lt;window&gt;</code>; the identity (an IP address or an email) is hashed so Redis never stores personal data. Each counted request does <code>INCR</code> and sets the key to expire after <i>W</i>+1 s.</p>
+<table class="compact">
+<thead><tr><th>Endpoint</th><th>Limit (default)</th><th>Identity</th><th>Function</th></tr></thead>
+<tbody>
+<tr><td><code>POST /auth/login</code></td><td>10 per 60 s</td><td>client IP</td><td><code>hit</code></td></tr>
+<tr><td><code>POST /auth/login</code></td><td>5 failures per 900 s</td><td>email</td><td><code>check</code> before, <code>record</code> on failure, <code>reset</code> on success</td></tr>
+<tr><td><code>POST /auth/register</code></td><td>5 per 3,600 s (dev: 50)</td><td>client IP</td><td><code>hit</code></td></tr>
+<tr><td><code>POST /agents/enroll</code></td><td>20 per 3,600 s</td><td>client IP</td><td><code>hit</code></td></tr>
+</tbody>
+</table>
+<p>The client IP is the left-most address in <code>X-Forwarded-For</code>, which Caddy sets (<code>client_ip</code>). When the limit is exceeded the API answers <b>429</b> <code>rate_limited</code> with a <code>Retry-After</code> header equal to the seconds left in the current window. If Redis is unavailable the limiter <b>fails open</b>: it logs a warning and lets the request through, so an outage never locks everybody out.</p>
+<div class="callout example"><span class="label">Example</span><p>At time 1,000,030 s, the login window number is floor(1,000,030 / 60) = 16,667 (from 1,000,020 to 1,000,079). The 11th login attempt from the same IP in that window gets 429 with <code>Retry-After: 50</code> (= 16,668 × 60 − 1,000,030). For the email limit, <code>check</code> blocks as soon as 5 failures are recorded, so the 6th attempt is refused even with the right password until the 15-minute window ends; a successful login deletes the counter. Fixed windows are simple and cheap; their known weakness is that a burst straddling a window boundary can briefly get up to twice the limit.</p></div>
+<h3>Enrolment tokens and agent keys</h3>
+<p>Both are random secrets from <code>new_secret</code>: a prefix (<code>cte_</code> for enrolment tokens, <code>ctk_</code> for agent keys) plus 32 random bytes encoded URL-safe (43 characters), which is far beyond guessing. The database stores only <code>hash_secret(secret)</code>, the SHA-256 fingerprint in hex. A fast hash is enough here (unlike passwords) because the secrets are long and random: there is nothing to guess. To authenticate an agent, <code>get_current_agent</code> requires the <code>ctk_</code> prefix, hashes the presented key and looks the hash up; unknown or revoked keys get 401.</p>
+<p>Enrolment (<code>POST /agents/enroll</code>) claims the token with a single conditional database update ("set used_at = now where hash matches and used_at is empty and expires_at is in the future"). Two simultaneous requests with the same token cannot both succeed, because only one of them can change the row. The new key is returned once and never again.</p>
+<h3>Tenant isolation</h3>
+<p>Every user-facing query includes <code>WHERE user_id = &lt;caller&gt;</code>: listing agents, flows, alerts, rules, stats; and every action on one object (revoke an agent, patch an alert, edit a rule, promote an alert) first loads the object with both its id <i>and</i> the caller's user id, answering <b>404</b> (not 403) otherwise, so a user cannot even learn that another user's id exists. Creating a device-scoped rule checks that the agent belongs to the caller (<code>_own_agent_id</code>). On the ingest side, the agent's own key determines the user; the worker re-checks that the agent in each stream message belongs to that user before storing anything. The detection engine's rule cache is keyed by user, and device-scoped rules are filtered per flow, so a rule can never leak to another device or tenant (tested by <code>test_device_rule_does_not_leak_to_other_agent</code> and <code>test_tenant_isolation</code>).</p>
+<h3>Account deletion</h3>
+<p><code>DELETE /auth/me</code> (GDPR "right to erasure") requires the password again in the body; a wrong password gives 403 <code>invalid_password</code> (not 401, so the dashboard does not think the session expired). It then deletes the user's alerts, flows, rules, enrolment tokens, invites, agents and the user, clears <code>used_by_user_id</code> on invites they used, and clears the cookie. The deletes are written out explicitly in dependency order even though Postgres would cascade, so that the same code also works on SQLite in tests.</p>
+<h3>HTTP security headers (Caddy)</h3>
+<table class="compact">
+<thead><tr><th>Header</th><th>Effect</th></tr></thead>
+<tbody>
+<tr><td style="width:45%"><code class="wrap">Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'</code></td><td>the browser may load scripts, fonts, images and API calls only from the console itself; no other site may embed the dashboard in a frame; forms may only post to the console. Inline styles are allowed, inline scripts are not.</td></tr>
+<tr><td><code class="wrap">Strict-Transport-Security: max-age=31536000</code> (HTTPS only)</td><td>browsers use only HTTPS for this site for one year</td></tr>
+<tr><td><code>X-Content-Type-Options: nosniff</code></td><td>browsers must not guess file types</td></tr>
+<tr><td><code>X-Frame-Options: DENY</code></td><td>older way of forbidding frames</td></tr>
+<tr><td><code>Referrer-Policy: no-referrer</code></td><td>the console's URLs (which may contain an invite code) are never sent to other sites</td></tr>
+<tr><td><code class="wrap">Permissions-Policy: camera=(), microphone=(), geolocation=()</code></td><td>the page can never ask for camera, microphone or location</td></tr>
+<tr><td><code>-Server</code></td><td>removes the header announcing the server software</td></tr>
+</tbody>
+</table>
+
+<h2>The API, endpoint by endpoint</h2>
+<p>All endpoints are under <code>/api/v1</code> and speak JSON. "User" means a JWT (Bearer or cookie, with the CSRF header for changes); "agent" means a <code>ctk_</code> key. Every user endpoint is tenant-scoped. A compact reference table is in Appendix B.</p>
+<h3>Health and accounts</h3>
+<dl class="defs">
+<dt><code>GET /health</code> (none)</dt><dd>Runs <code>SELECT 1</code> on Postgres and <code>PING</code> on Redis. 200 <code>{"status":"ok","db":true,"redis":true}</code>, or 503 <code>"degraded"</code> with the failing part false. Used by Docker's health check, the bootstrap script and <code>cybertron-agent status</code>.</dd>
+<dt><code>GET /auth/registration</code> (none)</dt><dd><code>{"open": bool}</code>.</dd>
+<dt><code>POST /auth/register</code> (none)</dt><dd>Body <code>{email, password (≥ 8), invite_code?}</code>. 201 <code>{id, email, created_at}</code>. Errors: 403 <code>invite_required</code>, 409 email taken, 422 invalid, 429 rate limit.</dd>
+<dt><code>POST /auth/login</code> (none)</dt><dd>Body <code>{email, password}</code>. 200 <code>{access_token, token_type: "bearer"}</code> + <code>ct_session</code> cookie. Errors: 401, 429.</dd>
+<dt><code>POST /auth/logout</code></dt><dd>204, cookie cleared (no authentication needed).</dd>
+<dt><code>GET /auth/me</code> (user)</dt><dd><code>{id, email, created_at}</code>; the dashboard calls it at start to know whether the cookie is still valid.</dd>
+<dt><code>DELETE /auth/me</code> (user)</dt><dd>Body <code>{password}</code>. 204, or 403 <code>invalid_password</code>.</dd>
+<dt><code>POST /auth/invites</code>, <code>GET /auth/invites</code> (user)</dt><dd>Create an invite (201 <code>{code, expires_at, invite_url}</code>) / list own pending invites (<code>[{id, expires_at, created_at}]</code>, never the codes).</dd>
+</dl>
+<h3>Devices</h3>
+<dl class="defs">
+<dt><code>POST /agents/enrollment-tokens</code> (user)</dt><dd>201 <code>{token, expires_at, install_command}</code>, where the command is <code>curl -fsSL {PUBLIC_URL}/install.sh | sudo bash -s -- --console {PUBLIC_URL} --token {token}</code>.</dd>
+<dt><code>POST /agents/enroll</code> (token in body)</dt><dd>Body <code>{token, name, hostname?, os?, agent_version?}</code>. 201 <code>{agent_id, api_key, ingest_url}</code>. 401 for an invalid, used or expired token; 429.</dd>
+<dt><code>POST /agents/heartbeat</code> (agent)</dt><dd>Body <code>{hostname?, os?, agent_version?, ips: [≤ 32 valid IPs]}</code>. Saves the IPs (validated, normalised, de-duplicated), the given details and <code>last_seen_at</code>. 200 <code>{"ok": true}</code>.</dd>
+<dt><code>GET /agents</code> (user)</dt><dd>Newest first: <code>{id, name, hostname, os, agent_version, key_prefix, created_at, last_seen_at, revoked_at, online, ips, baseline}</code>. <code>online</code> = not revoked and seen in the last 120 s. <code>baseline</code> = <code>{status, eligible_flows, min_flows, progress, trained_at, version}</code>.</dd>
+<dt><code>DELETE /agents/{id}</code> (user)</dt><dd>Revokes: sets <code>revoked_at</code>; the key stops working at once. 204; 404 for unknown or foreign ids.</dd>
+</dl>
+<h3>Ingest</h3>
+<dl class="defs">
+<dt><code>POST /ingest</code> and <code>POST /ingest/batch</code> (agent)</dt><dd>One FlowRecord, or <code>{"flows": [1..2000 FlowRecords]}</code>. Each record is validated (ports 0-65535, protocol 0-255, non-negative counts, IP strings ≤ 45 chars; unknown fields ignored). 202 <code>{accepted: n}</code>; 401 bad key; 422 invalid; 503 when Redis is down ("retry later").</dd>
+</dl>
+<h3>Reading data</h3>
+<dl class="defs">
+<dt><code>GET /flows?limit=100&amp;agent_id=</code> (user)</dt><dd>Newest first, limit 1-500. Fields include <code>verdict, confidence, reason, tier</code>.</dd>
+<dt><code>GET /alerts?status=&amp;limit=100</code> (user)</dt><dd>Newest first, optional status filter, limit 1-500; fields include <code>severity, verdict, confidence, tier, kind, reason, src_ip, dst_ip, dst_port, status</code>.</dd>
+<dt><code>PATCH /alerts/{id}</code> (user)</dt><dd><code>{status: open|acknowledged|resolved|false_positive}</code>; sets <code>updated_at</code>.</dd>
+<dt><code>GET /stats</code> (user)</dt><dd><code>{agents, agents_online, flows_24h, alerts_open}</code> for the Home page's "numbers".</dd>
+<dt><code>GET /model</code> (user)</dt><dd><code>{loaded, tiers: {ml, anomaly}, model_version, feature_version, classifier, classes, thresholds, metrics, trained_at, dataset, errors?}</code>.</dd>
+<dt><code>GET /console-info</code> (user)</dt><dd><code>{public_url, public_ips}</code>: the console's own addresses, found by DNS-resolving <code>PUBLIC_URL</code>'s host (IPv4 first), cached for 5 minutes, empty list on failure. The dashboard uses it to recognise "your CyberTron server" in alerts and to warn before a user flags it.</dd>
+</dl>
+<h3>Rules and the feedback loop</h3>
+<dl class="defs">
+<dt><code>GET /rules</code> (user)</dt><dd>Own rules plus global rules: <code>{id, action, field, value, reason, source, enabled, created_at, global, agent_id}</code>.</dd>
+<dt><code>POST /rules</code> (user)</dt><dd><code>{action: allow|deny, field: dst_ip|src_ip|dst_port|server_name, value, reason?, agent_id?}</code>. The value is validated and normalised by <code>normalize_rule_value</code>: an IP address or a CIDR network (normalised, e.g. <code>10.0.0.7/8</code> → <code>10.0.0.0/8</code>) for IP fields; an integer 0-65535 for ports; a host name (labels of letters, digits, hyphens, underscores, ≤ 63 characters each, ≤ 253 total, lower-cased, trailing dot removed) or <code>*.domain</code> for <code>server_name</code>. 201; 422 for invalid values; 404 if <code>agent_id</code> is not the caller's.</dd>
+<dt><code>PATCH /rules/{id}</code>, <code>DELETE /rules/{id}</code> (user)</dt><dd>Enable/disable or delete one of the caller's own rules (global rules give 404).</dd>
+<dt><code>POST /alerts/{id}/promote</code> (user)</dt><dd>Turns a warning into a rule (section 4.17).</dd>
+</dl>
+<p>Plus, outside <code>/api/v1</code>: <code>GET /install.sh</code> (the agent installer, <code>text/x-shellscript</code>) and <code>GET /downloads/cybertron-agent.tar.gz</code> (agent source), both without authentication; 404 if the files are missing from <code>AGENT_DIST_DIR</code>.</p>
+
+<h2>Ingest and Redis Streams</h2>
+<p>A <b>Redis Stream</b> is an append-only log of messages kept in memory (and on disk, since Redis runs with <code>--appendonly yes</code>). Producers add messages at the end; consumers read them in order.</p>
+<p>The ingest endpoint's helper <code>_accept</code> converts the validated records back to dictionaries (dropping empty optional fields) and calls <code>publish_flows</code>, which runs <code>XADD cybertron:flows MAXLEN ~ 200000</code> with three fields: <code>user_id</code>, <code>agent_id</code> and <code>flows</code> (the whole batch as one JSON string). <code>MAXLEN ~</code> asks Redis to trim the oldest messages so the stream stays at about 200,000 messages ("about": Redis trims in efficient blocks). If Redis fails, the endpoint answers 503 and the agent keeps the data. Finally, <code>last_seen_at</code> of the agent is updated, but at most once per 10 s, to avoid a database write for every batch of a chatty agent.</p>
+<p>A <b>consumer group</b> (here <code>scorers</code>) lets several worker processes share the stream: each message is delivered to exactly one consumer of the group, and Redis remembers which messages each consumer has received but not yet acknowledged, in a <b>pending entries list</b> (PEL). A message leaves the PEL only when the consumer sends <code>XACK</code>.</p>
+
+<h2>The worker</h2>
+<p><code>python -m app.worker</code> (<code>console/app/worker.py</code>) is a separate process. <code>main()</code> builds the detection engine (loading the models), names itself <code>&lt;hostname&gt;-&lt;pid&gt;</code> (or <code>WORKER_CONSUMER</code>), starts two background threads, installs SIGTERM/SIGINT handlers (set a stop flag; the current batch is finished), and runs <code>Worker.run()</code>, restarting it after 3 s if Redis is unreachable.</p>
+<ol class="steps">
+<li><b><code>ensure_group</code></b>: create the group at position 0 (and the stream if missing); "BUSYGROUP" (already exists) is fine.</li>
+<li><b>Recover own pending messages first</b>: the loop starts reading with id <code>"0"</code>, which in a consumer group means "give me messages already delivered to me but not acknowledged". These exist if this consumer crashed before acknowledging. When none are left it switches to <code>"&gt;"</code>, which means "new messages".</li>
+<li><b>Read</b>: <code>XREADGROUP GROUP scorers &lt;me&gt; COUNT 50 BLOCK 2000 STREAMS cybertron:flows &gt;</code> returns up to 50 messages, waiting at most 2 s.</li>
+<li><b>Handle</b> each message (<code>handle</code>): open a database session, call <code>process_message</code>, commit, then <code>XACK</code>. A message whose content was already trimmed away by MAXLEN while pending is acknowledged and skipped.</li>
+<li><b>Reclaim</b> (every 30 s): <code>XAUTOCLAIM</code> transfers to this consumer any message pending for more than 60 s at another consumer (for example a container that was recreated with a new name), then handles it.</li>
+<li><b>Errors</b>: a Redis "NOGROUP" error recreates the group; other Redis errors wait 2 s; any processing error (for example the database is down) rolls back, waits 2 s and goes back to reading pending messages with <code>"0"</code>, so the failed message is retried.</li>
+</ol>
+<p><code>process_message</code> does the real work for one message:</p>
+<ol>
+<li>parse <code>user_id</code>, <code>agent_id</code> and the JSON list; a malformed message is logged and dropped (it is still acknowledged, so it cannot block the stream);</li>
+<li>check that this agent exists and belongs to this user, else drop the message;</li>
+<li>build a <code>Flow</code> row for each record (<code>_flow_row</code>; times converted from milliseconds to UTC dates); malformed records are skipped;</li>
+<li>score all records in one call: <code>engine.score_batch(...)</code> (sections 4.9 to 4.15);</li>
+<li>copy each verdict onto its flow row; for every malicious/suspicious verdict whose <code>alert</code> flag survived aggregation, insert an <code>Alert</code> (severity <b>low</b> for the anomaly tier, otherwise <b>high</b> for malicious and <b>medium</b> for suspicious; status <code>open</code>);</li>
+<li>commit everything in one transaction.</li>
+</ol>
+<div class="callout warn"><span class="label">Trade-off</span><p>Because a message is acknowledged only after the commit, processing is <b>at-least-once</b>: after a crash between commit and acknowledgement, the message is processed again and its flows are stored twice. A database error that never goes away (for example a value that the database always refuses) would make the worker retry the same message forever; no "dead-letter" mechanism exists yet. There is one worker process in the default deployment (Part IX).</p></div>
+<p>The two background threads are <code>cleanup_loop</code> (data retention, at start and every <code>CLEANUP_INTERVAL_S</code> = 3,600 s, section 4.18) and <code>baseline_loop</code> (per-device baseline training, at start and every 15 minutes, section 4.13). Training happens outside the scoring transaction, so it never blocks scoring.</p>
+
+<h2>The detection engine: overview and cascade</h2>
+<p><code>DetectionEngine</code> (<code>console/app/detection/engine.py</code>) combines five parts: <code>RuleTier</code> (allow/deny rules), <code>PortScanDetector</code> (scan heuristics), <code>ModelTiers</code> (classifier and anomaly model), <code>BaselineCache</code> (per-device anomaly models) and <code>AlertAggregator</code>. Its main method, <code>score_batch</code>, receives the flows of one stream message (all from one agent) and returns one <code>Verdict</code> per flow:</p>
+<figure>
+<svg viewBox="0 0 720 470" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="a6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#334155"/></marker></defs>
+<g font-size="10.5">
+<rect x="250" y="5" width="220" height="30" rx="15" fill="#0f172a"/><text x="360" y="24" text-anchor="middle" fill="#fff" font-weight="700">a flow of the batch</text>
+<polygon points="360,50 470,78 360,106 250,78" fill="#ede9fe" stroke="#6d28d9"/><text x="360" y="75" text-anchor="middle" font-weight="700">Tier 1a: a rule matches?</text><text x="360" y="90" text-anchor="middle" font-size="9">user › global, allow › deny</text>
+<rect x="520" y="56" width="195" height="44" rx="8" fill="#dcfce7" stroke="#15803d"/><text x="618" y="74" text-anchor="middle">allow → <tspan font-weight="700">benign</tspan> 1.0, no alert</text><text x="618" y="90" text-anchor="middle">deny → <tspan font-weight="700">malicious</tspan> 1.0 (rule)</text>
+<polygon points="360,122 470,150 360,178 250,150" fill="#ede9fe" stroke="#6d28d9"/><text x="360" y="147" text-anchor="middle" font-weight="700">Tier 1b: scan heuristic fires?</text><text x="360" y="162" text-anchor="middle">&gt; 20 ports or &gt; 20 hosts in 60 s</text>
+<rect x="520" y="128" width="195" height="44" rx="8" fill="#fef3c7" stroke="#b45309"/><text x="618" y="146" text-anchor="middle"><tspan font-weight="700">suspicious</tspan> 0.8 port_scan</text><text x="618" y="162" text-anchor="middle">or 0.7 network_sweep</text>
+<rect x="225" y="196" width="270" height="34" rx="8" fill="#f1f5f9" stroke="#64748b"/><text x="360" y="211" text-anchor="middle" font-weight="700">undecided flows of the batch, together:</text><text x="360" y="225" text-anchor="middle">42-feature matrix → Tier 2 and Tier 3 scores</text>
+<polygon points="360,246 480,276 360,306 240,276" fill="#e0f2fe" stroke="#0369a1"/><text x="360" y="272" text-anchor="middle" font-weight="700">Tier 2: top class ≠ BENIGN</text><text x="360" y="287" text-anchor="middle">and p ≥ 0.80? / p ≥ 0.50?</text>
+<rect x="520" y="252" width="195" height="48" rx="8" fill="#fee2e2" stroke="#b91c1c"/><text x="618" y="270" text-anchor="middle">p ≥ 0.80 → <tspan font-weight="700">malicious</tspan> (p)</text><text x="618" y="287" text-anchor="middle">p ≥ 0.50 → <tspan font-weight="700">suspicious</tspan> (p)</text>
+<polygon points="360,322 480,352 360,382 240,352" fill="#e0f2fe" stroke="#0369a1"/><text x="360" y="348" text-anchor="middle" font-weight="700">Tier 3: anomaly score</text><text x="360" y="363" text-anchor="middle">below threshold?</text>
+<rect x="520" y="330" width="195" height="48" rx="8" fill="#fef3c7" stroke="#b45309"/><text x="618" y="348" text-anchor="middle"><tspan font-weight="700">suspicious</tspan>, unusual_activity</text><text x="618" y="364" text-anchor="middle">device baseline if active, else global</text>
+<rect x="250" y="404" width="220" height="40" rx="8" fill="#dcfce7" stroke="#15803d"/><text x="360" y="421" text-anchor="middle"><tspan font-weight="700">benign</tspan>, confidence p(BENIGN)</text><text x="360" y="436" text-anchor="middle" fill="#475569">("unknown" if no model at all)</text>
+<rect x="5" y="200" width="200" height="120" rx="8" fill="#fff" stroke="#cbd5e1"/><text x="15" y="219" font-weight="700">then, for every</text><text x="15" y="234" font-weight="700">malicious/suspicious verdict:</text><text x="15" y="254">AlertAggregator.admit()</text><text x="15" y="270">→ new alert, or only the</text><text x="15" y="286">flow verdict (duplicate</text><text x="15" y="302">within 5 / 15 min)</text>
+</g>
+<g stroke="#334155" stroke-width="1.5" fill="none">
+<line x1="360" y1="35" x2="360" y2="48" marker-end="url(#a6)"/>
+<line x1="470" y1="78" x2="518" y2="78" marker-end="url(#a6)"/><text x="478" y="72" font-size="9.5" fill="#334155">yes</text>
+<line x1="360" y1="106" x2="360" y2="120" marker-end="url(#a6)"/><text x="366" y="117" font-size="9.5">no</text>
+<line x1="470" y1="150" x2="518" y2="150" marker-end="url(#a6)"/><text x="478" y="144" font-size="9.5">yes</text>
+<line x1="360" y1="178" x2="360" y2="194" marker-end="url(#a6)"/><text x="366" y="190" font-size="9.5">no</text>
+<line x1="360" y1="230" x2="360" y2="244" marker-end="url(#a6)"/>
+<line x1="480" y1="276" x2="518" y2="276" marker-end="url(#a6)"/><text x="486" y="270" font-size="9.5">yes</text>
+<line x1="360" y1="306" x2="360" y2="320" marker-end="url(#a6)"/><text x="366" y="317" font-size="9.5">no</text>
+<line x1="480" y1="352" x2="518" y2="352" marker-end="url(#a6)"/><text x="486" y="346" font-size="9.5">yes</text>
+<line x1="360" y1="382" x2="360" y2="402" marker-end="url(#a6)"/><text x="366" y="396" font-size="9.5">no</text>
+</g>
+</svg>
+<figcaption><b>Figure 13.</b> The detection cascade. Tier-1 verdicts are final; the machine-learning tiers can never override them. Thresholds are those of model <code>2026.12.10-1</code>.</figcaption>
+</figure>
+<p>In code, <code>score_batch</code> loops over the flows once: it tries <code>rules.evaluate</code>, then <code>scans.observe</code>; the indices of flows still undecided are collected. If there are any, it fetches the agent's device baseline (if active) from the <code>BaselineCache</code> and calls <code>model_tiers.predict</code> once on all of them. Finally, if aggregation is on (the worker's case), each alerting verdict goes through <code>AlertAggregator.admit</code>, and the verdict's <code>alert</code> flag is updated. <code>score()</code> is the single-flow version without aggregation (tests and tools).</p>
+<div class="callout why"><span class="label">Why rules first and final</span><p>Rules express certain knowledge or an explicit wish of the user ("this backup server is fine"; "always warn me about that address"). A statistical model must never overrule that. Rules are also cheap, so they run on every flow before the more expensive models.</p></div>
+
+<h2>Tier 1a: allow and deny rules</h2>
+<p><code>RuleTier</code> loads, for a user, all <i>enabled</i> rules that are either the user's or global, compiles them (<code>_compile</code>: a value containing "/" in an IP field is pre-parsed into a network object), and keeps them in a per-user cache for 30 seconds. <code>evaluate</code> then searches in a fixed order and returns at the first match:</p>
+<ol>
+<li>the user's <b>allow</b> rules, 2. the user's <b>deny</b> rules, 3. global <b>allow</b> rules, 4. global <b>deny</b> rules.</li>
+</ol>
+<p>So the user's own intent beats the built-in defaults, and within one scope an "allow" beats a "deny" (to silence a false positive). A rule only applies to a flow if it is for all the user's devices (<code>agent_id</code> NULL) or for exactly the flow's device (<code>applies_to</code>). Matching (<code>_CompiledRule.matches</code>):</p>
+<table class="compact">
+<thead><tr><th>Field</th><th>Matches when</th><th>Example rule → matching flow</th></tr></thead>
+<tbody>
+<tr><td><code>dst_port</code></td><td>the flow's destination port equals the number</td><td><code>4444</code> → any flow to port 4444</td></tr>
+<tr><td><code>src_ip</code> / <code>dst_ip</code>, single address</td><td>exact equality</td><td><code>203.0.113.66</code> → flows to that host</td></tr>
+<tr><td><code>src_ip</code> / <code>dst_ip</code>, network</td><td>the address lies inside the CIDR network</td><td><code>10.77.0.0/16</code> → 10.77.0.99</td></tr>
+<tr><td><code>server_name</code>, plain</td><td>requested server name equals it (case-insensitive, trailing dot ignored)</td><td><code>example.com</code> → only example.com</td></tr>
+<tr><td><code>server_name</code>, wildcard</td><td><code>*.d</code> matches <code>d</code> itself and every name ending in <code>.d</code></td><td><code>*.example.com</code> → example.com, a.b.example.com; not badexample.com</td></tr>
+</tbody>
+</table>
+<p>An allow match returns <code>benign</code>, confidence 1.0, reason <code>"Matched user allow rule …"</code>, and never alerts. A deny match returns <code>malicious</code>, confidence 1.0, kind <code>flagged_by_rule</code>, reason like <code>"Matched user deny rule dst_ip=10.77.0.99: Promoted from alert …"</code>, and an aggregation key <code>rule:&lt;scope&gt;:&lt;field&gt;=&lt;value&gt;</code>.</p>
+<p><b>Cache freshness.</b> When a rule is created, changed, deleted or promoted through the API, <code>invalidate_rule_caches(user_id)</code> clears that user's cache in every engine of the <i>API process</i>. The worker is a different process, so it sees the change when its 30-second cache entry expires; this is why the adaptivity demo waits 75 s before re-testing (section 8.5).</p>
+<p>The demo data (<code>python -m app.seed</code>) creates three global deny rules on purpose-made test values: the documentation address <code>203.0.113.66</code> (TEST-NET-3), the test domain <code>malware.testcategory.com</code>, and port <code>4444</code> (the default port of a common penetration-testing "reverse shell"), so a demo can trigger a deterministic alert.</p>
+
+<h2>Tier 1b: port-scan and network-sweep heuristics</h2>
+<p><code>PortScanDetector</code> keeps, in the worker's memory, two kinds of <b>sliding windows</b>, separately per agent. A sliding window remembers what happened during the last <i>W</i> seconds (here 60) and forgets older events as time moves on. Time is the flow's own start time (<code>flow_start_ms</code>), not the wall clock, so replaying old data behaves like live traffic. Only TCP and UDP flows count.</p>
+<ul>
+<li><b>Vertical scan</b> (one attacker, one target, many ports): key = (agent, source IP, destination IP), remembered items = destination ports. If more than <b>20</b> distinct ports were seen within 60 s, the verdict is <b>suspicious</b>, confidence <b>0.8</b>, kind <code>port_scan</code>, reason <code>"Port scan (vertical): A probed N distinct ports on B within 60s"</code>.</li>
+<li><b>Horizontal sweep</b> (one attacker, one port, many targets): key = (agent, source IP, destination port), items = destination IPs. Only flows that look like probes count: at most 4 packets, and not to ports that home devices legitimately use to talk to many hosts (53 DNS, 67/68 DHCP, 123 NTP, 137/138 NetBIOS, 1900 SSDP, 5353 mDNS, 5355 LLMNR). More than 20 distinct hosts within 60 s gives <b>suspicious</b>, confidence <b>0.7</b>, kind <code>network_sweep</code>.</li>
+</ul>
+<p>Each window is an ordered dictionary item → last time seen. <code>_touch</code> records the item (moving it to the newest end), then removes items from the oldest end while they are older than (now − 60 s), and returns the number of distinct items left. <code>_gc</code>, at most once per window length, deletes whole windows that have gone silent, so memory stays bounded. To avoid one alert per probe, <code>_verdict</code> applies a <b>cooldown</b> of 300 s per (agent, source, kind): every flow of the scan still gets the "suspicious" verdict, but only the first one in 5 minutes may raise an alert.</p>
+<figure class="w75">
+<svg viewBox="0 0 600 175" xmlns="http://www.w3.org/2000/svg">
+<g font-size="10">
+<line x1="30" y1="120" x2="565" y2="120" stroke="#334155"/><text x="570" y="124" font-size="10">time</text>
+<rect x="250" y="40" width="300" height="72" fill="#e0f2fe" stroke="#0369a1" rx="6"/>
+<text x="400" y="34" text-anchor="middle" font-weight="700" fill="#075985">window: the last 60 s before the newest flow</text>
+<g fill="#64748b"><circle cx="70" cy="100" r="4"/><circle cx="110" cy="100" r="4"/><circle cx="160" cy="100" r="4"/><circle cx="210" cy="100" r="4"/></g>
+<text x="140" y="88" text-anchor="middle" fill="#64748b">older ports: forgotten</text>
+<g fill="#b45309">
+<circle cx="265" cy="100" r="4"/><circle cx="280" cy="90" r="4"/><circle cx="295" cy="100" r="4"/><circle cx="310" cy="85" r="4"/><circle cx="325" cy="100" r="4"/><circle cx="340" cy="92" r="4"/><circle cx="355" cy="100" r="4"/><circle cx="370" cy="85" r="4"/><circle cx="385" cy="100" r="4"/><circle cx="400" cy="90" r="4"/><circle cx="415" cy="100" r="4"/><circle cx="430" cy="85" r="4"/><circle cx="445" cy="100" r="4"/><circle cx="460" cy="92" r="4"/><circle cx="475" cy="100" r="4"/><circle cx="490" cy="85" r="4"/><circle cx="505" cy="100" r="4"/><circle cx="515" cy="90" r="4"/><circle cx="525" cy="100" r="4"/><circle cx="535" cy="85" r="4"/></g>
+<circle cx="545" cy="100" r="5" fill="#b91c1c"/>
+<text x="400" y="62" text-anchor="middle">20 distinct ports so far: not yet a scan</text>
+<text x="575" y="140" text-anchor="end" fill="#b91c1c" font-weight="700">21st port → "Port scan (vertical)"</text>
+<text x="300" y="165" text-anchor="middle" fill="#475569">The lab's nmap scan was flagged exactly this way: "probed 21 distinct ports on 10.77.0.10 within 60s".</text>
+</g>
+</svg>
+<figcaption><b>Figure 14.</b> Vertical scan detection with a sliding window. The first 20 probes of a scan are never flagged, which is why 98.0% (not 100%) of the lab scan's 1,000 flows were flagged.</figcaption>
+</figure>
+
+<h2>Tier 2: machine-learning inference</h2>
+<p><code>ModelTiers.predict</code> handles all undecided flows of the batch in one go:</p>
+<ol class="steps">
+<li><b>Features</b>: <code>_matrix</code> calls <code>cybertron_ml.features.from_flow_records</code>, the same code used in training, producing an <i>n</i> × 42 matrix (Part V explains every column). If this fails, every flow of the batch gets <code>unknown</code>.</li>
+<li><b>Probabilities</b>: <code>_proba</code> calls the classifier's <code>predict_proba(X)</code>, an <i>n</i> × 7 matrix; column <i>i</i> is the probability of <code>model_card["classes"][i]</code> = BENIGN, Bot, BruteForce, DDoS, DoS, PortScan, WebAttack. The shape is checked; on any error Tier 2 is skipped for this batch (logged), so a broken model can never stop ingestion.</li>
+<li><b>Decision per flow</b>: the top class <i>c</i> (largest probability <i>p</i>). If <i>c</i> ≠ BENIGN and <i>p</i> ≥ <b>0.80</b> (the card's <code>malicious</code> threshold): <b>malicious</b>, confidence <i>p</i>, reason <code>"ML: DoS (p=0.97)"</code>. Else if <i>c</i> ≠ BENIGN and <i>p</i> ≥ <b>0.50</b> (<code>suspicious</code>): <b>suspicious</b>, reason <code>"ML: possible DoS (p=0.71)"</code>. The alert kind comes from the family (PortScan → port_scan, DoS → dos, DDoS → ddos, BruteForce → brute_force, WebAttack → web_attack, Bot → botnet) and the aggregation key is the family name. Otherwise the flow goes on to Tier 3.</li>
+</ol>
+<div class="callout example"><span class="label">Example</span><p>A flow gets probabilities BENIGN 0.28, DoS 0.66, others 0.06 in total. Top class DoS, 0.66: not ≥ 0.80 but ≥ 0.50, so "suspicious", reason "ML: possible DoS (p=0.66)", alert severity medium. Had DoS been 0.45 (still the top class, if BENIGN were 0.40), Tier 2 would not fire and the anomaly tier would decide.</p></div>
+
+<h2>Tier 3: global anomaly model and per-device baselines</h2>
+<h3>Which anomaly model scores a flow</h3>
+<p>If the agent has an <b>active device baseline</b>, <code>_baseline_scores</code> scores the batch with it and uses its own threshold; reasons say <code>"Unusual for this device (score=-0.71)"</code>. Otherwise (still learning, or the baseline failed to load or score), <code>_anomaly_scores</code> uses the global IsolationForest from <code>anomaly.joblib</code> with the card's <code>anomaly_score</code> threshold (−0.6166 for model 2026.12.10-1); reasons say <code>"Anomaly: unlike normal traffic (score=-0.68)"</code>. In both cases a <b>lower score is more unusual</b>. If score &lt; threshold: <b>suspicious</b>, kind <code>unusual_activity</code>, key "anomaly", confidence = min(0.99, 0.5 + (threshold − score)), so it grows with the distance below the threshold.</p>
+<div class="callout example"><span class="label">Example</span><p>Global threshold −0.6166, flow score −0.68: suspicious with confidence 0.5 + 0.063 = <b>0.56</b>. A score of −0.95 would give 0.5 + 0.33 = 0.83. A score of −0.55 is above the threshold: not anomalous, the flow becomes benign with confidence p(BENIGN) from Tier 2.</p></div>
+<p>If nothing fired: <b>benign</b> with confidence p(BENIGN) and reason <code>"ML: benign (p=0.99)"</code>, tier <code>ml</code>. If no classifier is loaded but an anomaly model is: benign, confidence 0.5, reason "… consistent with normal traffic", tier <code>anomaly</code>. If no model is available at all: <code>unknown</code>, confidence 0, reason "No tier matched (ML tiers not yet trained)".</p>
+<h3>Why per-device baselines</h3>
+<p>The global anomaly model learned "normal" from 2017 office traffic. On a real cloud server it flagged 11.4% of ordinary flows in a first live sample (section 5.13): fast downloads and idle SSH sessions simply did not look like 2017 office traffic. A household's laptop, smart TV and Raspberry Pi each have their own normal. Phase 1c therefore added a model per device, trained on that device's own recent, unflagged traffic (<code>console/app/baseline.py</code>).</p>
+<h3>Training cycle, step by step</h3>
+<ol class="steps">
+<li><b>Every 15 minutes</b> (<code>BASELINE_INTERVAL_MIN</code>) the worker's thread calls <code>run_baseline_cycle</code>.</li>
+<li><b>Count eligible flows</b> per agent. A flow is <i>eligible</i> (<code>eligible_condition</code>) if it was received in the last 7 days (<code>BASELINE_WINDOW_DAYS</code>) and either its verdict is benign/unknown, or it was flagged only by the anomaly tier. Flows flagged by rules or by the classifier are excluded (probably attacks); anomaly-only flags are kept because they are exactly what a device-specific model must learn to accept.</li>
+<li>For every non-revoked agent, create its <code>device_baselines</code> row if missing (status <code>learning</code>) and store the count (the dashboard shows it as progress: "Learning what's normal for this device · 62%").</li>
+<li><b>Is training due?</b> (<code>needs_training</code>): at least 500 eligible flows (<code>BASELINE_MIN_FLOWS</code>) <i>and</i> one of: never trained, trained with another feature version, or last trained 24 hours ago or more (<code>BASELINE_RETRAIN_HOURS</code>).</li>
+<li><b>Train</b> (<code>train_agent</code>): read the newest ≤ 20,000 eligible flows (<code>BASELINE_MAX_FLOWS</code>), close the database session, rebuild the FlowRecords (<code>flow_row_to_record</code>) and the 42-feature matrix, fit <code>Pipeline(arcsinh, IsolationForest(n_estimators=100, random_state=42))</code>.</li>
+<li><b>Threshold</b> (<code>fit_baseline</code>): score the training flows and take the 1% quantile (<code>BASELINE_FPR</code> = 0.01): the score below which only 1% of the device's own normal flows fall.</li>
+<li><b>Store</b>: model as compressed joblib bytes, threshold, number of training flows, status <code>active</code>, feature version, <code>trained_at</code>, and <code>version</code> + 1. One failing device is logged and skipped; the others continue.</li>
+</ol>
+<div class="callout example"><span class="label">Example: a quantile threshold</span><p>A device has 1,384 eligible flows (the adaptivity demo, section 8.5). After training, the model scores these same 1,384 flows. The 1% quantile is the score below which 1% of them (about 14 flows) lie; in the demo it was <b>−0.6745</b>. From then on, a flow of this device scoring −0.71 is "unusual for this device", while the same flow on another device with a different baseline might not be.</p></div>
+<h3>Using baselines while scoring</h3>
+<p><code>BaselineCache.get</code> returns the agent's <code>ActiveBaseline</code> (version, threshold, model) or nothing. It looks at the database at most once per 60 s per agent (<code>BASELINE_CACHE_TTL_S</code>), reading only status, version, threshold and feature version; the model bytes are deserialised only when the version changed. A learning baseline, a missing threshold, another feature version or a corrupt model all mean "use the global model" (logged). The worker therefore picks up a newly trained baseline within a minute.</p>
+<p><code>python -m app.baseline_eval --agent &lt;id&gt;</code> measures how well this works on one device (section 8.6): it splits the device's eligible flows in time order (70% / 30% by default), trains a baseline on the first part, and reports the flag rate on the held-out part for both the device baseline and the global model. Since eligible flows are (by construction) the device's normal traffic, these flag rates are false-alarm rates.</p>
+
+<h2>Verdict, confidence, reason and kind</h2>
+<p>Every flow ends with a <code>Verdict</code> object, of which four fields are stored on the flow row and copied to alerts:</p>
+<table class="compact">
+<thead><tr><th>Field</th><th>Values</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>verdict</code></td><td>benign, suspicious, malicious, unknown</td><td>the decision</td></tr>
+<tr><td><code>confidence</code></td><td>0 to 1</td><td>rules: 1.0; scan: 0.8/0.7; ML: the class probability; anomaly: 0.5 to 0.99 by distance; benign: p(BENIGN)</td></tr>
+<tr><td><code>reason</code></td><td>short text</td><td>human-readable explanation, e.g. <code>"ML: BruteForce (p=0.97)"</code></td></tr>
+<tr><td><code>tier</code></td><td>rules, ml, anomaly (or none)</td><td>which layer decided</td></tr>
+<tr><td><code>kind</code> (alerts only)</td><td>port_scan, network_sweep, flagged_by_rule, dos, ddos, brute_force, web_attack, botnet, unusual_activity</td><td>machine-readable category; the dashboard turns it into plain words (section 6.3)</td></tr>
+</tbody>
+</table>
+<p>Two internal fields steer alerting: <code>alert</code> (may this verdict raise an alert) and <code>key</code> (aggregation key; none for scan verdicts, which have their own cooldown).</p>
+
+<h2>Alert aggregation and severity</h2>
+<p>A flood produces thousands of flagged flows; the user needs one warning. <code>AlertAggregator.admit</code> allows at most:</p>
+<ul>
+<li><b>one alert per (agent, source IP, destination IP, tier, key) per 5 minutes</b> for rule and ML verdicts, where key is the deny rule or the ML family; so a DoS from one attacker to one victim raises one alert per 5 minutes, but a brute force from the same attacker would raise its own;</li>
+<li><b>one anomaly alert per (agent, source IP) per 15 minutes</b>, whatever the destination, because anomaly flags are weak, fuzzy signals.</li>
+</ul>
+<p>Time is again the flow start time. Scan verdicts bypass the aggregator and use their own 5-minute cooldown. Old keys are garbage-collected. Severity is set by the worker: <b>high</b> = malicious (deny rule, ML ≥ 0.80), <b>medium</b> = suspicious from rules or ML (scans, ML 0.50 to 0.80), <b>low</b> = anomaly. The dashboard shows them as "Important", "Worth a look", "Low priority"; only an open, high-severity alert from the last 24 hours turns the Home page red.</p>
+<div class="callout warn"><span class="label">Documentation versus code</span><p>The contract's Phase 1b section says "at most one alert per (agent, src, dst, tier, family-or-rule) per 5 minutes" and "malicious → high, suspicious → medium". The code adds two refinements, documented in <code>ml/reports/REPORT.md</code> and in the code's docstrings: anomaly alerts are grouped per source over 15 minutes, and they get severity <b>low</b>.</p></div>
+
+<h2>Model loading and validation</h2>
+<p><code>load_models(MODEL_DIR)</code> (<code>console/app/detection/models.py</code>) runs once per process (API at start-up, worker when building its engine) and <b>never raises</b>: every problem is logged, recorded in <code>errors</code> (visible in <code>GET /model</code>) and only disables the affected tier, leaving the console in "rules-only" mode at worst.</p>
+<ol class="steps">
+<li>No model files at all: quietly rules-only.</li>
+<li><code>cybertron_ml</code> must be importable; <code>model_card.json</code> must exist and be a JSON object.</li>
+<li><code>feature_version</code> must equal the console's (<code>"1"</code>) and the card's <code>features</code> list must equal <code>FEATURES</code> exactly, name by name and in order; otherwise the models would receive columns in the wrong meaning.</li>
+<li>Thresholds are read as finite numbers.</li>
+<li><b>Classifier</b>: needs <code>classes</code> as a list of strings containing <code>BENIGN</code>, and both malicious/suspicious thresholds. It must have <code>predict_proba</code>, expect 42 inputs, and have as many classes as the card. If its classes are names, they must be in the card's order; if they are integers (XGBoost trained on 0..6), they are mapped by position through the card.</li>
+<li><b>Anomaly model</b>: needs the <code>anomaly_score</code> threshold, a <code>score_samples</code> method and 42 inputs.</li>
+</ol>
+<p>The two tiers load independently: a corrupt classifier does not disable the anomaly model and vice versa. Model files are installed by <code>deploy/fetch-model.sh</code> (section 7.6) and loaded at process start, so <code>make model-fetch</code> restarts the API and worker.</p>
+
+<h2>The feedback loop: promoting a warning to a rule</h2>
+<p>This is CyberTron's first adaptive mechanism. On a warning, the user can say "Always warn me" (deny) or "This is fine" (allow). The dashboard calls <code>POST /alerts/{id}/promote</code> with <code>{action, field, scope}</code>, and <code>promote_alert</code>:</p>
+<ol class="steps">
+<li>loads the alert (caller's only, else 404);</li>
+<li>takes the value of the chosen field: <code>dst_ip</code> (default) or <code>src_ip</code> from the alert, or <code>server_name</code> from the alert's flow (if the flow still exists); no value → 422;</li>
+<li>validates and normalises it like a manual rule;</li>
+<li>decides the scope: default <b>all devices for deny</b> (a confirmed threat should be flagged everywhere) and <b>this device for allow</b> (a false positive is silenced only where it happened);</li>
+<li>refuses with 409 if an identical enabled rule (same user, action, field, value and scope) exists;</li>
+<li>creates the rule with <code>source="promoted"</code> and reason <code>"Promoted from alert &lt;id&gt;: &lt;alert reason&gt;"</code>, sets the alert's status to <code>resolved</code> (deny) or <code>false_positive</code> (allow), commits, and clears the API process's rule cache.</li>
+</ol>
+<p>Within 30 s the worker applies the rule to all new flows. Section 8.5 measures the effect: one "Always warn me" on an exfiltration alert made two other, previously missed attacks that used the same server detectable.</p>
+
+<h2>Data retention and backups</h2>
+<p><code>run_cleanup</code> (<code>console/app/retention.py</code>), run hourly by the worker, deletes:</p>
+<ul>
+<li>flows received more than <code>FLOW_RETENTION_DAYS</code> (30) days ago; alerts that pointed to them keep working with <code>flow_id</code> = NULL;</li>
+<li>alerts created more than <code>ALERT_RETENTION_DAYS</code> (365) days ago;</li>
+<li>enrolment tokens and invites older than 7 days that are used or expired.</li>
+</ul>
+<p>Deletes run in batches of at most 10,000 rows, each committed separately (<code>_delete_batched</code>), so a large backlog never locks the tables for long. Backups of the whole database are handled outside the application by <code>deploy/backup.sh</code> and <code>deploy/restore.sh</code> (section 7.7).</p>
+
+<h2>Remaining helpers</h2>
+<ul>
+<li><b>Heartbeat processing</b> (<code>heartbeat</code> endpoint): replaces the agent's IP list with the validated, de-duplicated list from the request and updates only the details that were sent (omitted fields keep their old values).</li>
+<li><b>Console info</b> (<code>console_info.py</code>): <code>_host_of</code> extracts the host from <code>PUBLIC_URL</code>; <code>resolve_host</code> returns IP literals as-is or resolves the name (removing IPv6 zone ids, IPv4 first); <code>public_ips</code> caches the answer for 300 s under a lock.</li>
+<li><b>Stats</b>: four <code>COUNT(*)</code> queries (active agents, online agents, flows received in 24 h, open alerts).</li>
+<li><b>Seed</b> (<code>python -m app.seed</code>, <code>make seed</code>): idempotent; creates the demo user from <code>SEED_EMAIL</code>/<code>SEED_PASSWORD</code> (documented demo defaults exist in the code for local use) and the three global deny rules; never duplicates and never resets an existing password.</li>
+</ul>
+</section>

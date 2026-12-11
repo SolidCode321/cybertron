@@ -1,0 +1,178 @@
+<section data-arabic="8">
+<h1 class="part" data-num="VIII" id="part-testing">Testing and evaluation</h1>
+<p class="part-intro">CyberTron is checked at four levels: automated tests of each function and endpoint, an end-to-end test of a running stack, a controlled attack lab with real attack tools, and measurements on real traffic in the cloud. This part describes each and reports the results honestly, including what failed.</p>
+
+<h2>Unit and integration tests</h2>
+<p>The three Python packages have their own test suites (pytest). A <b>unit test</b> checks one function in isolation; an <b>integration test</b> checks several parts together (for example an HTTP request through the API into the database). The console tests run against an in-memory SQLite database and a fake Redis, so they need no external service; ML tests use small synthetic datasets. All suites were run while writing this report: <b>156 + 46 + 18 = 220 tests, all passing</b>.</p>
+<table class="compact">
+<thead><tr><th>Test file</th><th class="num">Tests</th><th>What is checked</th></tr></thead>
+<tbody>
+<tr><td colspan="3"><b>console/tests</b> (156 collected; some tests are parametrised)</td></tr>
+<tr><td><code>test_auth.py</code></td><td class="num">6</td><td>register/login/me, duplicate email 409, short password 422, bad login 401, invalid token, registration disabled 403, prod refuses default secret</td></tr>
+<tr><td><code>test_agents_ingest.py</code></td><td class="num">10</td><td>install command, enrol + ingest reaches the stream, validation, reused/expired token 401, revoked key 401, 503 when Redis is down, tenant isolation, health, download endpoints</td></tr>
+<tr><td><code>test_security.py</code></td><td class="num">25</td><td>invite-only registration (first user, single-use, expired, duplicate email keeps invite), HttpOnly/SameSite cookie, Secure flag, CSRF, Bearer exemption, logout, every rate limit and window reset, fail-open, account deletion, retention cleanup, migration 0003</td></tr>
+<tr><td><code>test_worker_detection.py</code></td><td class="num">7</td><td>flows stored, a vertical scan creates exactly one alert, horizontal scan and window expiry, allow/deny precedence, rule cache TTL, malformed message dropped, API-to-worker end to end</td></tr>
+<tr><td><code>test_ml_engine.py</code></td><td class="num">17</td><td>model loading and every validation failure (missing dir, feature mismatch, corrupt files, class order, XGBoost integer labels), cascade thresholds, rules beat models, batch scoring in one call, runtime model failure falls back, alert aggregation and severities</td></tr>
+<tr><td><code>test_rules_api.py</code></td><td class="num">9</td><td>value normalisation, invalid values, tenant isolation of rules, manual rule takes effect, promote deny/allow, promote errors, <code>/model</code>, flow tiers</td></tr>
+<tr><td><code>test_phase1c_ux.py</code></td><td class="num">19</td><td>alert kinds, device-scoped rules never leak to another agent, promote scope defaults and conflicts, heartbeat (32 IPs, validation, auth), console-info resolution and cache</td></tr>
+<tr><td><code>test_baseline.py</code></td><td class="num">16</td><td>flow row → record round trip gives identical features, training at 500 flows, eligibility excludes rule/ML flags, threshold = quantile, max flows, retrain after 24 h, revoked agents skipped, scoring uses the baseline, cache refresh on version bump, evaluation tool, migration 0004</td></tr>
+<tr><td><code>test_migrations_seed.py</code></td><td class="num">2</td><td>migrations produce exactly the models' schema; seed is idempotent</td></tr>
+<tr><td colspan="3"><b>agent/tests</b> (46)</td></tr>
+<tr><td><code>test_shipper.py</code></td><td class="num">9</td><td>2xx deletes, drain, 422 drops, 503 backs off exponentially, cap, connection errors keep data, 401 long backoff, success resets, final flush</td></tr>
+<tr><td><code>test_cli.py</code></td><td class="num">8</td><td>enrol saves the key and never prints it, heartbeat 404 tolerated, insecure/default name, bad token, tuning kept on re-enrolment, status, version, console-traffic filter</td></tr>
+<tr><td>others</td><td class="num">29</td><td>buffer (FIFO, trim, persistence, WAL, threads), config (mode 0640, unknown keys), heartbeat (scheduling, stop), netinfo (parsers, filters, fallbacks), schema mapping, synthetic generator</td></tr>
+<tr><td colspan="3"><b>ml/tests</b> (18)</td></tr>
+<tr><td><code>test_features.py</code>, <code>test_data.py</code>, <code>test_train.py</code></td><td class="num">9 + 4 + 3*</td><td>label repair, CIC frame shape and inf/NaN handling, derived formulas, zero duration, live record equals CIC row for the same flow, cleaning, cache, deduplication with conflicts, split and novel hold-out, full training run, threshold calibration and fallback (*plus parametrised cases)</td></tr>
+</tbody>
+</table>
+
+<h2>End-to-end test (<code>scripts/e2e.sh</code>)</h2>
+<p>This script tests a running stack from the outside, exactly like a user and an agent would. It runs in CI after every change (section 7.9) and locally with <code>make e2e</code>:</p>
+<ol class="steps">
+<li>health endpoint answers; agent downloads (<code>install.sh</code>, tarball) are served;</li>
+<li>register and log in user A; create an enrolment token;</li>
+<li>install the agent into a temporary virtual environment and enrol it; check that the same token cannot be used twice;</li>
+<li>run the synthetic agent for about 25 s (benign flows plus a 30-port scan burst);</li>
+<li>wait until user A sees flows and alerts (the scan must produce an alert);</li>
+<li><b>tenant isolation</b>: user B sees none of A's data;</li>
+<li>unauthenticated requests are rejected; the security headers are present;</li>
+<li>the session cookie is HttpOnly and works, and a cookie request without the CSRF header is refused;</li>
+<li>last (because it locks the IP for up to a minute): 11 rapid wrong logins trigger 429.</li>
+</ol>
+
+<h2>The attack lab</h2>
+<p>To see how CyberTron reacts to real attack tools, <code>benchmark/</code> contains a small lab that runs in Docker on a laptop, and a harness (<code>run_scenarios.sh</code>, <code>score.py</code>) that runs attacks and scores the console's reactions automatically.</p>
+<figure>
+<svg viewBox="0 0 720 230" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="a7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#b91c1c"/></marker><marker id="a7b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#0369a1"/></marker></defs>
+<rect x="5" y="5" width="560" height="220" rx="12" fill="#fff7ed" stroke="#b45309" stroke-dasharray="6 4"/>
+<text x="285" y="24" text-anchor="middle" font-size="11.5" font-weight="700" fill="#b45309">network "lab" 10.77.0.0/16 · internal: no gateway, no internet, no home LAN</text>
+<g font-size="10.5">
+<rect x="20" y="40" width="150" height="66" rx="9" fill="#fee2e2" stroke="#b91c1c"/><text x="95" y="58" text-anchor="middle" font-weight="700">attacker 10.77.0.66</text><text x="95" y="75" text-anchor="middle">nmap, hydra,</text><text x="95" y="90" text-anchor="middle">hping3, ab</text>
+<rect x="20" y="140" width="150" height="66" rx="9" fill="#dcfce7" stroke="#15803d"/><text x="95" y="158" text-anchor="middle" font-weight="700">client 10.77.0.20</text><text x="95" y="175" text-anchor="middle">curl, sshpass</text><text x="95" y="190" text-anchor="middle">(benign traffic)</text>
+<rect x="400" y="140" width="150" height="66" rx="9" fill="#fee2e2" stroke="#b91c1c"/><text x="475" y="158" text-anchor="middle" font-weight="700">c2 10.77.0.99</text><text x="475" y="175" text-anchor="middle">fake command server</text><text x="475" y="190" text-anchor="middle">HTTP :80, DNS :53/udp</text>
+<rect x="225" y="75" width="170" height="96" rx="9" fill="#e0f2fe" stroke="#0369a1"/><text x="310" y="93" text-anchor="middle" font-weight="700">victim 10.77.0.10</text><text x="310" y="110" text-anchor="middle">sshd + nginx</text><text x="310" y="125" text-anchor="middle">cybertron-agent</text><text x="310" y="140" text-anchor="middle">(captures the lab NIC)</text><text x="310" y="157" text-anchor="middle">ticker.py (1 UDP/s)</text>
+<rect x="590" y="75" width="125" height="96" rx="9" fill="#f0f9ff" stroke="#0369a1"/><text x="652" y="100" text-anchor="middle" font-weight="700">CyberTron</text><text x="652" y="116" text-anchor="middle">console (local</text><text x="652" y="132" text-anchor="middle">dev stack,</text><text x="652" y="148" text-anchor="middle">:8080)</text>
+</g>
+<g stroke-width="2"><line x1="170" y1="80" x2="223" y2="105" stroke="#b91c1c" marker-end="url(#a7)"/><line x1="170" y1="170" x2="223" y2="145" stroke="#15803d" marker-end="url(#a7b)"/><line x1="395" y1="150" x2="400" y2="160" stroke="#b91c1c"/><line x1="380" y1="171" x2="398" y2="176" stroke="#b91c1c" marker-end="url(#a7)"/>
+<line x1="395" y1="110" x2="588" y2="110" stroke="#0369a1" stroke-dasharray="5 3" marker-end="url(#a7b)"/></g>
+<text x="655" y="190" text-anchor="middle" font-size="9.5" fill="#075985">via a second NIC</text><text x="655" y="203" text-anchor="middle" font-size="9.5" fill="#075985">("uplink"): agent only</text>
+</svg>
+<figcaption><b>Figure 33.</b> The attack lab (<code>benchmark/lab/docker-compose.yml</code>). Attacks never leave the internal network; only the victim's agent can reach the console.</figcaption>
+</figure>
+<p><b>Safety by design.</b> The lab network is declared <code>internal: true</code>: no gateway, no route to the home network or the internet. Targets are hard-coded lab addresses, and the README warns never to point them at real hosts (scanning or flooding machines you do not own is illegal in most countries). The victim's deliberately weak SSH account exists only inside the lab image.</p>
+<p><b>How a run works</b> (<code>run_scenarios.sh</code>, helpers in <code>lib.sh</code>):</p>
+<ol class="steps">
+<li>Pre-flight: Docker, Python and the console's health. Log in as a dedicated benchmark user (created once, credentials kept in a git-ignored file with mode 600, because sign-up is rate-limited).</li>
+<li>Start the lab, create an enrolment token, enrol a fresh victim agent (upload interval 2 s instead of 5), wait until it is online and has shipped flows, then stay quiet 35 s (more than nfstream's 15 s idle timeout).</li>
+<li>For each scenario: give the acting container a fresh source IP alias <code>10.77.&lt;repeat&gt;.&lt;100+index&gt;</code> and route traffic to the target from it; record the start time; run the command (at most 120 s); record the end; remove the alias; append a line to <code>attack_log.csv</code> (scenario, label, start, end, attacker IP, target IP, command); wait 35 s.</li>
+<li>After a final 60 s wait, run <code>score.py</code>, draw the charts and tear the lab down.</li>
+</ol>
+<div class="callout why"><span class="label">Why one source IP per scenario</span><p>Attribution becomes exact: a flow or alert belongs to a scenario only if it involves that scenario's unique address pair. It also prevents the console's alert de-duplication (one alert per pair and family per 5 minutes, one anomaly alert per source per 15 minutes) from hiding a later scenario's detection behind an earlier one.</p></div>
+<table class="compact">
+<thead><tr><th>Scenario</th><th>Type</th><th>From → to</th><th>Command (all rate-limited, 20 to 60 s)</th></tr></thead>
+<tbody>
+<tr><td><code>benign_web</code></td><td>benign</td><td>client → victim:80</td><td>browses pages and a 2 MB file at human pace for 40 s</td></tr>
+<tr><td><code>benign_ssh</code></td><td>benign</td><td>client → victim:22</td><td>5 correct SSH logins running a few commands</td></tr>
+<tr><td><code>port_scan</code></td><td>attack</td><td>attacker → victim</td><td><code>nmap -sS --top-ports 1000 --max-rate 400</code></td></tr>
+<tr><td><code>service_scan</code></td><td>attack</td><td>attacker → victim</td><td><code>nmap -sV</code> on 7 ports</td></tr>
+<tr><td><code>ssh_bruteforce</code></td><td>attack</td><td>attacker → victim:22</td><td><code>hydra -t 4</code>, 5 users × 60 passwords, max 60 s</td></tr>
+<tr><td><code>syn_flood</code></td><td>attack</td><td>attacker → victim:80</td><td><code>hping3 -S -i u2000 -c 10000</code> (500 SYN/s for 20 s)</td></tr>
+<tr><td><code>http_flood</code></td><td>attack</td><td>attacker → victim:80</td><td><code>ab -n 4000 -c 20</code></td></tr>
+<tr><td><code>beaconing</code></td><td>attack</td><td>victim → c2:80</td><td>"compromised" victim calls home every 5 ± 1 s for 60 s</td></tr>
+<tr><td><code>exfiltration</code></td><td>attack</td><td>victim → c2:80</td><td>uploads 20 MB in 1 MB POSTs</td></tr>
+<tr><td><code>dns_tunnel</code></td><td>attack ("novel")</td><td>victim → c2:53/udp</td><td>about 8 unique long-subdomain TXT queries per second for 40 s</td></tr>
+</tbody>
+</table>
+<p><b>Scoring</b> (<code>score.py</code>, reading flows straight from the local Postgres): a scenario's flows are those on its address pair whose start lies in [start − 2 s, end + 5 s]; "% flagged" is the share judged suspicious or malicious, split by deciding tier. Its alerts are those on the pair created between start − 2 s and end + 900 s (flows, and so alerts, can arrive well after an attack ends). An attack is <b>detected</b> if it raised at least one alert; <b>time to detect</b> = first alert time − scenario start; <b>export lag</b> = time a flow row was stored − flow end. For benign scenarios, flagged flows and alerts are false positives.</p>
+
+<h2>Lab results</h2>
+<p>Run of 10 December 2026, 20:51 to 21:01 UTC, local console with model <code>2026.12.10-1</code> (<code>benchmark/results/20261210T205012Z/RESULTS.md</code>):</p>
+<div class="grid3">
+<div class="card"><div class="stat">5 / 8</div><div class="stat-label">attack scenarios detected (at least one alert)</div></div>
+<div class="card"><div class="stat">15.6 - 21.8 s</div><div class="stat-label">from attack start to first alert, for the detected ones</div></div>
+<div class="card"><div class="stat">10 / 27</div><div class="stat-label">benign flows flagged (37.0%), giving 1 false alert</div></div>
+</div>
+<table class="compact">
+<thead><tr><th>Scenario</th><th>Detected</th><th class="num">Flows</th><th class="num">% flagged</th><th>rules / ML / anomaly %</th><th>Alert kind</th><th class="num">Time to detect</th><th class="num">Export lag p50</th></tr></thead>
+<tbody>
+<tr><td>benign_web</td><td>benign</td><td class="num">22</td><td class="num">45.5</td><td>0 / 0 / 45.5</td><td>unusual_activity ×1 (false)</td><td class="num">-</td><td class="num">20.9 s</td></tr>
+<tr><td>benign_ssh</td><td>benign</td><td class="num">5</td><td class="num">0.0</td><td>0 / 0 / 0</td><td>-</td><td class="num">-</td><td class="num">25.6 s</td></tr>
+<tr><td>port_scan</td><td><span class="pill ok">yes</span></td><td class="num">1,000</td><td class="num">98.0</td><td>98.0 / 0 / 0</td><td>port_scan</td><td class="num">17.4 s</td><td class="num">20.0 s</td></tr>
+<tr><td>service_scan</td><td><span class="pill ok">yes</span></td><td class="num">16</td><td class="num">18.8</td><td>0 / 0 / 18.8</td><td>unusual_activity</td><td class="num">21.8 s</td><td class="num">21.4 s</td></tr>
+<tr><td>ssh_bruteforce</td><td><span class="pill bad">no</span></td><td class="num">9</td><td class="num">0.0</td><td>0 / 0 / 0</td><td>-</td><td class="num">-</td><td class="num">20.9 s</td></tr>
+<tr><td>syn_flood</td><td><span class="pill ok">yes</span></td><td class="num">10,000</td><td class="num">3.1</td><td>0 / 3.1 / 0</td><td>dos</td><td class="num">15.6 s</td><td class="num">18.4 s</td></tr>
+<tr><td>http_flood</td><td><span class="pill ok">yes</span></td><td class="num">3,803</td><td class="num">4.1</td><td>0 / 0 / 4.1</td><td>unusual_activity</td><td class="num">17.1 s</td><td class="num">20.9 s</td></tr>
+<tr><td>beaconing</td><td><span class="pill bad">no</span></td><td class="num">13</td><td class="num">0.0</td><td>0 / 0 / 0</td><td>-</td><td class="num">-</td><td class="num">18.9 s</td></tr>
+<tr><td>exfiltration</td><td><span class="pill ok">yes</span></td><td class="num">20</td><td class="num">100.0</td><td>0 / 0 / 100</td><td>unusual_activity</td><td class="num">16.2 s</td><td class="num">20.0 s</td></tr>
+<tr><td>dns_tunnel</td><td><span class="pill bad">no</span></td><td class="num">312</td><td class="num">0.0</td><td>0 / 0 / 0</td><td>-</td><td class="num">-</td><td class="num">17.9 s</td></tr>
+</tbody>
+</table>
+<div class="grid2">
+<figure><img src="../assets/lab-detection.png" alt="Flows flagged per scenario"><figcaption><b>Figure 34.</b> Share of each scenario's flows flagged, by deciding tier.</figcaption></figure>
+<figure><img src="../assets/lab-ttd.png" alt="Time to detect"><figcaption><b>Figure 35.</b> Seconds from attack start to the first alert.</figcaption></figure>
+</div>
+<p><b>Reading the results, scenario by scenario.</b></p>
+<ul>
+<li><b>port_scan</b> was caught by the Tier-1 heuristic: "probed 21 distinct ports on 10.77.0.10 within 60s". 98% of 1,000 flows were flagged; the first 20 probes cannot be (Figure 14).</li>
+<li><b>service_scan</b> touched only 7 ports, under the scan threshold of 20, but 3 of its 16 flows looked unusual to the global anomaly model.</li>
+<li><b>syn_flood</b>: the classifier recognised DoS ("ML: DoS (p=0.97)") on 3.1% of the 10,000 one-packet flows; one alert is enough, and aggregation kept it to one.</li>
+<li><b>http_flood</b> and <b>exfiltration</b> were caught only by the global anomaly model; exfiltration's 1 MB uploads are very unlike normal traffic (100% flagged).</li>
+<li><b>ssh_bruteforce</b> was missed: the 9 flows hydra produced did not resemble the CIC-IDS2017 SSH-Patator flows the classifier learned, and nothing about them was extreme enough for the anomaly model.</li>
+<li><b>beaconing</b> (13 small HTTP requests) and <b>dns_tunnel</b> (312 tiny DNS flows) were missed: each flow on its own looks like ordinary web or DNS traffic. Recognising them needs features across flows (regular timing, many unique names to one resolver), which CyberTron does not compute yet.</li>
+<li><b>False positives</b>: 10 of the 22 benign web flows were flagged by the global anomaly model, the same domain shift seen on AWS (section 5.13).</li>
+</ul>
+<p>Every detection arrived 15.6 to 21.8 s after the attack began, consistent with nfstream's 15-second idle timeout plus about 2 to 5 s of shipping and scoring; the median export lag per scenario was 17.9 to 25.6 s.</p>
+<div class="callout warn"><span class="label">Limits of the lab (from <code>benchmark/README.md</code>)</span><p>One victim on a Docker bridge with four hosts: no Wi-Fi, no router, no IoT chatter, little benign traffic, so false-positive figures say little about a real home. Docker Desktop runs containers in a virtual machine, which changes timings. The SYN flood is rate-limited to 500 packets per second, far from a real DoS. Only one run per scenario, so a few flows move percentages a lot. The harness deliberately does not tune the detector.</p></div>
+
+<h2>The adaptivity demonstration</h2>
+<p><code>benchmark/adaptivity_demo.sh</code> shows, with the <b>same victim agent</b>, what changes after CyberTron adapts through its two mechanisms (run of 10 December 2026, 21:08 to 21:32 UTC; <code>benchmark/results/adaptivity-20261210T210822Z/ADAPTIVITY.md</code>):</p>
+<ol class="steps">
+<li><b>Phase A (before)</b>: benign_web, beaconing, dns_tunnel, exfiltration, ssh_bruteforce, benign_web.</li>
+<li><b>Feedback</b>: acting as the user, the script promotes phase A's exfiltration alert ("Anomaly: unlike normal traffic (score=-0.68)", traffic to the fake C2 server 10.77.0.99) with "Always warn me about this computer": <code>POST /alerts/{id}/promote {"action":"deny","field":"dst_ip","scope":"all"}</code>. Result: rule <code>deny dst_ip=10.77.0.99</code>, source <code>promoted</code>, all devices.</li>
+<li><b>Learning</b>: the client generates normal web and SSH traffic for 329 s in 4 rounds, until the device has 1,384 eligible flows (minimum 500; the 1/s ticker and phase-A traffic count too). The script then runs the worker's own baseline cycle once (the worker would do the same within 15 minutes). Result: baseline trained on 1,384 flows, threshold −0.6745, version 1; <code>GET /agents</code> changes from <code>{"status": "learning", "eligible_flows": 173, "progress": 0.346}</code> to <code>{"status": "active", "eligible_flows": 1384, "progress": 1.0, "version": 1}</code>. It then waits 75 s for the worker's caches (60 s baselines, 30 s rules).</li>
+<li><b>Phase B (after)</b>: the same scenarios from fresh source IPs, scored the same way.</li>
+</ol>
+<table class="compact">
+<thead><tr><th>Scenario</th><th>Before: detected</th><th>Before: % flagged</th><th>After: detected</th><th>After: % flagged</th><th>Why it changed</th></tr></thead>
+<tbody>
+<tr><td>benign_web (×2)</td><td>benign</td><td>68.4% of 38, 2 false alerts</td><td>benign</td><td><b>0.0% of 41</b>, 0 alerts</td><td>Tier 3 now compares with this device's own baseline instead of the global model</td></tr>
+<tr><td>beaconing</td><td><span class="pill bad">no</span></td><td>0.0% of 13</td><td><span class="pill ok">yes</span></td><td>100% of 12</td><td>the promoted deny rule on the C2 address (Tier 1)</td></tr>
+<tr><td>dns_tunnel</td><td><span class="pill bad">no</span></td><td>0.0% of 307</td><td><span class="pill ok">yes</span></td><td>100% of 306</td><td>same rule: the tunnel used the same C2 server</td></tr>
+<tr><td>exfiltration</td><td><span class="pill ok">yes</span></td><td>100% of 20</td><td><span class="pill ok">yes</span></td><td>100% of 20</td><td>now decided by the rule (high severity) instead of the anomaly tier</td></tr>
+<tr><td>ssh_bruteforce</td><td><span class="pill bad">no</span></td><td>0.0% of 9</td><td><span class="pill ok">yes</span></td><td>88.9% of 9</td><td>no feedback given: the device baseline found hydra's connections "unusual for this device" (score −0.71/−0.72)</td></tr>
+</tbody>
+</table>
+<div class="grid3">
+<div class="card"><div class="stat">1/4 → 4/4</div><div class="stat-label">attacks detected before → after</div></div>
+<div class="card"><div class="stat">68.4% → 0%</div><div class="stat-label">benign flows flagged before → after</div></div>
+<div class="card"><div class="stat">2 → 0</div><div class="stat-label">false alerts before → after</div></div>
+</div>
+<div class="grid2">
+<figure><img src="../assets/adapt-detection.png" alt="Attack flows flagged before and after"><figcaption><b>Figure 36.</b> Attack flows flagged, before (grey) and after (blue).</figcaption></figure>
+<figure><img src="../assets/adapt-false-alarms.png" alt="False alarms before and after"><figcaption><b>Figure 37.</b> Benign flows flagged, before and after.</figcaption></figure>
+</div>
+<div class="callout warn"><span class="label">Honest reading (from the demo's own report)</span>
+<ul>
+<li>The C2 rule catches <i>any</i> traffic to 10.77.0.99. That is the intended effect of feedback (the user confirmed the server once; every device is now warned), and it is why two attacks missed in phase A are now caught. But it is a rule, not a smarter model: the same attacks against a new server would be judged exactly as in phase A.</li>
+<li><code>ssh_bruteforce</code> got no feedback; its improvement comes from the device baseline alone. Its phase-A flows were not flagged, so they were themselves eligible training data: the baseline learned from the attack it missed (only a handful of flows here). A long undetected attack could teach a device that it is "normal" (<b>baseline poisoning</b>). A baseline detection says "unusual", it does not name the attack.</li>
+<li>The benign traffic was synthetic and similar to the learning traffic, so 0% false alarms is a best case.</li>
+<li>One run per phase; tens of flows per scenario.</li>
+</ul></div>
+
+<h2>Live validation on AWS and the per-device evaluation</h2>
+<p>The first live check of the global models (140 flows from a cloud agent, section 5.13) showed 0% false positives for the classifier and 11.4% for the global anomaly model. After per-device baselines were added, the project lead ran the evaluation tool on the live AWS console against the same kind of real benign traffic: an Ubuntu cloud agent with about 75 minutes of ordinary browsing, system updates and DNS lookups.</p>
+<pre>python -m app.baseline_eval --agent &lt;aws-agent&gt; --split 0.7</pre>
+<table class="compact">
+<thead><tr><th>Measure</th><th class="num">Device baseline</th><th class="num">Global CIC-IDS2017 model</th></tr></thead>
+<tbody>
+<tr><td>eligible flows (time-ordered)</td><td class="num" colspan="2" style="text-align:center">6,764: first 4,734 for training, last 2,030 held out</td></tr>
+<tr><td>threshold</td><td class="num">−0.7007 (1% quantile of its own training scores)</td><td class="num">−0.6166 (model 2026.12.10-1)</td></tr>
+<tr><td>flagged, training flows</td><td class="num">0.84%</td><td class="num">-</td></tr>
+<tr class="hl"><td><b>flagged, held-out (unseen) flows</b></td><td class="num"><b>2.4% (49)</b></td><td class="num"><b>6.6% (134)</b></td></tr>
+<tr><td>training time</td><td class="num">0.66 s</td><td class="num">(trained offline)</td></tr>
+</tbody>
+</table>
+<p>Since all these flows are normal traffic of the device, the flag rates are false-alarm rates. Learning the device's own behaviour cut anomaly false alarms by about <b>2.7×</b> on real, unseen traffic. It still stays above the 1% target, because traffic drifts between the training period and the later test period: new sites, different times of day. This supports the daily retraining built into the worker and is a target for future improvement. On the live console the device's baseline was active, trained on 1,508 flows at its first activation (version 1).</p>
+<div class="callout note"><span class="label">Scope of this evidence</span><p>One cloud server, about an hour of synthetic-but-real browsing; not a household with phones, TVs and many users. A real home measurement (laptop or Raspberry Pi agent over days) is still needed for a trustworthy false-positive rate.</p></div>
+</section>

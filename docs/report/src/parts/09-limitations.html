@@ -1,0 +1,41 @@
+<section data-arabic="9">
+<h1 class="part" data-num="IX" id="part-limitations">Limitations, risks and roadmap</h1>
+<p class="part-intro">A security tool is only trustworthy if its limits are known. This part collects, in one place, everything the code and the measurements show CyberTron cannot do yet, and the work planned to address it.</p>
+
+<h2>Known limitations</h2>
+<table>
+<thead><tr><th style="width:24%">Limitation</th><th>Explanation and evidence</th></tr></thead>
+<tbody>
+<tr><td><b>Optimistic dataset numbers</b></td><td>The 99.78% recall and 1.05% false-positive rate come from a random split of CIC-IDS2017: near-identical flows of one attack session sit on both sides of the split, the labels contain documented errors, and the benign traffic is synthetic 2017 office traffic. A time-based split would score lower, real homes lower still (section 5.14).</td></tr>
+<tr><td><b>Domain gap</b></td><td>The model learned CICFlowMeter features and scores nfstream features. Payload accounting, unit conversion and recomputed derived features align them, but timestamp resolution (ms vs µs), flag counting and flow timeouts differ. The classifier transferred well live (0 of 140 false positives); the global anomaly model did not (11.4%, then 6.6% on 2,030 unseen flows).</td></tr>
+<tr><td><b>Slow, stealthy and multi-flow attacks</b></td><td>Each flow is judged alone, apart from the scan counters. Beaconing (regular small requests), DNS tunnelling (many tiny queries) and the lab's SSH brute force were missed until a rule or the device baseline caught them. A scan slower than 21 ports per minute, or spread over hosts in probes larger than 4 packets, stays under the Tier-1 thresholds.</td></tr>
+<tr><td><b>Baseline poisoning</b></td><td>A device baseline learns from all flows not flagged by rules or the classifier, including anomaly-flagged ones. An attack that is present during the learning period, or long enough to dominate a 7-day window, becomes "normal" for that device. The adaptivity demo shows the mechanism (the missed brute force was itself training data).</td></tr>
+<tr><td><b>Detection delay</b></td><td>A flow exists only once nfstream exports it: at least 15 s after its last packet, longer when a long-lived connection blocks the cache (60 to 90 s observed in a quiet lab, section 3.15), plus shipping, scoring and the dashboard's 15 s polling. CyberTron reports attacks within tens of seconds, not instantly.</td></tr>
+<tr><td><b>One worker, one server</b></td><td>The default deployment runs one worker process; scan windows, alert aggregation and caches live in its memory (lost on restart, not shared between workers). The stream design allows more consumers, but per-agent state would then need to be shared. The whole console is one virtual machine: no high availability.</td></tr>
+<tr><td><b>At-least-once processing</b></td><td>A crash between commit and acknowledgement stores some flows twice; a permanently failing message is retried forever (no dead-letter queue).</td></tr>
+<tr><td><b>Agent per device, not a home sensor</b></td><td>On a normal switched network an agent sees only its own computer's traffic. Phones, TVs and smart-home devices cannot run the agent and are therefore invisible unless the agent runs on the router or a mirror port. Only Linux is supported natively; macOS is for development, Windows is deferred.</td></tr>
+<tr><td><b>Detection only</b></td><td>Nothing is blocked. The dashboard tells people what to do, but the response is up to them.</td></tr>
+<tr><td><b>Trust in the endpoint and the server</b></td><td>A compromised device can send false flows or stop its agent; the console operator can see all tenants' metadata (no end-to-end encryption between agent and tenant).</td></tr>
+<tr><td><b>Small evaluations</b></td><td>Lab: one victim, one run per scenario, tens of flows for several scenarios. Live: one cloud server for about an hour. Novel-attack test: 47 flows. All percentages have wide uncertainty.</td></tr>
+</tbody>
+</table>
+
+<h2>Risks</h2>
+<ul>
+<li><b>False reassurance.</b> A green "Your home network looks safe" banner only means nothing was <i>detected</i>. Given the missed scenarios above, users should not read it as a guarantee.</li>
+<li><b>Alert fatigue.</b> Even 2.4% of flows flagged by a device baseline is many flows on a busy home network; aggregation (one anomaly alert per source per 15 minutes, low severity) keeps the number of warnings manageable, but people may learn to ignore "Low priority" warnings.</li>
+<li><b>Over-broad feedback.</b> "This is fine" on a whole IP address or on <code>*.domain</code> silences everything to it on that device, including a future attack through the same server. The dialog warns about this, and defaults "fine" to one device.</li>
+<li><b>Model supply chain.</b> Joblib model files can execute code when loaded; they must come only from the project's own releases.</li>
+<li><b>Shared certificate domain.</b> Consoles on sslip.io depend on a third-party DNS service and share Let's Encrypt rate limits.</li>
+</ul>
+
+<h2>Roadmap</h2>
+<p>The following work is planned (it is <b>not implemented</b> in the code described in this report):</p>
+<div class="grid2">
+<div class="card"><h4>Red/blue security loop</h4><p>Regularly attack the system itself (red team: the attack lab extended with new scenarios such as slow scans, other tunnelling methods, and attacks on the console's own API) and turn every miss into an improvement (blue team: new rules, heuristics or features), re-running the same scored scenarios to prove each fix, as the adaptivity demo does today.</p></div>
+<div class="card"><h4>Model-improvement loop</h4><p>Reduce the domain gap by training on features extracted with nfstream itself (for example by replaying the CIC-IDS2017 packet captures through nfstream, an option noted in the project notes), evaluate with time-based splits, use confirmed alerts and "this is fine" answers as new labelled data, and add multi-flow features (timing regularity, number of distinct names per resolver) for beaconing and tunnelling.</p></div>
+<div class="card"><h4>Raspberry Pi home sensor</h4><p>A small always-on sensor at the router or on a mirror port, running the same agent, so that phones, TVs and IoT devices are covered. The agent was built for this from the start: Linux, arm64, systemd, minimal capabilities, and a transport-independent FlowRecord.</p></div>
+<div class="card"><h4>Enforcement (active response)</h4><p>Graduated, reversible and audited responses (log → alert → block → isolate): quarantine a device with nftables (by MAC/IP) or a separate network, block websites by DNS sinkhole, SNI or IP; never automatically block the gateway or DNS; decide whether to fail open or closed. Until then, the wording contract keeps "block" out of the interface.</p></div>
+</div>
+<p>Smaller items visible in the code and documentation: sharing scan and aggregation state between several workers, a dead-letter path for poison messages, time-paginated flow APIs (the benchmark's API fallback can only fetch the newest 500 flows), an optional ESP32 Wi-Fi sensor for attacks below IP (deauthentication, rogue access points), and Windows/macOS agents.</p>
+</section>

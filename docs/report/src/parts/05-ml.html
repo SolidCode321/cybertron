@@ -1,0 +1,281 @@
+<section data-arabic="5">
+<h1 class="part" data-num="V" id="part-ml">Machine learning</h1>
+<p class="part-intro">Tier 2 (the classifier) and the global Tier 3 model (the anomaly detector) are trained offline, on a laptop, from a public research dataset, and shipped to consoles as three files. This part explains the dataset, every cleaning step, the 42 features one by one, the training and selection of the models, how the decision thresholds were chosen, and what the results do and do not mean. All numbers come from <code>ml/reports/REPORT.md</code> and <code>ml/reports/metrics.json</code> (model <code>2026.12.10-1</code>).</p>
+
+<h2>The CIC-IDS2017 dataset</h2>
+<p><b>CIC-IDS2017</b> was published by the Canadian Institute for Cybersecurity (University of New Brunswick). Researchers built a small company network, generated realistic background activity for its users with automated "benign profile" agents (web browsing, email, file transfers, SSH...), and ran real attacks against it from a separate attacker network during five working days in July 2017. They recorded every packet and converted the recordings into flows with their own tool, <b>CICFlowMeter</b>, which computes about 80 statistics per flow. Each flow was labelled BENIGN or with the attack running at that time. The attack schedule, as reflected in the file names, is:</p>
+<table class="compact">
+<thead><tr><th>File (TrafficLabelling)</th><th>Main attacks</th><th class="num">Rows</th></tr></thead>
+<tbody>
+<tr><td>Monday-WorkingHours</td><td>none (benign only)</td><td class="num">529,918</td></tr>
+<tr><td>Tuesday-WorkingHours</td><td>FTP-Patator, SSH-Patator (password brute force)</td><td class="num">445,909</td></tr>
+<tr><td>Wednesday-workingHours</td><td>DoS Hulk, GoldenEye, slowloris, Slowhttptest; Heartbleed</td><td class="num">692,703</td></tr>
+<tr><td>Thursday-Morning-WebAttacks</td><td>web brute force, XSS, SQL injection</td><td class="num">458,968</td></tr>
+<tr><td>Thursday-Afternoon-Infilteration</td><td>Infiltration</td><td class="num">288,602</td></tr>
+<tr><td>Friday-Morning</td><td>Bot</td><td class="num">191,033</td></tr>
+<tr><td>Friday-Afternoon-PortScan</td><td>PortScan</td><td class="num">286,467</td></tr>
+<tr><td>Friday-Afternoon-DDos</td><td>DDoS</td><td class="num">225,745</td></tr>
+</tbody>
+</table>
+<p>The project uses the 8 <code>TrafficLabelling</code> CSV files (85 columns, about 1.2 GB), placed in <code>ml/data/TrafficLabelling/</code> (not committed). Why this dataset? It is labelled (needed for supervised learning), public (so results are reproducible), widely used (results can be compared) and expressed as flow features that nfstream can also compute live.</p>
+
+<h2>Loading and cleaning</h2>
+<p><code>load_cic</code> (<code>ml/cybertron_ml/data.py</code>) handles the dataset's known quirks:</p>
+<ul>
+<li><b>Only needed columns are read</b>: the 36 CIC columns that map to CyberTron's features, plus IPs, ports and timestamp (kept for analysis only, never features), plus the label. Column names have stray spaces; they are stripped. Files are read as Latin-1 text.</li>
+<li><b>Empty rows</b>: the Thursday web-attack file ends with 288,602 completely empty rows (",,,,"). Rows without a label are dropped. 2,830,743 rows remain.</li>
+<li><b>Broken labels</b>: labels like <code>Web Attack � Brute Force</code> contain a broken dash character from an encoding error; <code>normalize_label</code> replaces the bad characters with "-" and collapses spaces. Any label not in the known list stops the program (so a new dataset version cannot silently mislabel data).</li>
+<li><b>Infinite and missing values</b>: CIC's rate columns contain "Infinity" and "NaN" (from divisions by a zero duration). Numbers are parsed with "errors become NaN", infinities become NaN, and NaN becomes 0 (<code>from_cic_frame</code>). Negative durations and inter-arrival times (clock artefacts) are clamped to 0. CIC's own derived rate columns are not used at all: CyberTron recomputes them (section 5.4).</li>
+<li><b>Cache</b>: the parsed table is saved with joblib in <code>ml/data/cache/</code>, keyed by the files' names, sizes and dates, so later runs load in seconds.</li>
+</ul>
+
+<h2>Label families and held-out novel attacks</h2>
+<p>Fifteen labels are grouped into seven <b>families</b> (<code>LABEL_FAMILY</code> in <code>features.py</code>), because what matters to a household is the kind of attack, and because grouping gives rare labels more examples:</p>
+<table class="compact">
+<thead><tr><th>Family</th><th>CIC labels</th><th>Alert kind in the console</th></tr></thead>
+<tbody>
+<tr><td>BENIGN</td><td>BENIGN</td><td>(no alert)</td></tr>
+<tr><td>DoS</td><td>DoS Hulk, DoS GoldenEye, DoS slowloris, DoS Slowhttptest</td><td><code>dos</code></td></tr>
+<tr><td>DDoS</td><td>DDoS</td><td><code>ddos</code></td></tr>
+<tr><td>PortScan</td><td>PortScan</td><td><code>port_scan</code></td></tr>
+<tr><td>BruteForce</td><td>FTP-Patator, SSH-Patator</td><td><code>brute_force</code></td></tr>
+<tr><td>Bot</td><td>Bot</td><td><code>botnet</code></td></tr>
+<tr><td>WebAttack</td><td>Web Attack - Brute Force, - XSS, - Sql Injection</td><td><code>web_attack</code></td></tr>
+</tbody>
+</table>
+<p>Two labels are far too rare to learn: <b>Heartbleed</b> (11 flows) and <b>Infiltration</b> (36 flows). They are removed from supervised training entirely (<code>NOVEL_LABELS</code>) and used as a <b>"novel attack" test set</b>: 47 flows of attacks the classifier has never seen, to test whether the anomaly tier notices something new (section 5.11).</p>
+
+<h2>The 42 features, one by one</h2>
+<p><code>ml/cybertron_ml/features.py</code> is the single source of truth for the feature space, used both by training (from CIC columns, <code>from_cic_frame</code>) and by the console (from live FlowRecords, <code>from_flow_record</code>). Its version is <code>FEATURE_VERSION = "1"</code>, and the model card lists the 42 names in order; the console refuses a model whose list differs. Canonical units are CICFlowMeter's: <b>microseconds</b> (µs) for times and <b>payload bytes</b> for sizes. For each live value, the code looks first at the top level of the FlowRecord, then inside its <code>features</code> dictionary; a missing value becomes 0.</p>
+<table class="compact feat">
+<thead><tr><th class="num">#</th><th>Feature</th><th>CIC-IDS2017 column</th><th>Live source (nfstream, FlowRecord)</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td class="num">1</td><td><code>duration_us</code></td><td>Flow Duration</td><td><code>duration_ms</code> × 1000 (or end − start)</td><td>length of the flow</td></tr>
+<tr><td class="num">2</td><td><code>protocol</code></td><td>Protocol</td><td><code>protocol</code></td><td>6 TCP, 17 UDP, 1 ICMP</td></tr>
+<tr><td class="num">3</td><td><code>fwd_packets</code></td><td>Total Fwd Packets</td><td><code>src2dst_packets</code></td><td>packets sent by the initiator</td></tr>
+<tr><td class="num">4</td><td><code>bwd_packets</code></td><td>Total Backward Packets</td><td><code>dst2src_packets</code></td><td>packets sent back</td></tr>
+<tr><td class="num">5</td><td><code>fwd_bytes</code></td><td>Total Length of Fwd Packets</td><td><code>src2dst_bytes</code></td><td>payload bytes sent by the initiator</td></tr>
+<tr><td class="num">6</td><td><code>bwd_bytes</code></td><td>Total Length of Bwd Packets</td><td><code>dst2src_bytes</code></td><td>payload bytes sent back</td></tr>
+<tr><td class="num">7-10</td><td><code>fwd_pkt_len_max/min/mean/std</code></td><td>Fwd Packet Length Max/Min/Mean/Std</td><td><code>src2dst_max/min/mean/stddev_ps</code></td><td>size statistics of initiator packets</td></tr>
+<tr><td class="num">11-14</td><td><code>bwd_pkt_len_max/min/mean/std</code></td><td>Bwd Packet Length Max/Min/Mean/Std</td><td><code>dst2src_..._ps</code></td><td>size statistics of reply packets</td></tr>
+<tr><td class="num">15-18</td><td><code>pkt_len_min/max/mean/std</code></td><td>Min/Max Packet Length, Packet Length Mean/Std</td><td><code>bidirectional_..._ps</code></td><td>size statistics, both directions</td></tr>
+<tr><td class="num">19-22</td><td><code>flow_iat_mean/std/max/min</code></td><td>Flow IAT Mean/Std/Max/Min</td><td><code>bidirectional_..._piat_ms</code> × 1000</td><td>time between consecutive packets ("inter-arrival time", IAT), both directions</td></tr>
+<tr><td class="num">23-26</td><td><code>fwd_iat_mean/std/max/min</code></td><td>Fwd IAT Mean/Std/Max/Min</td><td><code>src2dst_..._piat_ms</code> × 1000</td><td>IAT of initiator packets</td></tr>
+<tr><td class="num">27-30</td><td><code>bwd_iat_mean/std/max/min</code></td><td>Bwd IAT Mean/Std/Max/Min</td><td><code>dst2src_..._piat_ms</code> × 1000</td><td>IAT of reply packets</td></tr>
+<tr><td class="num">31-36</td><td><code>fin/syn/rst/psh/ack/urg_count</code></td><td>FIN/SYN/RST/PSH/ACK/URG Flag Count</td><td><code>bidirectional_fin/syn/rst/psh/ack/urg_packets</code></td><td>how many packets carried each TCP flag</td></tr>
+<tr class="hl"><td class="num">37</td><td><code>total_packets</code></td><td colspan="2">fwd_packets + bwd_packets</td><td>derived</td></tr>
+<tr class="hl"><td class="num">38</td><td><code>total_bytes</code></td><td colspan="2">fwd_bytes + bwd_bytes</td><td>derived</td></tr>
+<tr class="hl"><td class="num">39</td><td><code>flow_bytes_per_s</code></td><td colspan="2">total_bytes / (duration_us / 10⁶), 0 if duration is 0</td><td>derived throughput</td></tr>
+<tr class="hl"><td class="num">40</td><td><code>flow_packets_per_s</code></td><td colspan="2">total_packets / duration in s, 0 if duration is 0</td><td>derived packet rate</td></tr>
+<tr class="hl"><td class="num">41</td><td><code>down_up_ratio</code></td><td colspan="2">bwd_packets / fwd_packets, 0 if no forward packet</td><td>derived; high for downloads, low for uploads</td></tr>
+<tr class="hl"><td class="num">42</td><td><code>avg_packet_size</code></td><td colspan="2">total_bytes / total_packets, 0 if no packet</td><td>derived</td></tr>
+</tbody>
+</table>
+<p>The six highlighted <b>derived</b> features are computed by the same formulas in both domains (<code>_derive</code> live, vectorised in <code>from_cic_frame</code>), instead of using CIC's precomputed columns that contain infinities and slight definition differences.</p>
+<div class="callout why"><span class="label">Why the domain alignment matters</span><p>The model learns from CICFlowMeter's numbers and is applied to nfstream's numbers. If "bytes" meant payload in one and whole packets in the other, every size feature would be shifted and the model would see nonsense. Three choices keep the two worlds compatible: (1) the agent runs nfstream with <code>accounting_mode=3</code> (payload sizes, like CICFlowMeter); (2) milliseconds are converted to microseconds; (3) derived features are recomputed identically. Remaining gaps are documented in the code: nfstream's timestamps have millisecond resolution (so short flows have IATs of exactly 0 or 1,000 µs live), flag counting and flow timeouts are implemented differently, and CICFlowMeter has known counter bugs.</p></div>
+<div class="callout warn"><span class="label">Deliberately not a feature: the destination port</span><p>In CIC-IDS2017 the destination port is a shortcut: the attacks targeted ports 21, 22, 80 and 8080. A model given the port would learn "port 22 = brute force", score beautifully on the dataset, and fail in a home. Ports are therefore left to the Tier 1 rules. IP addresses and timestamps are excluded for the same reason (they identify the lab, not the behaviour).</p></div>
+
+<h2>Deduplication and conflicting labels</h2>
+<p>After features are computed (on the 2,830,696 non-novel rows), <code>deduplicate</code> hashes each row's 42 values and its family label:</p>
+<ol>
+<li><b>Exact duplicates</b> (same 42 values and same label): keep the first, drop the rest: <b>838,915</b> rows dropped. Many attack tools send identical tiny flows; PortScan in particular shrinks from 158,930 to 1,813 rows.</li>
+<li><b>Conflicting labels</b>: if, after step 1, the same 42 values still appear more than once, they must carry different labels (for example a one-packet flow that looks identical whether it is benign or part of an attack). No model can learn the "right" answer for such a vector, so every row of it is dropped: <b>2,440</b> rows (1,176 distinct vectors).</li>
+</ol>
+<p>Result: <b>1,989,341</b> unique rows.</p>
+<div class="callout why"><span class="label">Why this matters</span><p>Without deduplication, identical flows would land in both the training and the test set, and the test would partly measure memory rather than understanding. This kind of leakage is a well-known pitfall in published CIC-IDS2017 results.</p></div>
+<table class="compact">
+<thead><tr><th>Family</th><th class="num">Before dedup</th><th class="num">After dedup</th><th class="num">Train</th><th class="num">Validation</th><th class="num">Test</th></tr></thead>
+<tbody>
+<tr><td>BENIGN</td><td class="num">2,273,097</td><td class="num">1,655,254</td><td class="num">1,158,677</td><td class="num">248,288</td><td class="num">248,289</td></tr>
+<tr><td>Bot</td><td class="num">1,966</td><td class="num">1,229</td><td class="num">860</td><td class="num">185</td><td class="num">184</td></tr>
+<tr><td>BruteForce</td><td class="num">13,835</td><td class="num">8,933</td><td class="num">6,253</td><td class="num">1,340</td><td class="num">1,340</td></tr>
+<tr><td>DDoS</td><td class="num">128,027</td><td class="num">127,997</td><td class="num">89,598</td><td class="num">19,199</td><td class="num">19,200</td></tr>
+<tr><td>DoS</td><td class="num">252,661</td><td class="num">192,108</td><td class="num">134,476</td><td class="num">28,816</td><td class="num">28,816</td></tr>
+<tr><td>PortScan</td><td class="num">158,930</td><td class="num">1,813</td><td class="num">1,269</td><td class="num">272</td><td class="num">272</td></tr>
+<tr><td>WebAttack</td><td class="num">2,180</td><td class="num">2,007</td><td class="num">1,405</td><td class="num">301</td><td class="num">301</td></tr>
+<tr><td><b>Total</b></td><td class="num"></td><td class="num">1,989,341</td><td class="num">1,392,538</td><td class="num">298,401</td><td class="num">298,402</td></tr>
+</tbody>
+</table>
+<p>The split (<code>prepare</code>) is <b>stratified</b> 70 / 15 / 15 with seed 42, done in two steps with scikit-learn's <code>train_test_split</code>: 70% train vs 30% rest, then the rest halved into validation and test, each time keeping every family's proportion. The same seed rebuilds the identical test set when the benchmark is re-run alone.</p>
+
+<h2>Training Tier 2: RandomForest versus XGBoost</h2>
+<p><code>run</code> in <code>ml/cybertron_ml/train.py</code> trains two candidate classifiers on the training set, with families encoded as integers 0..6 in the alphabetical order of the model card (BENIGN, Bot, BruteForce, DDoS, DoS, PortScan, WebAttack):</p>
+<div class="grid2">
+<div class="card"><h4>RandomForest (<code>make_rf</code>)</h4>
+<ul class="small">
+<li>100 trees, <code>max_features="sqrt"</code> (6 of 42 per split)</li>
+<li><code>class_weight="balanced_subsample"</code> (imbalance, section 1.5.7)</li>
+<li><code>max_depth=30</code>, <code>max_leaf_nodes=3000</code>: bounds the file size</li>
+<li>all CPU cores for training; set back to 1 core afterwards, because the console scores small batches where thread overhead dominates</li>
+<li>if the saved file exceeded 50 MB, trees would be dropped until it fits (not needed: 11.6 MB)</li>
+</ul></div>
+<div class="card"><h4>XGBoost (<code>make_xgb</code>)</h4>
+<ul class="small">
+<li>up to 500 boosting rounds, <code>max_depth=8</code>, <code>learning_rate=0.1</code></li>
+<li><code>tree_method="hist"</code> (fast histogram-based splits, 256 bins)</li>
+<li><code>subsample=0.9</code>, <code>colsample_bytree=0.8</code> (randomness against overfitting)</li>
+<li>balanced <b>sample weights</b> (same rule as class weights)</li>
+<li>early stopping: stop when the validation loss has not improved for 25 rounds</li>
+<li>depth reduced by 2 and retrained if the file exceeded 50 MB</li>
+</ul></div>
+</div>
+<p>Both are scored on the <b>validation</b> set; the one with the higher macro-F1 is kept (<code>chosen = max(comparison, key=macro_f1)</code>):</p>
+<table class="compact">
+<thead><tr><th>Model</th><th class="num">Val macro-F1</th><th class="num">Val weighted-F1</th><th class="num">Val accuracy</th><th class="num">Training time</th><th class="num">File size</th></tr></thead>
+<tbody>
+<tr class="hl"><td><b>random_forest</b> (selected)</td><td class="num">0.9573</td><td class="num">0.9987</td><td class="num">0.9987</td><td class="num">164 s</td><td class="num">11.6 MB</td></tr>
+<tr><td>xgboost</td><td class="num">0.9572</td><td class="num">0.9984</td><td class="num">0.9984</td><td class="num">347 s</td><td class="num">4.0 MB</td></tr>
+</tbody>
+</table>
+<p>The two are practically tied; the forest wins by 0.0001 and trains twice as fast. The whole run (data, both models, anomaly model, evaluation) took 574 s on an Apple-silicon laptop (Python 3.12).</p>
+
+<h2>Choosing the decision thresholds</h2>
+<p>The classifier outputs probabilities; the console needs two cut-offs: above <code>malicious</code> an alert is "Important", between <code>suspicious</code> and <code>malicious</code> it is "Worth a look". <code>calibrate_thresholds</code> chooses them on the validation set:</p>
+<ol>
+<li>Consider only validation flows whose top class is an attack (top class ≠ BENIGN): 50,231 flows.</li>
+<li>For each candidate threshold <i>t</i> on a grid (0.30, 0.31, ..., 0.98, then 0.99, 0.995, 0.999), compute the <b>precision</b> among those flows with probability ≥ <i>t</i>: the share that really are attacks (with at least 20 such flows).</li>
+<li><b>malicious</b> = the smallest <i>t</i> ≥ 0.80 with precision ≥ 0.99. <b>suspicious</b> = the smallest <i>t</i> between 0.50 and <i>malicious</i> with precision ≥ 0.90.</li>
+<li>If no threshold qualifies (degenerate data), fall back to 0.90 / 0.60.</li>
+</ol>
+<p>Result: <b>malicious = 0.80</b>, <b>suspicious = 0.50</b>, no fallback. Validation precision at 0.80 is 0.9977 with 99.26% of attack-predicted flows above it; at 0.50, 0.9950 with 100% coverage. In other words, the targets were already met at the lowest allowed values.</p>
+<div class="callout why"><span class="label">Why the floors 0.80 and 0.50</span><p>CIC-IDS2017 is so easy to separate that 99% precision would be reached at very low probabilities, say 0.35. But live nfstream traffic is not CIC traffic: probabilities there are less trustworthy. The code therefore never goes below 0.80 for "malicious" and 0.50 for "suspicious" (<code>FLOOR_MALICIOUS</code>, <code>FLOOR_SUSPICIOUS</code>), a deliberately conservative choice.</p></div>
+
+
+<h2>The global anomaly model (Tier 3)</h2>
+<p><code>make_anomaly</code> builds a two-step <b>pipeline</b>: <code>FunctionTransformer(np.arcsinh)</code> (compress the huge ranges, section 1.5.6) followed by <code>IsolationForest(n_estimators=200, max_samples=512, contamination="auto", random_state=42)</code>. It is trained only on the <b>benign rows of the training set</b> (1,158,677 flows): it learns "normal", nothing else. Each of the 200 trees is built on a random sample of 512 of them.</p>
+<p>Its threshold is the <b>1st percentile</b> of the scores of the benign <b>validation</b> flows: by construction about 1% of normal validation flows fall below it. Result: <b>−0.616555</b>, measured validation false-positive rate exactly 1.00%. The arcsinh function is a plain numpy function, so the saved file can be loaded by the console without importing any CyberTron code.</p>
+
+<h2>Results on the held-out test set</h2>
+<p>The test set (298,402 flows) was never used for training or tuning. Per family, with the argmax prediction (the top class, before thresholds):</p>
+<table class="compact">
+<thead><tr><th>Family</th><th class="num">Precision</th><th class="num">Recall</th><th class="num">F1</th><th class="num">Test flows</th></tr></thead>
+<tbody>
+<tr><td>BENIGN</td><td class="num">0.9996</td><td class="num">0.9991</td><td class="num">0.9993</td><td class="num">248,289</td></tr>
+<tr><td>Bot</td><td class="num">0.6111</td><td class="num">0.9565</td><td class="num">0.7458</td><td class="num">184</td></tr>
+<tr><td>BruteForce</td><td class="num">0.9985</td><td class="num">0.9940</td><td class="num">0.9963</td><td class="num">1,340</td></tr>
+<tr><td>DDoS</td><td class="num">0.9989</td><td class="num">0.9991</td><td class="num">0.9990</td><td class="num">19,200</td></tr>
+<tr><td>DoS</td><td class="num">0.9968</td><td class="num">0.9976</td><td class="num">0.9972</td><td class="num">28,816</td></tr>
+<tr><td>PortScan</td><td class="num">0.9813</td><td class="num">0.9669</td><td class="num">0.9741</td><td class="num">272</td></tr>
+<tr><td>WebAttack</td><td class="num">0.9899</td><td class="num">0.9734</td><td class="num">0.9816</td><td class="num">301</td></tr>
+</tbody>
+</table>
+<p><b>Macro-F1 0.9562</b>, weighted-F1 0.9989, accuracy 0.9988. As a yes/no attack detector (top class ≠ BENIGN): precision 0.9955, recall 0.9978, F1 0.9967, and a benign false-positive rate of <b>0.09%</b> (225 of 248,289 benign flows).</p>
+<div class="grid2">
+<figure><img src="../assets/ml-confusion-matrix.png" alt="Normalised confusion matrix"><figcaption><b>Figure 15.</b> Confusion matrix, each row divided by its total (the diagonal is the recall of each family). Source: <code>ml/reports/confusion_matrix.png</code>.</figcaption></figure>
+<figure><img src="../assets/ml-pr-curves.png" alt="Precision-recall curves"><figcaption><b>Figure 16.</b> Precision-recall curves per family (one family versus all others). The area under each curve (AP) is 0.98 to 1.00 except Bot (0.895). Source: <code>ml/reports/pr_curves.png</code>.</figcaption></figure>
+</div>
+<table class="compact">
+<thead><tr><th>true \ predicted</th><th class="num">BENIGN</th><th class="num">Bot</th><th class="num">BruteForce</th><th class="num">DDoS</th><th class="num">DoS</th><th class="num">PortScan</th><th class="num">WebAttack</th></tr></thead>
+<tbody>
+<tr><td><b>BENIGN</b></td><td class="num">248,064</td><td class="num">112</td><td class="num">2</td><td class="num">22</td><td class="num">86</td><td class="num">3</td><td class="num">0</td></tr>
+<tr><td><b>Bot</b></td><td class="num">8</td><td class="num">176</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td></tr>
+<tr><td><b>BruteForce</b></td><td class="num">8</td><td class="num">0</td><td class="num">1,332</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td></tr>
+<tr><td><b>DDoS</b></td><td class="num">18</td><td class="num">0</td><td class="num">0</td><td class="num">19,182</td><td class="num">0</td><td class="num">0</td><td class="num">0</td></tr>
+<tr><td><b>DoS</b></td><td class="num">66</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">28,747</td><td class="num">2</td><td class="num">1</td></tr>
+<tr><td><b>PortScan</b></td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">7</td><td class="num">263</td><td class="num">2</td></tr>
+<tr><td><b>WebAttack</b></td><td class="num">8</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">293</td></tr>
+</tbody>
+<caption>Confusion matrix in counts (rows = truth). The weakest point is Bot: 112 benign flows predicted as Bot against 176 real bots, hence Bot's precision of 0.61.</caption>
+</table>
+
+<h2>Feature importance</h2>
+<p>A random forest can report how much each feature reduced the Gini impurity across all its splits ("mean decrease in impurity", section 1.5.3), normalised to sum to 1. The top 15:</p>
+<table class="compact">
+<thead><tr><th class="num">#</th><th>Feature</th><th class="num">Importance</th><th class="num">#</th><th>Feature</th><th class="num">Importance</th></tr></thead>
+<tbody>
+<tr><td class="num">1</td><td><code>total_bytes</code></td><td class="num">0.0687</td><td class="num">9</td><td><code>pkt_len_mean</code></td><td class="num">0.0335</td></tr>
+<tr><td class="num">2</td><td><code>fwd_pkt_len_mean</code></td><td class="num">0.0651</td><td class="num">10</td><td><code>flow_iat_std</code></td><td class="num">0.0333</td></tr>
+<tr><td class="num">3</td><td><code>fwd_bytes</code></td><td class="num">0.0473</td><td class="num">11</td><td><code>down_up_ratio</code></td><td class="num">0.0319</td></tr>
+<tr><td class="num">4</td><td><code>bwd_pkt_len_mean</code></td><td class="num">0.0443</td><td class="num">12</td><td><code>avg_packet_size</code></td><td class="num">0.0319</td></tr>
+<tr><td class="num">5</td><td><code>flow_iat_max</code></td><td class="num">0.0393</td><td class="num">13</td><td><code>flow_iat_mean</code></td><td class="num">0.0300</td></tr>
+<tr><td class="num">6</td><td><code>bwd_packets</code></td><td class="num">0.0378</td><td class="num">14</td><td><code>bwd_bytes</code></td><td class="num">0.0292</td></tr>
+<tr><td class="num">7</td><td><code>fwd_iat_max</code></td><td class="num">0.0369</td><td class="num">15</td><td><code>fwd_pkt_len_max</code></td><td class="num">0.0286</td></tr>
+<tr><td class="num">8</td><td><code>fwd_iat_std</code></td><td class="num">0.0359</td><td></td><td></td><td></td></tr>
+</tbody>
+</table>
+<p>No single feature dominates (the largest is under 7%): the model combines sizes, direction balance and timing. This is healthy: a model resting on one feature would be easy to fool and fragile to measurement differences.</p>
+
+<h2>The full cascade and never-seen attacks</h2>
+<p>The console does not use the raw top class but the cascade with thresholds and the anomaly tier. <code>evaluate.cascade</code> reproduces it offline (without Tier 1, whose rules and scan state depend on live context):</p>
+<table class="compact">
+<thead><tr><th>Cascade verdict (test set)</th><th class="num">All flows</th><th class="num">Benign flows</th><th class="num">Attack flows</th></tr></thead>
+<tbody>
+<tr><td>malicious</td><td class="num">49,880</td><td class="num">97</td><td class="num">49,783</td></tr>
+<tr><td>suspicious</td><td class="num">2,726</td><td class="num">2,505</td><td class="num">221</td></tr>
+<tr><td>benign</td><td class="num">245,796</td><td class="num">245,687</td><td class="num">109</td></tr>
+</tbody>
+</table>
+<div class="grid3">
+<div class="card"><div class="stat">99.78%</div><div class="stat-label">of attack flows flagged (malicious or suspicious)</div></div>
+<div class="card"><div class="stat">1.05%</div><div class="stat-label">of benign flows flagged; only 0.04% as "malicious", the rest "suspicious", mostly by the 1% anomaly tier</div></div>
+<div class="card"><div class="stat">95.05%</div><div class="stat-label">alert precision: share of flagged flows that are real attacks</div></div>
+</div>
+<p>Of the suspicious verdicts, 347 came from the ML tier and 2,379 from the anomaly tier. Tier 3 caught 0.91% of the attack flows that Tier 2 let through; on its own it flags 0.96% of benign test flows and only 0.52% of attack flows: it is not designed for known attacks. Per family, the cascade flags 95.65% of Bot, 99.40% of BruteForce, 99.90% of DDoS, 99.77% of DoS, 100% of PortScan and 97.34% of WebAttack flows.</p>
+<p><b>Novel attacks</b> (never seen in training):</p>
+<table class="compact">
+<thead><tr><th>Label</th><th class="num">Flows</th><th class="num">Tier 2 says attack</th><th class="num">Tier 3 anomaly</th><th class="num">Cascade flagged</th></tr></thead>
+<tbody>
+<tr><td>Heartbleed</td><td class="num">11</td><td class="num">0%</td><td class="num">90.91%</td><td class="num">90.91%</td></tr>
+<tr><td>Infiltration</td><td class="num">36</td><td class="num">0%</td><td class="num">27.78%</td><td class="num">27.78%</td></tr>
+<tr><td><b>all</b></td><td class="num">47</td><td class="num">0%</td><td class="num">42.55%</td><td class="num">42.55%</td></tr>
+</tbody>
+</table>
+<p>The classifier labels every novel flow BENIGN, as expected: it only knows its seven families. The anomaly tier catches 10 of 11 Heartbleed flows (their huge responses to tiny requests are very unusual) but only about a quarter of Infiltration flows (which mostly look like ordinary traffic). With 47 flows this estimate is very uncertain.</p>
+
+<h2>Speed of inference</h2>
+<p><code>measure_latency</code> times the exact console path (FlowRecord dictionaries → <code>from_flow_records</code> → <code>predict_proba</code> → <code>score_samples</code>) in a single process:</p>
+<table class="compact">
+<thead><tr><th>Measure</th><th class="num">Value</th></tr></thead>
+<tbody>
+<tr><td>one flow at a time, median / 95th percentile</td><td class="num">9.8 ms / 10.1 ms</td></tr>
+<tr><td>batch of 500 flows, median / 95th percentile</td><td class="num">30.1 ms / 31.1 ms</td></tr>
+<tr><td>batch breakdown (median): features / classifier / anomaly</td><td class="num">5.3 / 10.0 / 14.8 ms</td></tr>
+<tr><td>throughput in batches</td><td class="num">16,626 flows/s</td></tr>
+</tbody>
+</table>
+<p>Scoring one flow costs almost as much as scoring 500, because most of the time is fixed overhead. This is why the worker scores a whole stream message at once.</p>
+
+<h2>Live validation, and why the global anomaly model failed</h2>
+<p>On 10 December 2026 the model was deployed on the AWS console and an agent (version 0.2.0) ran on an Ubuntu 24.04 cloud server generating ordinary activity: HTTPS visits to ten popular sites, system updates, DNS lookups, clock synchronisation. Of 140 flows scored:</p>
+<table class="compact">
+<thead><tr><th>Tier</th><th class="num">Benign flows flagged live</th><th class="num">Same metric on the CIC test set</th></tr></thead>
+<tbody>
+<tr><td>Tier 2 classifier</td><td class="num"><b>0 / 140 (0.0%)</b></td><td class="num">0.09%</td></tr>
+<tr><td>Tier 3 global anomaly model</td><td class="num"><b>16 / 140 (11.4%)</b></td><td class="num">1.0%</td></tr>
+<tr><td>Alerts after aggregation</td><td class="num">2 (low severity)</td><td class="num">-</td></tr>
+</tbody>
+</table>
+<p>The classifier transferred cleanly to live nfstream data: no false alarm. The anomaly model did not: every flagged flow was a fast bulk HTTPS download from a content-delivery network (0.5 to 1.9 MB in 40 to 400 ms, datacenter speeds) or an idle SSH session, shapes absent from the 2017 office network that defined "normal". Their scores were just past the threshold (−0.62 to −0.66 against −0.617). This is called <b>domain shift</b>: the data the model meets differs from the data it learned from. Aggregation kept it to 2 alerts instead of 16.</p>
+<p>The conclusion, recorded in the report, was that "normal" must be learned per network, which led to the <b>per-device baselines</b> of section 4.13. On a larger live evaluation (6,764 flows of the same cloud agent, section 8.6), the global model flagged 6.6% of unseen benign flows and the device's own baseline 2.4%.</p>
+
+<h2>Artifacts, the model card and distribution</h2>
+<p>Training writes to <code>ml/artifacts/</code>:</p>
+<table class="compact">
+<thead><tr><th>File</th><th class="num">Size</th><th>Content</th></tr></thead>
+<tbody>
+<tr><td><code>classifier.joblib</code></td><td class="num">11.56 MB</td><td>the random forest; <code>predict_proba(X[n,42])</code>, column <i>i</i> = <code>classes[i]</code></td></tr>
+<tr><td><code>anomaly.joblib</code></td><td class="num">1.22 MB</td><td>the arcsinh + IsolationForest pipeline; <code>score_samples(X)</code>, higher = more normal</td></tr>
+<tr><td><code>model_card.json</code></td><td class="num">1.4 KB</td><td>metadata the console validates and displays</td></tr>
+<tr><td><code>cybertron-model.tar.gz</code></td><td class="num">12.70 MB</td><td>the three files above, at the archive root</td></tr>
+<tr><td><code>train_meta.json</code></td><td class="num">-</td><td>split parameters and validation comparison (for re-running the benchmark)</td></tr>
+</tbody>
+</table>
+<p>The <b>model card</b> of the deployed model:</p>
+<pre>{ "model_version": "2026.12.10-1", "feature_version": "1",
+  "features": ["duration_us", "protocol", "fwd_packets", ... 42 names ... "avg_packet_size"],
+  "classes": ["BENIGN", "Bot", "BruteForce", "DDoS", "DoS", "PortScan", "WebAttack"],
+  "classifier": "random_forest",
+  "thresholds": {"malicious": 0.8, "suspicious": 0.5, "anomaly_score": -0.616555},
+  "dataset": "CIC-IDS2017 TrafficLabelling", "trained_at": "2026-12-10T18:30:05+00:00",
+  "metrics": {"macro_f1": 0.956164, "attack_recall": 0.997825,
+              "benign_fpr": 0.01048, "novel_detection_rate": 0.425532} }</pre>
+<p>The dashboard's Home page shows three of these metrics in plain words ("Attacks caught in testing 99.8%", "False alarms on normal traffic 1.0%", "Never-seen-before attacks caught 43%").</p>
+<p><b>Distribution.</b> The tarball is published as an asset of a GitHub Release of the project repository. <code>deploy/fetch-model.sh</code> downloads the latest release (or a given tag), validates it and installs it into <code>deploy/models/</code>, which Docker Compose mounts read-only at <code>/srv/models</code> in the API and worker (section 7.6). <b>Version pinning</b> matters: joblib files only load reliably with the same library versions, so training and the console pin identical versions (numpy 2.5.5, scikit-learn 1.10.0, xgboost 3.4.1, joblib 1.6.0).</p>
+<div class="callout warn"><span class="label">Limitations stated in the ML report itself</span>
+<ul>
+<li><b>Label quality</b>: CIC-IDS2017 has documented labelling and flow-construction errors (Engelen, Rimmer &amp; Joosen, IEEE SPW 2021); the original labels were used.</li>
+<li><b>Random split optimism</b>: flows of one attack run are near-duplicates even after exact deduplication, so test flows have close relatives in training. A time-based split (train Monday-Wednesday, test Thursday-Friday) would give lower numbers; real home traffic lower still.</li>
+<li><b>Lab traffic</b>: the benign traffic is synthetic 2017 office traffic, not modern home or IoT traffic.</li>
+<li><b>Base rate</b>: a 1% anomaly false-positive rate means about 100 suspicious flows per day for a home with 10,000 flows/day, before aggregation.</li>
+</ul></div>
+</section>

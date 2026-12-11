@@ -1,0 +1,116 @@
+<section data-arabic="7">
+<h1 class="part" data-num="VII" id="part-deployment">Deployment and operations</h1>
+<p class="part-intro">A hard requirement of the project is replicability: anyone should be able to run the console with a few commands, on a laptop or in the cloud, and install agents with one line. This part explains how the console is packaged, served over HTTPS, installed on a server or on AWS, updated, backed up and tested automatically.</p>
+
+<h2>Docker Compose: five services</h2>
+<p><b>Docker</b> runs programs in <b>containers</b>: isolated packages that include everything a program needs, so it runs the same everywhere. <b>Docker Compose</b> starts several containers together from one file, <code>deploy/docker-compose.yml</code> (project name <code>cybertron</code>):</p>
+<table class="compact">
+<thead><tr><th>Service</th><th>Image</th><th>Details</th></tr></thead>
+<tbody>
+<tr><td><code>postgres</code></td><td><code>postgres:16-alpine</code></td><td>data in volume <code>pg_data</code>; health check <code>pg_isready</code> every 5 s; <b>no published port</b></td></tr>
+<tr><td><code>redis</code></td><td><code>redis:7-alpine</code></td><td><code>--appendonly yes</code> (stream survives restarts), volume <code>redis_data</code>; health check <code>redis-cli ping</code>; no published port</td></tr>
+<tr><td><code>api</code></td><td>built from <code>console/Dockerfile</code> → <code>cybertron-console:local</code></td><td>waits until Postgres and Redis are healthy; runs migrations then uvicorn; health check = <code>GET /api/v1/health</code> every 10 s (40 s start period); mounts <code>./models</code> read-only at <code>/srv/models</code></td></tr>
+<tr><td><code>worker</code></td><td>the same image (never pulled from a registry)</td><td>command <code>python -m app.worker</code>; starts after the API is healthy; same model mount</td></tr>
+<tr><td><code>web</code></td><td>built from <code>deploy/web.Dockerfile</code> → <code>cybertron-web:local</code></td><td>Caddy + the built dashboard; publishes <code>HTTP_PORT</code> (80) and <code>HTTPS_PORT</code> (443, TCP and UDP for HTTP/3); volumes for certificates</td></tr>
+</tbody>
+</table>
+<p>All services restart automatically (<code>unless-stopped</code>) and keep at most 3 log files of 10 MB. API and worker share one environment block built from <code>deploy/.env</code>; <code>SECRET_KEY</code> and <code>POSTGRES_PASSWORD</code> are mandatory (Compose refuses to start without them). The database URL is assembled from the Postgres variables, so the password is written only once. <code>web.Dockerfile</code> has two stages: Node 22 runs <code>npm ci</code> and <code>npm run build</code>, then the <code>dist</code> folder is copied into a <code>caddy:2.8.4-alpine</code> image and the Caddyfile is validated during the build.</p>
+
+<h2>Caddy: reverse proxy and automatic HTTPS</h2>
+<p>A <b>reverse proxy</b> is the single front door that receives all requests and forwards each to the right internal service. <code>deploy/Caddyfile</code> defines one site whose address comes from <code>SITE_ADDRESS</code>:</p>
+<ul>
+<li><code>:80</code> (default): plain HTTP on any name, for local use;</li>
+<li><code>1-2-3-4.sslip.io</code> or <code>console.example.com</code>: Caddy then obtains a certificate automatically from <b>Let's Encrypt</b> using the <b>ACME</b> protocol (it proves control of the name by answering a challenge on port 80), renews it before expiry, and redirects HTTP to HTTPS.</li>
+</ul>
+<p><b>sslip.io</b> is a public DNS service that answers any name of the form <code>a-b-c-d.sslip.io</code> with the IP address a.b.c.d. A server without its own domain can therefore get a valid HTTPS certificate immediately. (Caveat from <code>deploy/aws/README.md</code>: Let's Encrypt rate-limits per registered domain and sslip.io is shared by everyone; if issuance fails, use your own domain.)</p>
+<p>Inside the site block: responses are compressed (zstd, gzip); the security headers of section 4.5 are added to every response (HSTS only over HTTPS); <code>/api/*</code>, <code>/install.sh</code> and <code>/downloads/*</code> go to <code>api:8000</code> with a 10 MB body limit; everything else is served from <code>/srv/www</code> with "single-page application" fallback (unknown paths return <code>index.html</code>). Cache headers: files under <code>/assets/</code> have content hashes in their names and never change, so they are cached for a year (<code>immutable</code>); every other file gets <code>Cache-Control: no-cache</code>, so browsers always pick up a new dashboard after an update.</p>
+
+<h2>Secrets: <code>gen-env.sh</code></h2>
+<p><code>deploy/gen-env.sh</code> creates <code>deploy/.env</code> from <code>deploy/.env.example</code>, and never overwrites an existing one. It generates <code>SECRET_KEY</code> (32 random bytes as 64 hex characters, with <code>openssl rand</code>, or <code>/dev/urandom</code> if openssl is missing) and <code>POSTGRES_PASSWORD</code> (24 random bytes). Options:</p>
+<ul>
+<li>no option: local development: <code>ENV=dev</code>, <code>SITE_ADDRESS=:80</code>, <code>PUBLIC_URL=http://localhost</code>, registration open, sign-up limit raised to 50/hour (so <code>make e2e</code> can be re-run);</li>
+<li><code>--domain D</code>: <code>ENV=prod</code>, <code>SITE_ADDRESS=D</code>, <code>PUBLIC_URL=https://D</code>;</li>
+<li><code>--prod</code>: production without a domain.</li>
+</ul>
+<p>Production also sets <code>ALLOW_REGISTRATION=false</code> (invite-only after the first account) and the sign-up limit 5/hour. The file is written through a temporary file with <code>umask 077</code> and ends with permissions 600 (readable only by its owner).</p>
+
+<h2>One-command server install: <code>bootstrap.sh</code></h2>
+<p><code>deploy/bootstrap.sh</code> turns a fresh Ubuntu 22.04/24.04 server into a running console. It is idempotent: running it again updates the code and keeps the data and secrets. It logs everything to <code>/var/log/cybertron-bootstrap.log</code> (mode 600).</p>
+<ol class="steps">
+<li><b>Swap</b>: if the machine has less than 3 GB RAM and no swap, create a 2 GB swap file (building images on a 2 GB instance needs it).</li>
+<li><b>Packages</b>: git and curl; Docker Engine from <code>get.docker.com</code> if missing; the Compose plugin; enable Docker.</li>
+<li><b>Code</b>: clone the repository (default branch <code>main</code>) into <code>/opt/cybertron-console</code>, or on re-runs fetch and hard-reset to the latest commit.</li>
+<li><b>Self re-exec</b>: the script fingerprints itself (SHA-256) at the start. If the update just brought a different <code>bootstrap.sh</code>, it re-runs the new version once (marked with <code>CYBERTRON_BOOTSTRAP_REEXEC=1</code>), so new installation steps apply on this very update. The whole script is wrapped in <code>{ ... }</code> so that bash reads it completely before running; otherwise <code>git reset</code> overwriting the file mid-run could make bash execute garbage.</li>
+<li><b>Public address</b>: if <code>deploy/.env</code> does not exist, determine the name: <code>--domain</code>, or the public IP from the AWS instance metadata service (using an IMDSv2 token), or from <code>checkip.amazonaws.com</code>, turned into <code>a-b-c-d.sslip.io</code>; then run <code>gen-env.sh --prod --domain …</code>.</li>
+<li><b>Model</b>: run <code>fetch-model.sh</code>; a failure is only a warning (rules-only until a model exists).</li>
+<li><b>Start</b>: <code>docker compose up -d --build --remove-orphans</code>; if the model card changed, restart API and worker to load it; prune old images.</li>
+<li><b>Backups</b>: install <code>cybertron-backup.service</code> and <code>cybertron-backup.timer</code> into systemd and enable the timer (section 7.7).</li>
+<li><b>Health</b>: wait up to about 7.5 minutes for the API container to be "healthy", then print the console URL and hints; warn if registration is open.</li>
+</ol>
+
+<h2>AWS: CloudFormation</h2>
+<p><b>AWS CloudFormation</b> creates cloud resources from a template file. <code>deploy/aws/cybertron-console.yaml</code> creates, in the account's default network:</p>
+<table class="compact">
+<thead><tr><th>Resource</th><th>Configuration</th><th>Why</th></tr></thead>
+<tbody>
+<tr><td><code>SecurityGroup</code> (firewall)</td><td>inbound TCP 80, TCP 443, UDP 443 from anywhere; <b>no SSH (22)</b></td><td>web, certificate challenge, HTTP/3; nothing else exposed</td></tr>
+<tr><td><code>InstanceRole</code> + <code>InstanceProfile</code></td><td>managed policy <code>AmazonSSMManagedInstanceCore</code></td><td>shell access through AWS Systems Manager instead of SSH keys</td></tr>
+<tr><td><code>ElasticIp</code> + <code>ElasticIpAssociation</code></td><td>a fixed public IPv4</td><td>the address (and so the sslip.io name) survives stop/start</td></tr>
+<tr><td><code>LaunchTemplate</code></td><td>IMDSv2 required (<code>HttpTokens: required</code>, hop limit 2); tags the volume</td><td>protects the instance metadata service against request-forgery attacks; the hop limit lets containers reach it</td></tr>
+<tr><td><code>Instance</code></td><td>Ubuntu 24.04 (pinned AMI or the latest from Canonical's public parameter); <code>t3.small</code> (or t3.medium/large); 30 GB encrypted gp3 disk; user data downloads and runs <code>bootstrap.sh</code> with the domain (or the Elastic IP turned into <code>a-b-c-d.sslip.io</code>)</td><td>the console host; first boot takes about 5 to 8 minutes</td></tr>
+</tbody>
+</table>
+<p>Outputs: <code>ConsoleUrl</code>, <code>PublicIp</code>, <code>InstanceId</code>, the SSM command to open a shell, and a DNS hint for custom domains.</p>
+<p><b><code>deploy.sh</code></b> (run from AWS CloudShell, where the AWS command line is already signed in) creates or updates the stack. On the first deployment it looks up today's Ubuntu 24.04 image id and pins it as <code>ImageId</code>; on updates it sends only the parameters given on the command line. This matters: if the template followed "latest Ubuntu", a later update could pick a newer image and <b>replace the server</b>, losing its data. <code>--destroy</code> deletes everything. The manual alternative (Option B in the AWS README) is to upload the template in the CloudFormation web console and fill the parameters by hand, ideally pinning <code>ImageId</code>.</p>
+<div class="callout why"><span class="label">SSM instead of SSH</span><p>SSH requires an open port 22 and key files to manage. AWS Systems Manager Session Manager opens a shell through the AWS API instead: no open port, access controlled by AWS identities, sessions audited. <code>aws ssm start-session --target &lt;InstanceId&gt;</code> then <code>sudo tail -f /var/log/cybertron-bootstrap.log</code> follows the first boot.</p></div>
+<div class="callout warn"><span class="label">Not in the repository</span><p>The project's live console ran on an EC2 instance in the ap-southeast-2 region (a t3.medium according to the project notes). The repository's template opens no SSH port. Any SSH-based access, <code>sshd</code> hardening or fail2ban configuration on that server would have been done by hand and is not part of the repository, so this report does not describe it.</p></div>
+
+<h2>Installing the model: <code>fetch-model.sh</code></h2>
+<ol class="steps">
+<li>Choose the URL: <code>--url</code>, else <code>github.com/&lt;repo&gt;/releases/download/&lt;tag&gt;/cybertron-model.tar.gz</code> with <code>--tag</code>, else <code>.../releases/latest/download/...</code>.</li>
+<li>Download into a private temporary folder; HTTP 404 means "no release yet": exit successfully (rules-only); other errors fail.</li>
+<li>Extract (without keeping archive owners or permissions) and check that <code>classifier.joblib</code>, <code>anomaly.joblib</code> and <code>model_card.json</code> exist at the archive root as regular files (not links), and that the card is valid JSON.</li>
+<li>Copy them into a staging folder inside <code>deploy/models</code>, then move them into place one by one, <b>the card last</b>, so a reader that sees the new card also sees the new models.</li>
+<li>Remind to restart API and worker (<code>make model-fetch</code> does it).</li>
+</ol>
+
+<h2>Backups and restore</h2>
+<p><code>deploy/backup.sh</code> runs <code>pg_dump -Fc</code> (PostgreSQL's compressed "custom" format) inside the Postgres container, using the container's own credentials, writes to a temporary file, refuses an empty result, and renames it to <code>/var/backups/cybertron/cybertron-YYYYmmdd-HHMMSS.dump</code> with mode 600 (folder mode 700). It keeps the newest <code>BACKUP_KEEP</code> (14) dumps and deletes older ones. The systemd timer <code>cybertron-backup.timer</code> runs it daily at 03:00 server time with up to 5 minutes of random delay; <code>Persistent=true</code> catches up a run missed while the server was off; the service runs with low CPU and disk priority.</p>
+<p><code>deploy/restore.sh &lt;file&gt;</code> restores a dump. By default it <b>replaces the live database</b>: after typing "yes" (or with <code>--yes</code>), it stops API and worker, runs <code>pg_restore --clean --if-exists --no-owner --exit-on-error</code> and starts them again (even if the restore fails). With <code>--db NAME</code> it restores into a separate database instead (created if needed), leaving live data untouched, which is the safe way to test a backup.</p>
+
+<h2>Everyday commands: the Makefile</h2>
+<table class="compact">
+<thead><tr><th>Command</th><th>Does</th></tr></thead>
+<tbody>
+<tr><td><code>make env</code> / <code>make up</code> / <code>make down</code></td><td>create <code>deploy/.env</code>; build and start the stack; stop it (data kept)</td></tr>
+<tr><td><code>make ps</code>, <code>make logs</code></td><td>service status; follow logs</td></tr>
+<tr><td><code>make migrate</code>, <code>make seed</code></td><td>apply migrations (also automatic); create demo data</td></tr>
+<tr><td><code>make test</code>, <code>make lint</code></td><td>console and agent unit tests (uv, Python 3.12); ruff and shellcheck</td></tr>
+<tr><td><code>make dev-agent TOKEN=cte_…</code></td><td>enrol and run a synthetic agent against the local console</td></tr>
+<tr><td><code>make e2e</code></td><td>end-to-end test against the running stack (section 8.2)</td></tr>
+<tr><td><code>make model-train</code>, <code>make model-install-local</code>, <code>make model-fetch</code></td><td>train on CIC-IDS2017; copy local artifacts into <code>deploy/models</code>; download the released model; the last two restart API and worker</td></tr>
+<tr><td><code>make backup</code>, <code>make restore FILE=…</code></td><td>backup / restore</td></tr>
+<tr><td><code>make aws-deploy</code>, <code>make aws-destroy</code></td><td>CloudFormation deployment</td></tr>
+<tr><td><code>make scenarios</code></td><td>attack-lab benchmark (Part VIII)</td></tr>
+</tbody>
+</table>
+<p>A full local start is three commands: <code>git clone …</code>, <code>make env</code>, <code>make up</code>, then open <code>http://localhost</code>.</p>
+
+<h2>Continuous integration</h2>
+<p><b>Continuous integration</b> (CI) runs checks automatically on every change. <code>.github/workflows/ci.yml</code> runs on GitHub Actions for every push and pull request to <code>main</code> (and on demand), with read-only permissions; a newer run on the same branch cancels the older one.</p>
+<table class="compact">
+<thead><tr><th>Job</th><th>Steps</th></tr></thead>
+<tbody>
+<tr><td><b>Console (lint + tests)</b></td><td>Python 3.12; install pinned requirements and the <code>ml</code> feature package; <code>ruff check</code> (lint), <code>ruff format --check</code> (formatting), <code>pytest</code></td></tr>
+<tr><td><b>Agent (lint + tests)</b></td><td>install the agent with dev extras; <code>ruff check</code>; <code>pytest</code></td></tr>
+<tr><td><b>Frontend (build)</b></td><td>Node 22; <code>npm ci</code>; <code>npm run build</code></td></tr>
+<tr><td><b>Shell scripts</b></td><td><code>shellcheck</code> on all deployment and install scripts</td></tr>
+<tr><td><b>End-to-end</b> (after the four above pass)</td><td>generate <code>deploy/.env</code>; <code>docker compose up -d --build --wait</code> (all health checks green within 300 s); run <code>scripts/e2e.sh http://localhost</code>; on failure dump service status and logs; always tear down with volumes</td></tr>
+</tbody>
+</table>
+<p>The ML package's own tests are run locally (<code>ml/tests</code>), not in CI.</p>
+
+<h2>Updating and costs</h2>
+<p><b>Updating a console</b>: run <code>sudo /opt/cybertron-console/deploy/bootstrap.sh</code> again: it pulls the latest code, rebuilds, restarts, keeps <code>deploy/.env</code> and the data volumes, and migrations run automatically at API start. <b>Updating an agent</b>: re-run the install command without <code>--token</code> (section 3.13). <b>Updating the model</b>: <code>make model-fetch</code>. <b>Changing the domain later</b>: edit <code>SITE_ADDRESS</code> and <code>PUBLIC_URL</code> in <code>deploy/.env</code>, run <code>docker compose up -d</code>, and update <code>console_url</code> in each agent's configuration.</p>
+<p><b>Costs</b> (on-demand estimate from <code>deploy/aws/README.md</code>): t3.small about $15 to 17 per month, 30 GB gp3 disk about $2.5, public IPv4 about $3.6: <b>about $20 to 23 per month</b>; a t3.medium roughly doubles the instance part. A stopped instance still pays for disk and IP, so the README recommends deleting the stack when done.</p>
+</section>

@@ -1,0 +1,293 @@
+<h1 class="plain" id="how-to-read">How to read this report</h1>
+<p>This report is written for a reader who has never studied networking, security or machine learning. Every technical word is explained the first time it appears, and again in the glossary (Appendix A). You can read it in order, like a book, or jump straight to the part you need.</p>
+<table class="compact">
+<thead><tr><th>If you want to...</th><th>Read</th></tr></thead>
+<tbody>
+<tr><td>understand the basic ideas (networks, attacks, machine learning) first</td><td>Part I, Foundations</td></tr>
+<tr><td>see how the pieces fit together and what happens to one connection</td><td>Part II, Architecture</td></tr>
+<tr><td>know exactly what runs on a protected computer</td><td>Part III, The agent</td></tr>
+<tr><td>know how the server stores data, protects accounts and decides what is an attack</td><td>Part IV, The console</td></tr>
+<tr><td>understand how the AI model was trained and how good it is</td><td>Part V, Machine learning</td></tr>
+<tr><td>see the web interface people use</td><td>Part VI, The dashboard</td></tr>
+<tr><td>install or run CyberTron yourself</td><td>Part VII, Deployment and operations</td></tr>
+<tr><td>judge how well it really works</td><td>Part VIII, Testing and evaluation, and Part IX, Limitations</td></tr>
+<tr><td>look up one function, endpoint or setting</td><td>Appendices B to E</td></tr>
+</tbody>
+</table>
+<p>Four kinds of boxes appear throughout:</p>
+<div class="grid2">
+<div class="callout plain"><span class="label">In plain words</span><p>A short, non-technical restatement of the paragraph before it.</p></div>
+<div class="callout why"><span class="label">Why this matters</span><p>The reason a design choice was made, or what would go wrong without it.</p></div>
+<div class="callout example"><span class="label">Example</span><p>A small worked example with real numbers.</p></div>
+<div class="callout warn"><span class="label">Caveat</span><p>A limitation, a known problem, or a place where the documentation and the code differ.</p></div>
+</div>
+<p>Text in <code>this font</code> is a name taken literally from the code: a file, a function, a setting or a command. File paths are relative to the root of the repository (the project folder), for example <code>console/app/worker.py</code>. Numbers quoted from measurements come from files committed in the repository (<code>ml/reports/REPORT.md</code>, <code>benchmark/results/</code>) or, for the live cloud evaluation, from a run reported by the project lead; the source is always named.</p>
+
+
+<!-- =================================================================== PART I -->
+<section data-arabic="1">
+<h1 class="part" data-num="I" id="part-foundations">Foundations, from zero</h1>
+<p class="part-intro">Before we can explain how CyberTron works we need a small toolbox of ideas: what a network is, how computers talk, what attacks look like on the wire, what an intrusion detection system is, and how a computer can "learn" to tell good from bad. Each idea comes with a small example.</p>
+
+<h2>Networks, packets and addresses</h2>
+<h3>What a network is</h3>
+<p>A <b>computer network</b> is a set of devices that can send each other messages: laptops, phones, televisions, printers, the home <b>router</b> (the box from the internet provider) and, beyond the router, every server on the <b>internet</b>. At home, devices are usually connected to the router by Wi-Fi or cable; together they form the <b>local area network</b> (LAN). The router connects the LAN to the internet.</p>
+<h3>Packets</h3>
+<p>Computers never send a large message in one piece. They cut it into small envelopes called <b>packets</b>, typically up to about 1,500 bytes each (a <b>byte</b> is 8 bits, enough to store one letter). Every packet has a <b>header</b>, like the address written on an envelope (who sends it, who should receive it, which kind of content), and a <b>payload</b>, the actual content (a piece of a web page, an email, a video frame).</p>
+<figure class="w75">
+<svg viewBox="0 0 640 150" xmlns="http://www.w3.org/2000/svg">
+<rect x="10" y="30" width="250" height="70" rx="8" fill="#e0f2fe" stroke="#0369a1"/>
+<text x="135" y="22" text-anchor="middle" font-size="13" font-weight="700" fill="#075985">Header (always visible)</text>
+<text x="22" y="52" font-size="11.5" fill="#0f172a">From: 192.168.1.20 : 51544</text>
+<text x="22" y="70" font-size="11.5" fill="#0f172a">To: 93.184.216.34 : 443</text>
+<text x="22" y="88" font-size="11.5" fill="#0f172a">Protocol: TCP · flags: ACK, PSH · size 1,240 B</text>
+<rect x="270" y="30" width="360" height="70" rx="8" fill="#f1f5f9" stroke="#94a3b8" stroke-dasharray="5 4"/>
+<text x="450" y="22" text-anchor="middle" font-size="13" font-weight="700" fill="#475569">Payload (encrypted with HTTPS)</text>
+<text x="450" y="70" text-anchor="middle" font-size="12" fill="#64748b" font-family="monospace">8f 1c a3 77 0e 52 9b d4 ... unreadable</text>
+<text x="320" y="135" text-anchor="middle" font-size="12" fill="#0f172a">CyberTron only uses information like the left box, summarised over a whole conversation.</text>
+</svg>
+<figcaption><b>Figure 1.</b> A packet: a header (addresses, ports, protocol, flags, size) and a payload. With HTTPS the payload is encrypted and cannot be read by anyone in between.</figcaption>
+</figure>
+<h3>IP addresses: IPv4 and IPv6, private and public</h3>
+<p>Every device on a network has an <b>IP address</b> (IP = Internet Protocol), the number written on the envelope. There are two versions:</p>
+<ul>
+<li><b>IPv4</b> addresses are four numbers between 0 and 255 separated by dots, for example <code>192.168.1.20</code>. There are only about 4.3 billion of them, far fewer than devices in the world.</li>
+<li><b>IPv6</b> addresses are much longer, written in hexadecimal groups separated by colons, for example <code>2001:db8::20</code>. There are enough for every device to get its own.</li>
+</ul>
+<p>Some IPv4 ranges are reserved as <b>private</b>: they can be reused inside every home or company and are never routed on the internet. The private ranges are <code>10.0.0.0/8</code>, <code>172.16.0.0/12</code> and <code>192.168.0.0/16</code>. The notation <code>/16</code> (called <b>CIDR</b> notation) means "the first 16 bits are fixed": <code>192.168.0.0/16</code> covers every address from 192.168.0.0 to 192.168.255.255. Your laptop's address is usually private (for example 192.168.1.20). When it talks to the internet, the router replaces the private address by the home's single <b>public</b> address, a trick called <b>NAT</b> (network address translation). CyberTron's dashboard uses exactly these ranges to tell "a device on your network" from "an outside computer" (section 6.4).</p>
+<div class="callout example"><span class="label">Example</span><p><code>10.77.0.0/16</code> (the attack lab's network, Part VIII) contains 65,536 addresses: 10.77.0.0 to 10.77.255.255. A rule "warn me about <code>10.77.0.0/16</code>" would match the victim 10.77.0.10 and the fake attacker server 10.77.0.99, but not 10.78.0.1.</p></div>
+<h3>Ports: the doors of a computer</h3>
+<p>One computer runs many programs that talk on the network at the same time. To deliver a packet to the right program, the header also contains a <b>port</b> number from 0 to 65,535, like a door number or an apartment number. Servers listen on well-known ports: 80 for web pages (HTTP), 443 for secure web pages (HTTPS), 22 for remote login (SSH), 53 for name lookups (DNS), 123 for clock synchronisation (NTP). The client side picks a random high port (for example 51544) for each conversation. A conversation is therefore identified by five values, the <b>5-tuple</b>: source address, source port, destination address, destination port and protocol.</p>
+<h3>Protocols: TCP, UDP and ICMP</h3>
+<p>A <b>protocol</b> is an agreed set of rules for a conversation. Three matter here; their numbers (6, 17, 1) appear in every flow record:</p>
+<table class="compact">
+<thead><tr><th>Protocol</th><th>Number</th><th>Character</th><th>Typical use</th></tr></thead>
+<tbody>
+<tr><td><b>TCP</b> (Transmission Control Protocol)</td><td class="num">6</td><td>reliable: sets up a connection, numbers every byte, resends lost packets</td><td>web, email, SSH</td></tr>
+<tr><td><b>UDP</b> (User Datagram Protocol)</td><td class="num">17</td><td>fire-and-forget single messages, no connection</td><td>DNS, NTP, video calls, games</td></tr>
+<tr><td><b>ICMP</b> (Internet Control Message Protocol)</td><td class="num">1 (58 for IPv6)</td><td>network control and error messages</td><td>"ping", "destination unreachable"</td></tr>
+</tbody>
+</table>
+<h3>The TCP handshake and TCP flags</h3>
+<p>Before two computers exchange data over TCP they perform a <b>three-way handshake</b>. Each TCP packet carries <b>flags</b>, single bits that say what the packet is for:</p>
+<div class="grid2">
+<figure style="margin-top:0">
+<svg viewBox="0 0 320 210" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#0369a1"/></marker></defs>
+<text x="50" y="16" text-anchor="middle" font-size="12" font-weight="700">Client</text>
+<text x="270" y="16" text-anchor="middle" font-size="12" font-weight="700">Server :443</text>
+<line x1="50" y1="24" x2="50" y2="205" stroke="#94a3b8"/><line x1="270" y1="24" x2="270" y2="205" stroke="#94a3b8"/>
+<line x1="50" y1="40" x2="268" y2="62" stroke="#0369a1" stroke-width="1.6" marker-end="url(#ar)"/><text x="150" y="44" font-size="11">1. SYN ("let's talk")</text>
+<line x1="270" y1="74" x2="52" y2="96" stroke="#0369a1" stroke-width="1.6" marker-end="url(#ar)"/><text x="160" y="73" text-anchor="middle" font-size="11">2. SYN + ACK ("ok, you too?")</text>
+<line x1="50" y1="108" x2="268" y2="130" stroke="#0369a1" stroke-width="1.6" marker-end="url(#ar)"/><text x="150" y="112" font-size="11">3. ACK ("yes")</text>
+<rect x="58" y="140" width="204" height="26" rx="5" fill="#e0f2fe"/><text x="160" y="157" text-anchor="middle" font-size="11">data packets (PSH, ACK) both ways</text>
+<line x1="50" y1="178" x2="268" y2="196" stroke="#64748b" stroke-width="1.4" marker-end="url(#ar)"/><text x="150" y="182" font-size="11" fill="#475569">FIN ("I'm done") ...</text>
+</svg>
+<figcaption><b>Figure 2.</b> TCP three-way handshake, data, and closing.</figcaption>
+</figure>
+<div>
+<table class="compact">
+<thead><tr><th>Flag</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td>SYN</td><td>synchronise: open a connection</td></tr>
+<tr><td>ACK</td><td>acknowledge received data</td></tr>
+<tr><td>PSH</td><td>push: deliver this data now</td></tr>
+<tr><td>FIN</td><td>finish: close politely</td></tr>
+<tr><td>RST</td><td>reset: refuse or abort ("nobody lives here")</td></tr>
+<tr><td>URG, ECE, CWR</td><td>urgent data, congestion signals (rare)</td></tr>
+</tbody>
+</table>
+<p class="small">If nothing listens on a port, the server answers a SYN with RST. Port scanners exploit this: SYN, then SYN+ACK (open) or RST (closed), without ever finishing the handshake. CyberTron's agent counts how many packets of each flow carried each flag (features <code>syn_count</code>, <code>rst_count</code> ... in Part V).</p>
+</div>
+</div>
+<h3>DNS: the internet's phone book</h3>
+<p>People remember names like <code>www.wikipedia.org</code>; computers need IP addresses. The <b>Domain Name System</b> (DNS) translates one into the other. Before visiting a site, a device sends a small UDP question to a DNS <b>resolver</b> (usually the router or the provider) on port 53: "what is the address of www.wikipedia.org?", and receives the answer. Names are hierarchical: <code>backup.example.com</code> is a <b>subdomain</b> of <code>example.com</code>. CyberTron's rules accept a wildcard <code>*.example.com</code> meaning "example.com and every name under it" (section 4.10).</p>
+<h3>TLS, HTTPS and SNI</h3>
+<p><b>TLS</b> (Transport Layer Security) encrypts a TCP connection so that nobody in between can read or alter it. <b>HTTPS</b> is web traffic (HTTP) inside TLS, on port 443. Today almost all web and app traffic is encrypted. There is one useful exception: at the start of a TLS connection, the client says in clear text which site it wants, so that one server can host many sites. This field is the <b>Server Name Indication</b> (<b>SNI</b>). The agent's capture library extracts it and sends it as <code>requested_server_name</code>, which lets a rule say "warn me whenever any device talks to <code>malware.testcategory.com</code>" even though the traffic is encrypted.</p>
+<div class="callout plain"><span class="label">In plain words</span><p>With encryption, an observer can still see the envelope (who, to whom, which door, how big, how often, and usually which website name) but not the letter inside.</p></div>
+
+<h2>Flows: why CyberTron summarises instead of reading</h2>
+<p>A <b>flow</b> is the summary of one conversation: all packets that share the same 5-tuple, in both directions, from the first packet until the conversation ends or goes quiet. CyberTron's agent uses the open-source library <b>nfstream</b>, which reads packets from the network card and groups them into flows. For each flow it records counts, sizes and timings, but never the payload.</p>
+<figure>
+<svg viewBox="0 0 680 190" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#0369a1"/></marker></defs>
+<text x="10" y="18" font-size="12" font-weight="700">Packets on the wire (time runs right)</text>
+<g font-size="9.5" text-anchor="middle">
+<rect x="10" y="30" width="34" height="22" rx="4" fill="#bae6fd"/><text x="27" y="45">SYN</text>
+<rect x="50" y="58" width="34" height="22" rx="4" fill="#fde68a"/><text x="67" y="73">SYN+A</text>
+<rect x="90" y="30" width="34" height="22" rx="4" fill="#bae6fd"/><text x="107" y="45">ACK</text>
+<rect x="130" y="30" width="44" height="22" rx="4" fill="#bae6fd"/><text x="152" y="45">517 B</text>
+<rect x="180" y="58" width="60" height="22" rx="4" fill="#fde68a"/><text x="210" y="73">1460 B</text>
+<rect x="246" y="58" width="60" height="22" rx="4" fill="#fde68a"/><text x="276" y="73">1460 B</text>
+<rect x="312" y="30" width="34" height="22" rx="4" fill="#bae6fd"/><text x="329" y="45">ACK</text>
+<rect x="352" y="58" width="40" height="22" rx="4" fill="#fde68a"/><text x="372" y="73">380 B</text>
+<rect x="398" y="30" width="34" height="22" rx="4" fill="#bae6fd"/><text x="415" y="45">FIN</text>
+</g>
+<text x="440" y="46" font-size="10" fill="#075985">client → server</text>
+<text x="440" y="74" font-size="10" fill="#b45309">server → client</text>
+<line x1="220" y1="92" x2="220" y2="112" stroke="#0369a1" stroke-width="1.6" marker-end="url(#ar2)"/>
+<rect x="10" y="116" width="660" height="66" rx="8" fill="#f0f9ff" stroke="#0369a1"/>
+<text x="22" y="136" font-size="11.5" font-weight="700" fill="#075985">One flow record (what the agent sends)</text>
+<text x="22" y="154" font-size="10.5" font-family="monospace">src 192.168.1.20:51544 → dst 93.184.216.34:443  proto 6  packets 9 (5 → / 4 ←)  bytes →517 ←3300</text>
+<text x="22" y="171" font-size="10.5" font-family="monospace">duration 1234 ms  mean packet size, inter-arrival times, flag counts (SYN 2, FIN 1 ...)  SNI example.com</text>
+</svg>
+<figcaption><b>Figure 3.</b> Many packets become one flow record. Sizes shown are payload bytes, as used by the agent (<code>accounting_mode=3</code>, section 3.4).</figcaption>
+</figure>
+<p>When does a flow end? nfstream closes ("expires") a flow when it has been <b>idle</b> for a while (CyberTron uses 15 seconds) or when it has been <b>active</b> too long (120 seconds; a long download is then cut into several flow records), or when TCP closes it. Only then is the record produced. This is why CyberTron cannot react in less than roughly 15 to 20 seconds (section 8.4).</p>
+<div class="callout why"><span class="label">Why flows and not payloads</span>
+<ul>
+<li><b>Encryption.</b> Most payloads are encrypted, so reading them would show nothing useful anyway. Flow features (timing, sizes, counts) remain visible.</li>
+<li><b>Privacy.</b> The console never receives what people read or write: only "this laptop exchanged 3 KB with this server for 1.2 seconds". The sign-in page says so: <i>"CyberTron looks at how your devices connect, never at what you type or read."</i></li>
+<li><b>Volume.</b> One record replaces hundreds or thousands of packets, so a home can be monitored from the cloud over an ordinary connection.</li>
+<li><b>Research.</b> Public datasets such as CIC-IDS2017 (Part V) are published as flow features, so a model can be trained on them.</li>
+</ul></div>
+
+<h2>The attacks CyberTron is concerned with</h2>
+<p>The project's tests and its training data cover the following kinds of attack. For each one, the box on the right says what it looks like in flow records, because that is all CyberTron can see.</p>
+<table>
+<thead><tr><th style="width:21%">Attack</th><th style="width:44%">What happens</th><th>How it looks in flows</th></tr></thead>
+<tbody>
+<tr><td><b>Port scan</b> (service scan)</td><td>An attacker knocks on many doors (ports) of one computer to find open services; a <i>service scan</i> then talks to the open ones to identify the software and version (tool: <code>nmap</code>).</td><td>one source, one target, many destination ports, tiny flows (1 to 2 packets, often SYN then RST).</td></tr>
+<tr><td><b>Network sweep</b> (horizontal scan)</td><td>The attacker tries the same door on many computers, to map a network.</td><td>one source, one port, many destination hosts, tiny flows.</td></tr>
+<tr><td><b>Brute force</b></td><td>Guessing passwords at high speed, for example on SSH or FTP (tools: <code>hydra</code>, Patator).</td><td>many short connections to port 22/21 from one source, similar sizes, quick succession.</td></tr>
+<tr><td><b>DoS</b> (denial of service)</td><td>Overwhelming a service so that it stops answering. A <i>SYN flood</i> sends thousands of SYNs without finishing the handshake (<code>hping3</code>); an <i>HTTP flood</i> sends thousands of web requests (<code>ab</code>); "slowloris"-type attacks keep many connections half-open.</td><td>huge numbers of flows to one target, unusual packet rates, many unfinished handshakes.</td></tr>
+<tr><td><b>DDoS</b> (distributed DoS)</td><td>The same, from many machines at once (often a botnet).</td><td>like DoS but from many sources.</td></tr>
+<tr><td><b>Botnet and beaconing</b></td><td>A hijacked device ("bot") regularly contacts its operator's <b>command-and-control</b> (C2) server to receive orders. The regular "I'm here" messages are called <i>beacons</i>.</td><td>small, regular flows from inside to the same outside server, at near-constant intervals.</td></tr>
+<tr><td><b>Exfiltration</b></td><td>Stealing data by uploading it to an attacker's server.</td><td>unusually large outbound byte counts (upload much bigger than download).</td></tr>
+<tr><td><b>DNS tunnelling</b></td><td>Hiding data inside DNS questions, for example <code>mzxw6ytb.t.exfil-lab.test</code>, where the "name" encodes stolen bytes; useful because DNS is rarely blocked.</td><td>many small UDP flows to port 53, each with a new source port, to an unusual resolver.</td></tr>
+<tr><td><b>Web attacks</b></td><td>Crafted requests to a website: <i>SQL injection</i> (tricking the database), <i>XSS</i> (injecting scripts into pages), brute-forcing a login form.</td><td>HTTP flows whose sizes and timings differ subtly from browsing; hard to see without payloads.</td></tr>
+<tr><td><b>Heartbleed</b></td><td>A 2014 bug in the OpenSSL library: a malformed TLS "heartbeat" message made servers return up to 64 KB of their memory, leaking secrets.</td><td>TLS flows with abnormally large responses to tiny requests.</td></tr>
+<tr><td><b>Infiltration</b></td><td>In the CIC-IDS2017 dataset: a victim inside the network opens a malicious file, after which the attacker uses that machine to scan the inside of the network.</td><td>mostly ordinary-looking traffic; only parts (the internal scan) stand out.</td></tr>
+</tbody>
+</table>
+
+<h2>Intrusion detection systems</h2>
+<p>An <b>intrusion detection system</b> (IDS) watches computers or networks and raises an alarm when it sees signs of an attack. It does not stop the attack by itself; a system that also blocks is called an <b>intrusion prevention system</b> (IPS). CyberTron is, in its current phase, an IDS: the agent never modifies traffic, and the dashboard deliberately never uses the word "block" (section 6.3).</p>
+<div class="grid2">
+<div class="card"><h4>Signature-based detection</h4><p>Compares traffic with a list of known bad patterns ("signatures"), like an antivirus. Precise and explainable, but blind to anything new. CyberTron's <b>Tier 1 rules</b> are of this kind: known bad addresses, domains and ports, plus fixed scan-counting rules.</p></div>
+<div class="card"><h4>Anomaly-based detection</h4><p>Learns what normal looks like and flags what is different. Can catch new attacks, but also flags harmless novelties (false alarms). CyberTron's <b>Tier 3</b> is of this kind. Its <b>Tier 2</b> is in between: a model trained on labelled examples of known attack families.</p></div>
+<div class="card"><h4>Network IDS (NIDS)</h4><p>A sensor placed where it can see the traffic of many machines (for example at the router or on a mirror port) analyses the network as a whole.</p></div>
+<div class="card"><h4>Host IDS (HIDS)</h4><p>Software on each computer watches that computer (files, processes, logins). CyberTron's agent is a hybrid: it runs on a host, but analyses only that host's <i>network</i> traffic; a future Raspberry Pi sensor would make it a true network sensor (Part IX).</p></div>
+</div>
+
+<h2>Machine learning, the essentials</h2>
+<h3>Learning from examples</h3>
+<p><b>Machine learning</b> (ML) means letting a computer find a rule from examples instead of writing the rule by hand. Each example is described by numbers called <b>features</b> (for a flow: duration, number of packets, average packet size...). In <b>supervised learning</b>, each training example also has a <b>label</b>, the right answer ("BENIGN", "DoS", "PortScan"...), and the algorithm learns to predict the label from the features. This is what Tier 2 does. In <b>unsupervised learning</b> there are no labels; the algorithm looks for structure, for example which examples are unusual. Tier 3 works like that: it is shown only normal traffic and learns its shape.</p>
+<p>A trained model is called a <b>classifier</b> when it predicts a category. Most classifiers can give a <b>probability</b> for each category, for example "BENIGN 0.03, DoS 0.97". The category with the highest probability is the prediction; CyberTron also looks at how high that probability is (Part IV).</p>
+<h3>Training, validation and test sets</h3>
+<p>A model can memorise its training examples. To know how it will behave on new data, examples are split into three groups that never overlap:</p>
+<figure class="w75">
+<svg viewBox="0 0 600 110" xmlns="http://www.w3.org/2000/svg">
+<rect x="10" y="20" width="406" height="40" fill="#0369a1" rx="6"/><text x="213" y="45" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">Training 70% (1,392,538 flows)</text>
+<rect x="420" y="20" width="84" height="40" fill="#0ea5e9" rx="6"/><text x="462" y="45" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="700">Val. 15%</text>
+<rect x="508" y="20" width="84" height="40" fill="#15803d" rx="6"/><text x="550" y="45" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="700">Test 15%</text>
+<text x="213" y="80" text-anchor="middle" font-size="11">the model learns from these</text>
+<text x="462" y="80" text-anchor="middle" font-size="10">tune</text>
+<text x="550" y="80" text-anchor="middle" font-size="10">final score</text>
+<text x="300" y="102" text-anchor="middle" font-size="10.5" fill="#475569">"Stratified": each part keeps the same share of every attack family.</text>
+</svg>
+<figcaption><b>Figure 4.</b> The split used by CyberTron's training (<code>ml/cybertron_ml/data.py</code>, seed 42). The validation set picks between RandomForest and XGBoost and calibrates the thresholds; the test set is used once, at the end.</figcaption>
+</figure>
+<p><b>Overfitting</b> is when a model fits its training data so closely, including its noise and accidents, that it does worse on new data. The validation and test sets reveal it. <b>Leakage</b> is when information from the test set sneaks into training, which makes scores look better than they are. A common cause is <b>duplicates</b>: if the same flow appears twice and one copy lands in training and the other in testing, the test is partly a memory test. CyberTron therefore removes exact duplicates before splitting (section 5.5).</p>
+
+<h3>Decision trees and the Gini impurity</h3>
+<p>A <b>decision tree</b> is a sequence of yes/no questions on the features, like a game of twenty questions. Each internal node asks "is feature <i>f</i> at most <i>t</i>?", each leaf gives an answer. The tree is built from the top: at each node the algorithm tries many (feature, threshold) pairs and keeps the one that best separates the labels. "Best" is measured with the <b>Gini impurity</b>:</p>
+<p style="text-align:center"><i>Gini</i> = 1 − Σ<sub>c</sub> <i>p<sub>c</sub></i><sup>2</sup> &nbsp; where <i>p<sub>c</sub></i> is the share of class <i>c</i> in the node.</p>
+<p>Gini is 0 for a pure node (only one class) and grows as the classes get mixed. A split is good when the <i>weighted average</i> Gini of its two children is much lower than the parent's.</p>
+<div class="grid2">
+<div class="callout example"><span class="label">Example: choosing a split</span>
+<p>A node holds 10 flows: 6 benign, 4 attack.<br>Gini = 1 − (0.6² + 0.4²) = 1 − 0.52 = <b>0.48</b>.</p>
+<p>Candidate question: "total packets ≤ 3?"<br>Yes-side: 5 flows (1 benign, 4 attack): Gini = 1 − (0.2² + 0.8²) = 0.32.<br>No-side: 5 flows (5 benign): Gini = 0.</p>
+<p>Weighted Gini = 0.5 × 0.32 + 0.5 × 0 = <b>0.16</b>, a decrease of 0.32. If no other question gives a larger decrease, this one is chosen. The sum of such decreases per feature, over all trees, is the "feature importance" reported in section 5.10.</p></div>
+<figure style="margin-top:0">
+<svg viewBox="0 0 300 220" xmlns="http://www.w3.org/2000/svg">
+<rect x="70" y="8" width="160" height="40" rx="7" fill="#e0f2fe" stroke="#0369a1"/><text x="150" y="25" text-anchor="middle" font-size="11" font-weight="700">total_packets ≤ 3 ?</text><text x="150" y="40" text-anchor="middle" font-size="10">6 benign / 4 attack · Gini 0.48</text>
+<line x1="110" y1="48" x2="70" y2="88" stroke="#64748b"/><line x1="190" y1="48" x2="230" y2="88" stroke="#64748b"/>
+<text x="78" y="72" font-size="10" fill="#475569">yes</text><text x="212" y="72" font-size="10" fill="#475569">no</text>
+<rect x="5" y="88" width="135" height="40" rx="7" fill="#e0f2fe" stroke="#0369a1"/><text x="72" y="105" text-anchor="middle" font-size="10.5" font-weight="700">rst_count ≥ 1 ?</text><text x="72" y="120" text-anchor="middle" font-size="10">1 benign / 4 attack</text>
+<rect x="165" y="88" width="130" height="40" rx="7" fill="#dcfce7" stroke="#15803d"/><text x="230" y="105" text-anchor="middle" font-size="10.5" font-weight="700">leaf: BENIGN</text><text x="230" y="120" text-anchor="middle" font-size="10">5 benign · Gini 0</text>
+<line x1="45" y1="128" x2="35" y2="168" stroke="#64748b"/><line x1="100" y1="128" x2="115" y2="168" stroke="#64748b"/>
+<rect x="0" y="168" width="80" height="40" rx="7" fill="#fee2e2" stroke="#b91c1c"/><text x="40" y="185" text-anchor="middle" font-size="10" font-weight="700">PortScan</text><text x="40" y="200" text-anchor="middle" font-size="9.5">4 attack</text>
+<rect x="85" y="168" width="80" height="40" rx="7" fill="#dcfce7" stroke="#15803d"/><text x="125" y="185" text-anchor="middle" font-size="10" font-weight="700">BENIGN</text><text x="125" y="200" text-anchor="middle" font-size="9.5">1 benign</text>
+</svg>
+<figcaption><b>Figure 5.</b> A toy decision tree for flows. Real trees in CyberTron have up to 3,000 leaves and depth 30.</figcaption>
+</figure>
+</div>
+
+<h3>Random forests: many trees vote</h3>
+<p>A single deep tree overfits easily. A <b>random forest</b> trains many trees (CyberTron: 100), each a little different, and averages their opinions. Two sources of randomness make the trees different:</p>
+<ol>
+<li><b>Bagging</b> (bootstrap aggregating): each tree is trained on a random sample of the training set drawn <i>with replacement</i> (some flows appear twice, about a third not at all).</li>
+<li><b>Random feature subsets</b>: at each node only a random subset of the features is considered; CyberTron uses <code>max_features="sqrt"</code>, so √42 ≈ 6 of the 42 features per split.</li>
+</ol>
+<p>To predict, every tree sends the flow down to a leaf; the leaf's class proportions are that tree's probabilities; the forest's probability for each class is the average over all trees (this is what scikit-learn's <code>predict_proba</code> returns).</p>
+<figure>
+<svg viewBox="0 0 720 150" xmlns="http://www.w3.org/2000/svg">
+<g font-size="10.5" text-anchor="middle">
+<rect x="5" y="50" width="90" height="44" rx="8" fill="#f1f5f9" stroke="#64748b"/><text x="50" y="70" font-weight="700">one flow</text><text x="50" y="85">42 numbers</text>
+<g stroke="#64748b"><line x1="95" y1="72" x2="130" y2="27"/><line x1="95" y1="72" x2="130" y2="72"/><line x1="95" y1="72" x2="130" y2="117"/></g>
+<rect x="130" y="10" width="200" height="34" rx="7" fill="#e0f2fe" stroke="#0369a1"/><text x="230" y="31">Tree 1: DoS 0.90, BENIGN 0.10</text>
+<rect x="130" y="55" width="200" height="34" rx="7" fill="#e0f2fe" stroke="#0369a1"/><text x="230" y="76">Tree 2: DoS 1.00</text>
+<rect x="130" y="100" width="200" height="34" rx="7" fill="#e0f2fe" stroke="#0369a1"/><text x="230" y="121">Tree 3: DoS 0.60, BENIGN 0.40</text>
+<g stroke="#64748b"><line x1="330" y1="27" x2="365" y2="72"/><line x1="330" y1="72" x2="365" y2="72"/><line x1="330" y1="117" x2="365" y2="72"/></g>
+<rect x="365" y="44" width="200" height="56" rx="8" fill="#fef3c7" stroke="#b45309"/><text x="465" y="64" font-weight="700">average of the trees</text><text x="465" y="82">DoS = (0.9 + 1.0 + 0.6) / 3 = 0.83</text>
+<line x1="565" y1="72" x2="585" y2="72" stroke="#64748b"/>
+<rect x="585" y="44" width="130" height="56" rx="8" fill="#fee2e2" stroke="#b91c1c"/><text x="650" y="64" font-weight="700">0.83 ≥ 0.80</text><text x="650" y="82">→ "malicious"</text>
+</g>
+</svg>
+<figcaption><b>Figure 6.</b> A random forest with three trees (CyberTron uses 100) and the console's malicious threshold of 0.80 (section 5.7).</figcaption>
+</figure>
+<h3>Gradient-boosted trees and XGBoost</h3>
+<p><b>Gradient boosting</b> also combines many trees, but builds them one after the other: each new tree tries to correct the mistakes (the <b>residuals</b>) of all previous trees together, and its contribution is scaled down by a <b>learning rate</b> so the model improves in small, careful steps. <b>XGBoost</b> is a fast, widely used implementation. CyberTron trained one (500 rounds, depth 8, learning rate 0.1) and compared it with the random forest; the forest won by a hair (section 5.6).</p>
+<div class="callout example"><span class="label">Example: boosting in three steps</span><p>Suppose we predict a number whose true value is 10, with learning rate 0.5. Step 0: start from the average of all examples, 6; the residual is 10 − 6 = 4. Step 1: a tree learns to predict the residual 4; the model becomes 6 + 0.5 × 4 = 8; new residual 2. Step 2: the next tree predicts 2; model 8 + 0.5 × 2 = 9; residual 1. Each round halves the error. For classification, XGBoost does the same on per-class scores, which a "softmax" turns into probabilities that sum to 1 (objective <code>multi:softprob</code>).</p></div>
+
+<h3>Isolation Forest: anomalies are easy to isolate</h3>
+<p>An <b>Isolation Forest</b> detects unusual points without labels. Idea: build random trees that split the data at random places (a random feature, a random threshold between that feature's minimum and maximum) until every point stands alone. A normal point lives in a crowded region and needs many cuts to be isolated; an odd point sits alone and gets isolated after very few cuts. The number of cuts is the <b>path length</b>.</p>
+<figure>
+<svg viewBox="0 0 680 210" xmlns="http://www.w3.org/2000/svg">
+<rect x="10" y="10" width="300" height="190" fill="#f8fafc" stroke="#cbd5e1"/>
+<g fill="#0369a1">
+<circle cx="90" cy="130" r="4"/><circle cx="100" cy="140" r="4"/><circle cx="110" cy="125" r="4"/><circle cx="95" cy="150" r="4"/><circle cx="120" cy="145" r="4"/><circle cx="105" cy="115" r="4"/><circle cx="125" cy="130" r="4"/><circle cx="85" cy="140" r="4"/><circle cx="115" cy="155" r="4"/><circle cx="130" cy="120" r="4"/><circle cx="100" cy="128" r="4"/>
+</g>
+<circle cx="255" cy="45" r="5" fill="#b91c1c"/><text x="262" y="40" font-size="10" fill="#b91c1c">odd flow</text>
+<g stroke="#b45309" stroke-width="1.5" stroke-dasharray="4 3"><line x1="200" y1="10" x2="200" y2="200"/><line x1="200" y1="80" x2="310" y2="80"/></g>
+<text x="205" y="196" font-size="9.5" fill="#b45309">cut 1</text><text x="268" y="94" font-size="9.5" fill="#b45309">cut 2</text>
+<text x="100" y="28" font-size="10" text-anchor="middle" fill="#475569">x: bytes (arcsinh)</text>
+<text x="380" y="40" font-size="12" font-weight="700">Path length h(x)</text>
+<text x="380" y="62" font-size="11">odd flow: isolated after 2 cuts</text>
+<text x="380" y="80" font-size="11">typical flow in the cluster: about 9 to 11 cuts</text>
+<text x="380" y="110" font-size="12" font-weight="700">Score (paper): s = 2<tspan baseline-shift="super" font-size="8">−E[h(x)] / c(n)</tspan></text>
+<text x="380" y="130" font-size="11">c(256) ≈ 10.2 = average path length of a random tree</text>
+<text x="380" y="150" font-size="11">E[h] = 4 → s ≈ 0.76 (anomalous) · E[h] = 10 → s ≈ 0.51</text>
+<text x="380" y="172" font-size="11">scikit-learn's score_samples returns −s:</text>
+<text x="380" y="190" font-size="11">higher (closer to −0.5) = more normal</text>
+</svg>
+<figcaption><b>Figure 7.</b> Isolation by random cuts. Averaged over many random trees (CyberTron: 200 for the global model, 100 per device), the expected path length E[h(x)] becomes the anomaly score.</figcaption>
+</figure>
+<p>The formula normalises the average path length by <i>c(n)</i> = 2H(<i>n</i>−1) − 2(<i>n</i>−1)/<i>n</i>, the average path length of an unsuccessful search in a random binary tree of <i>n</i> points (H is the harmonic number, H(<i>i</i>) ≈ ln <i>i</i> + 0.5772). Each tree is built on a random sample of <i>n</i> points (<code>max_samples</code>: 512 for CyberTron's global model, the scikit-learn default of min(256, size) for device baselines). A threshold turns the score into a yes/no answer: CyberTron chooses it so that only 1% of known-normal flows fall below it (sections 5.8 and 4.13).</p>
+<div class="callout why"><span class="label">Why the arcsinh transform</span><p>Byte counts and rates span from 0 to billions. Random cuts between the minimum and maximum would almost always fall in the empty, huge-value part of the range. CyberTron first applies <code>arcsinh</code> (inverse hyperbolic sine), which behaves like a logarithm for large values (arcsinh(1,000,000) ≈ 14.5, arcsinh(1,000) ≈ 7.6) but is defined at 0 (arcsinh(0) = 0) and for negative numbers, so cuts fall where the data actually is.</p></div>
+
+<h3>Class imbalance and class weights</h3>
+<p>In real traffic, attacks are rare. In CyberTron's training set there are 1,158,677 benign flows but only 860 botnet flows. A model that always answers "benign" would be 83% accurate and useless. <b>Class weights</b> make rare classes count more. With the "balanced" rule, a class's weight is <i>n</i> / (<i>k</i> × <i>n<sub>c</sub></i>), where <i>n</i> is the number of examples, <i>k</i> the number of classes and <i>n<sub>c</sub></i> the examples of that class.</p>
+<div class="callout example"><span class="label">Example</span><p>Training set: <i>n</i> = 1,392,538, <i>k</i> = 7 classes. Bot: 1,392,538 / (7 × 860) ≈ <b>231</b>. BENIGN: 1,392,538 / (7 × 1,158,677) ≈ <b>0.17</b>. So one botnet flow weighs as much as about 1,350 benign flows when the trees choose their splits. CyberTron's random forest uses <code>class_weight="balanced_subsample"</code> (the same rule, recomputed on each tree's bootstrap sample); its XGBoost uses equivalent per-example weights.</p></div>
+
+<h3>Measuring a detector: confusion matrix, precision, recall, F1, false-positive rate</h3>
+<p>For a yes/no detector ("attack or not") there are four outcomes:</p>
+<div class="grid2">
+<table class="compact" style="text-align:center">
+<thead><tr><th></th><th>flagged</th><th>not flagged</th></tr></thead>
+<tbody>
+<tr><td><b>really an attack</b></td><td>true positive (TP)</td><td>false negative (FN): missed</td></tr>
+<tr><td><b>really normal</b></td><td>false positive (FP): false alarm</td><td>true negative (TN)</td></tr>
+</tbody>
+</table>
+<dl class="defs" style="margin-top:0">
+<dt>Precision = TP / (TP + FP)</dt><dd>When it raises an alarm, how often is it right?</dd>
+<dt>Recall (detection rate) = TP / (TP + FN)</dt><dd>Of all attacks, how many did it catch?</dd>
+<dt>F1 = 2 · P · R / (P + R)</dt><dd>One number balancing both (their harmonic mean).</dd>
+<dt>False-positive rate (FPR) = FP / (FP + TN)</dt><dd>Of all normal traffic, how much is wrongly flagged?</dd>
+</dl>
+</div>
+<p>A <b>confusion matrix</b> generalises the table to many classes: row = true class, column = predicted class, diagonal = correct. With several classes, F1 is computed per class; <b>macro-F1</b> is the plain average over classes (every family counts equally, so rare families matter), while <b>weighted-F1</b> weights each class by its size (dominated by benign traffic).</p>
+<div class="callout example"><span class="label">Example: why the false-positive rate matters so much</span><p>A home produces 10,000 normal flows and 100 attack flows in a day. A detector catches 95 of the attacks and wrongly flags 50 normal flows. Recall = 95/100 = <b>95%</b>. FPR = 50/10,000 = <b>0.5%</b>, which sounds tiny. But precision = 95/(95+50) = <b>66%</b>: one alarm in three is false, and F1 = 2 × 0.66 × 0.95 / 1.61 ≈ 0.78. Because normal traffic vastly outnumbers attacks (the "base rate"), a small FPR still produces many false alarms. Macro-F1 example: if BENIGN has F1 0.99 and Bot 0.50, macro-F1 = (0.99 + 0.50)/2 = 0.745, while weighted-F1 stays near 0.99. CyberTron reports both (section 5.9).</p></div>
+</section>

@@ -399,6 +399,9 @@ import json, os
 p = '/etc/cybertron/enroll.json'
 cfg = json.load(open(p))
 cfg['flush_interval_s'] = 2
+# E2 experiment: nfstream timeouts set on the host (expanded before running in the victim).
+if '${LAB_IDLE_TIMEOUT:-}': cfg['idle_timeout_s'] = int('${LAB_IDLE_TIMEOUT:-0}')
+if '${LAB_ACTIVE_TIMEOUT:-}': cfg['active_timeout_s'] = int('${LAB_ACTIVE_TIMEOUT:-0}')
 json.dump(cfg, open(p, 'w'), indent=2)
 os.replace(p, '/etc/cybertron/agent.json')
 PY"

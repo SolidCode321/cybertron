@@ -23,6 +23,10 @@ class AgentConfig:
     verify_tls: bool = True
     batch_size: int = 500
     flush_interval_s: float = 5
+    # nfstream flow expiry: a flow is exported after this many seconds without packets
+    # (idle) or after this total duration (active). Lower = faster alerts, more split flows.
+    idle_timeout_s: int = 15
+    active_timeout_s: int = 120
     buffer_path: str = "/var/lib/cybertron/buffer.db"
     max_buffer_rows: int = 200_000
 

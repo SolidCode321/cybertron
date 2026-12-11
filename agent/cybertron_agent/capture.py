@@ -74,7 +74,9 @@ def _import_streamer():
     return NFStreamer
 
 
-def capture_flows(interface: str | None) -> Iterator[dict]:
+def capture_flows(
+    interface: str | None, idle_timeout: int = 15, active_timeout: int = 120
+) -> Iterator[dict]:
     """Yield FlowRecord dicts from live traffic on ``interface`` (auto-detected if None)."""
     iface = interface or default_interface()
     if not iface:
@@ -87,8 +89,8 @@ def capture_flows(interface: str | None) -> Iterator[dict]:
     streamer = NFStreamer(
         source=iface,
         statistical_analysis=True,
-        idle_timeout=15,
-        active_timeout=120,
+        idle_timeout=idle_timeout,
+        active_timeout=active_timeout,
         promiscuous_mode=True,
         # Payload-only sizes (3 = transport payload) to match CICFlowMeter, which the models
         # are trained on. See ml/cybertron_ml/features.py.

@@ -161,7 +161,9 @@ def cmd_run(args: argparse.Namespace) -> int:
             # Lazy generator: nfstream itself starts (and can take ~1 min) on first iteration,
             # which happens inside the main loop *after* the shipper is running, so any
             # backlog from a previous run is shipped immediately.
-            source = capture_flows(interface)
+            source = capture_flows(
+                interface, idle_timeout=cfg.idle_timeout_s, active_timeout=cfg.active_timeout_s
+            )
         except CaptureUnavailable as exc:
             log.error("%s", exc)
             return 1

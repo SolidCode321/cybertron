@@ -22,7 +22,9 @@ Rules are cached per user for 30 s in this process, so rule changes made through
 A background thread runs the data-retention cleanup (app.retention) at start and then every
 ``CLEANUP_INTERVAL_S`` (default 1 h). Another one (re)trains the per-device anomaly baselines
 (app.baseline) at start and then every ``BASELINE_INTERVAL_MIN`` (default 15 min); training
-runs outside any database transaction, so scoring is never blocked by it.
+runs outside any database transaction, so scoring is never blocked by it. A third one
+(app.notifier) sends alert emails, webhooks and digests for the new serious alerts this loop
+queues on ``notify:alerts``; the loop also writes ``worker:heartbeat`` for ``GET /status``.
 """
 
 from __future__ import annotations
@@ -50,6 +52,7 @@ from app.detection.baselines import BaselineCache
 from app.detection.engine import DetectionEngine
 from app.ingest.stream import get_redis
 from app.models import Agent, Alert, Flow
+from app.notifier import enqueue_alerts, heartbeat, is_serious, notifier_loop
 from app.retention import run_cleanup
 from app.schemas import FlowRecord
 
@@ -114,11 +117,19 @@ def _count_occurrence(alert: Alert, verdict: Any, severity: str, now: datetime) 
         alert.confidence = verdict.confidence
 
 
-def process_message(session: Session, engine: DetectionEngine, fields: dict[str, Any]) -> dict:
+def process_message(
+    session: Session,
+    engine: DetectionEngine,
+    fields: dict[str, Any],
+    notify: list[str] | None = None,
+) -> dict:
     """Store and score one stream message. Pure w.r.t. Redis, so it is unit-testable.
 
     ``alerts`` counts *new* alert rows; repeats of an already-raised alert only update its
     ``occurrences`` / ``last_seen_at`` (aggregation v2).
+
+    The ids of new *serious* alerts are appended to ``notify`` (sent to the notifier after the
+    commit by the caller).
 
     Returns ``{"flows": n, "alerts": m}`` (plus ``"skipped": k`` when k > 0 records were
     invalid and dropped). Malformed messages are logged and skipped (the caller still acks
@@ -208,6 +219,8 @@ def process_message(session: Session, engine: DetectionEngine, fields: dict[str,
         session.flush()  # assign alert.id
         engine.aggregator.bind(verdict.alert_key, alert.id)
         n_alerts += 1
+        if notify is not None and is_serious(alert):
+            notify.append(str(alert.id))
     session.commit()
     out = {"flows": n_flows, "alerts": n_alerts}
     if skipped:
@@ -342,9 +355,10 @@ class Worker:
                 self.failures.pop(entry_id, None)
                 continue
             try:
+                notify: list[str] = []
                 with self.sessions() as session:
                     try:
-                        result = process_message(session, self.engine, fields)
+                        result = process_message(session, self.engine, fields, notify)
                     except Exception:
                         session.rollback()
                         raise
@@ -360,6 +374,7 @@ class Worker:
                 continue
             self._done(entry_id)
             self.failures.pop(entry_id, None)
+            enqueue_alerts(self.client, notify)
             if result["flows"] or result.get("skipped"):
                 log.info(
                     "entry %s: %d flows, %d alerts, %d skipped",
@@ -411,6 +426,7 @@ class Worker:
 
     def step(self) -> None:
         """One read/process iteration (unit-testable; ``run`` loops it)."""
+        heartbeat(self.client)
         if time.monotonic() - self.last_reclaim > RECLAIM_EVERY_S:
             self.reclaim()
             self.last_reclaim = time.monotonic()
@@ -519,6 +535,13 @@ def main() -> None:
         target=baseline_loop,
         args=(stop_cleanup, float(settings.baseline_interval_min) * 60.0),
         name="baselines",
+        daemon=True,
+    ).start()
+
+    threading.Thread(
+        target=notifier_loop,
+        args=(stop_cleanup, get_redis()),
+        name="notifier",
         daemon=True,
     ).start()
 

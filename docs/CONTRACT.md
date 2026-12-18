@@ -706,9 +706,36 @@ but no new ones can be added.
 - Extra audit actions: `account_disabled`, `account_enabled` (admin). `GET /audit` items:
   `{id,created_at,action,actor_id,actor_email,target,ip,meta}`. `GET /plans` items:
   `{plan,devices,history_days,members,webhooks,price}`.
-- `GET /account/export` has no `notification_prefs` yet (added with `0010_notifications`).
+- `GET /account/export` includes `notification_prefs` (`{email_alerts, digest}`) since `0010_notifications`.
 - Production sign-up is self-serve by default (`gen-env.sh` keeps `ALLOW_REGISTRATION=true`);
   `ADMIN_EMAILS` is passed through docker compose.
+
+## Implementation notes (saas-notify, additions to the spec above)
+- "Serious" = severity `high`, or `medium` with verdict `malicious` (Python: `app.notifier.is_serious`;
+  the dashboard's `isUrgent` is the same `high` test plus open/recent). Only **new** alert rows are
+  queued; an aggregated repeat that escalates to high is not.
+- The notifier is a worker **thread** (`app.notifier.notifier_loop`, every 5 s), not a step of the
+  scoring loop, so a slow SMTP or webhook server never delays scoring. The scoring loop writes the
+  heartbeat. Queue pops are at-most-once (an id lost in a crash is not re-sent).
+- Throttle keys: `notify:pending:<owner>` (list), `notify:owners` (set), `notify:throttle:<owner>`
+  (`EX 600`). The webhook is posted per alert, not throttled.
+- Digest keys: `digest:sent:<user>:<date>` (set before sending, `EX 8d`) and `digest:pass:<date>`.
+  Weekly digests go out only on Mondays (after 07:00 UTC), so a worker down all Monday skips that
+  week. "Devices not checking in" = active devices silent for > 1 h (or never connected).
+- Headlines in emails/webhooks mirror `copy.js` kinds; names are simplified to the device name, "a
+  device on your network" (private IP) or "an outside computer". Unknown/NULL `kind` → `unknown`
+  (no reason-text fallback like `kindOf`).
+- Webhook: secret `whsec_`+urlsafe(32), regenerated on every `PUT`. `PUT` with an unsafe URL → 400
+  `invalid_webhook_url`; `POST /notifications/webhook/test` (writer, plan) → 404 `no_webhook` when none,
+  body `{event:'webhook.test', url}`. `GET /notifications/webhook` without one →
+  `{url:null, enabled:false, last_status:null, last_sent_at:null}`. `last_status` is the HTTP status
+  as text, or `refused` (URL failed the SSRF check at send time) / `error` (network/TLS).
+  The connection is pinned to the vetted IP (SNI + certificate + `Host` = hostname); NAT64
+  (`64:ff9b::/96`) and IPv4-mapped addresses are checked as their IPv4 address.
+- `GET /status` is always HTTP 200; `down` when the database or Redis is down, `degraded` when the
+  worker heartbeat is ≥ 120 s old/missing or no detection model is loaded (in the API process).
+  Components are `ok`/`down`. Cached 10 s per process.
+- `deploy/gen-env.sh` writes `SMTP_HOST=` for prod (log-only until configured); dev keeps Mailpit.
 
 ## Status
 - `GET /status` (no auth) → `{status:'ok'|'degraded'|'down', components:{api, database, queue, worker,

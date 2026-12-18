@@ -11,8 +11,10 @@ from app.api import (
     household,
     ingest,
     model,
+    notifications,
     rules,
     stats,
+    status,
 )
 
 api_router = APIRouter(prefix="/api/v1")
@@ -29,3 +31,5 @@ api_router.include_router(model.router)
 api_router.include_router(console_info.router)
 api_router.include_router(household.router)
 api_router.include_router(admin.router)
+api_router.include_router(notifications.router)
+api_router.include_router(status.router)

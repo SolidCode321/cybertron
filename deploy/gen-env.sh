@@ -85,6 +85,11 @@ while IFS= read -r line || [[ -n "$line" ]]; do
     *) printf '%s\n' "$line" ;;
   esac
 done < "$EXAMPLE" > "$tmp"
+# Prod never falls back to the dev Mailpit: empty SMTP_HOST = log emails until the operator
+# sets a real provider (SMTP_* in .env).
+if [[ "$ENV_VALUE" == "prod" ]]; then
+  printf 'SMTP_HOST=\n' >> "$tmp"
+fi
 mv "$tmp" "$TARGET"
 trap - EXIT
 chmod 600 "$TARGET"

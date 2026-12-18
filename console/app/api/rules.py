@@ -7,14 +7,15 @@ immediately; the worker (separate process) picks them up within its 30 s cache T
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import Tenant, get_tenant, require_writer
+from app.core import audit
 from app.core.db import get_db
 from app.detection.engine import invalidate_rule_caches
-from app.models import Agent, Alert, Flow, Rule, User
+from app.models import Agent, Alert, Flow, Rule
 from app.schemas import (
     RULE_TOO_BROAD,
     AlertOut,
@@ -46,8 +47,8 @@ def rule_out(rule: Rule) -> RuleOut:
     )
 
 
-def _own_rule(db: Session, user: User, rule_id: uuid.UUID) -> Rule:
-    rule = db.scalar(select(Rule).where(Rule.id == rule_id, Rule.user_id == user.id))
+def _own_rule(db: Session, tenant: Tenant, rule_id: uuid.UUID) -> Rule:
+    rule = db.scalar(select(Rule).where(Rule.id == rule_id, Rule.user_id == tenant.owner_id))
     if rule is None:  # also for global rules: read-only for tenants
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Rule not found")
     return rule
@@ -59,18 +60,33 @@ def _check_breadth(action: str, field: str, value: str) -> None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, RULE_TOO_BROAD)
 
 
-def _own_agent_id(db: Session, user: User, agent_id: uuid.UUID) -> uuid.UUID:
-    found = db.scalar(select(Agent.id).where(Agent.id == agent_id, Agent.user_id == user.id))
+def _own_agent_id(db: Session, tenant: Tenant, agent_id: uuid.UUID) -> uuid.UUID:
+    found = db.scalar(
+        select(Agent.id).where(Agent.id == agent_id, Agent.user_id == tenant.owner_id)
+    )
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Agent not found")
     return found
 
 
+def _audit_rule(db: Session, tenant: Tenant, action: str, rule: Rule, request: Request) -> None:
+    audit.record(
+        db,
+        tenant.owner_id,
+        tenant.user.id,
+        action,
+        f"{rule.action} {rule.field}={rule.value}",
+        request,
+        rule_id=str(rule.id),
+        enabled=rule.enabled,
+    )
+
+
 @router.get("", response_model=list[RuleOut])
-def list_rules(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def list_rules(tenant: Tenant = Depends(get_tenant), db: Session = Depends(get_db)):
     rows = db.scalars(
         select(Rule)
-        .where(or_(Rule.user_id == user.id, Rule.user_id.is_(None)))
+        .where(or_(Rule.user_id == tenant.owner_id, Rule.user_id.is_(None)))
         .order_by(Rule.created_at.desc())
     ).all()
     return [rule_out(r) for r in rows]
@@ -78,12 +94,15 @@ def list_rules(user: User = Depends(get_current_user), db: Session = Depends(get
 
 @router.post("", response_model=RuleOut, status_code=status.HTTP_201_CREATED)
 def create_rule(
-    body: RuleCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    body: RuleCreate,
+    request: Request,
+    tenant: Tenant = Depends(require_writer),
+    db: Session = Depends(get_db),
 ):
     _check_breadth(body.action, body.field, str(body.value))
-    agent_id = _own_agent_id(db, user, body.agent_id) if body.agent_id is not None else None
+    agent_id = _own_agent_id(db, tenant, body.agent_id) if body.agent_id is not None else None
     rule = Rule(
-        user_id=user.id,
+        user_id=tenant.owner_id,
         agent_id=agent_id,
         action=body.action,
         field=body.field,
@@ -93,9 +112,11 @@ def create_rule(
         enabled=True,
     )
     db.add(rule)
+    db.flush()
+    _audit_rule(db, tenant, "rule_created", rule, request)
     db.commit()
     db.refresh(rule)
-    invalidate_rule_caches(user.id)
+    invalidate_rule_caches(tenant.owner_id)
     return rule_out(rule)
 
 
@@ -103,25 +124,31 @@ def create_rule(
 def patch_rule(
     rule_id: uuid.UUID,
     body: RulePatch,
-    user: User = Depends(get_current_user),
+    request: Request,
+    tenant: Tenant = Depends(require_writer),
     db: Session = Depends(get_db),
 ):
-    rule = _own_rule(db, user, rule_id)
+    rule = _own_rule(db, tenant, rule_id)
     rule.enabled = body.enabled
+    _audit_rule(db, tenant, "rule_updated", rule, request)
     db.commit()
     db.refresh(rule)
-    invalidate_rule_caches(user.id)
+    invalidate_rule_caches(tenant.owner_id)
     return rule_out(rule)
 
 
 @router.delete("/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_rule(
-    rule_id: uuid.UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    rule_id: uuid.UUID,
+    request: Request,
+    tenant: Tenant = Depends(require_writer),
+    db: Session = Depends(get_db),
 ) -> Response:
-    rule = _own_rule(db, user, rule_id)
+    rule = _own_rule(db, tenant, rule_id)
+    _audit_rule(db, tenant, "rule_deleted", rule, request)
     db.delete(rule)
     db.commit()
-    invalidate_rule_caches(user.id)
+    invalidate_rule_caches(tenant.owner_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -131,11 +158,13 @@ def delete_rule(
 def promote_alert(
     alert_id: uuid.UUID,
     body: PromoteRequest,
-    user: User = Depends(get_current_user),
+    request: Request,
+    tenant: Tenant = Depends(require_writer),
     db: Session = Depends(get_db),
 ):
     """Turn an alert into a Tier-1 rule: deny = confirmed attack, allow = false positive."""
-    alert = db.scalar(select(Alert).where(Alert.id == alert_id, Alert.user_id == user.id))
+    owner_id = tenant.owner_id
+    alert = db.scalar(select(Alert).where(Alert.id == alert_id, Alert.user_id == owner_id))
     if alert is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Alert not found")
 
@@ -143,7 +172,7 @@ def promote_alert(
         raw = None
         if alert.flow_id is not None:
             raw = db.scalar(
-                select(Flow.server_name).where(Flow.id == alert.flow_id, Flow.user_id == user.id)
+                select(Flow.server_name).where(Flow.id == alert.flow_id, Flow.user_id == owner_id)
             )
     else:
         raw = getattr(alert, body.field)
@@ -164,7 +193,7 @@ def promote_alert(
 
     duplicate = db.scalar(
         select(Rule.id).where(
-            Rule.user_id == user.id,
+            Rule.user_id == owner_id,
             Rule.action == body.action,
             Rule.field == body.field,
             Rule.value == value,
@@ -180,7 +209,7 @@ def promote_alert(
         )
 
     rule = Rule(
-        user_id=user.id,
+        user_id=owner_id,
         agent_id=agent_id,
         action=body.action,
         field=body.field,
@@ -192,8 +221,13 @@ def promote_alert(
     db.add(rule)
     alert.status = "resolved" if body.action == "deny" else "false_positive"
     alert.updated_at = datetime.now(UTC)
+    db.flush()
+    _audit_rule(db, tenant, "rule_created", rule, request)
+    audit.record(
+        db, owner_id, tenant.user.id, "alert_updated", str(alert.id), request, status=alert.status
+    )
     db.commit()
     db.refresh(rule)
     db.refresh(alert)
-    invalidate_rule_caches(user.id)
+    invalidate_rule_caches(owner_id)
     return PromoteOut(rule=rule_out(rule), alert=AlertOut.model_validate(alert))

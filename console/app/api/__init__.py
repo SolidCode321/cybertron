@@ -1,12 +1,14 @@
 from fastapi import APIRouter
 
 from app.api import (
+    admin,
     agents,
     alerts,
     auth,
     console_info,
     flows,
     health,
+    household,
     ingest,
     model,
     rules,
@@ -25,3 +27,5 @@ api_router.include_router(rules.router)
 api_router.include_router(rules.promote_router)
 api_router.include_router(model.router)
 api_router.include_router(console_info.router)
+api_router.include_router(household.router)
+api_router.include_router(admin.router)

@@ -5,8 +5,9 @@
 #   deploy/gen-env.sh --domain example.com     # server: https://example.com, ENV=prod
 #   deploy/gen-env.sh --prod                   # ENV=prod without a domain
 #
-# ENV=prod also makes the console invite-only (ALLOW_REGISTRATION=false); dev keeps it open
-# and relaxes the sign-up rate limit so `make e2e` can run repeatedly.
+# Sign-up is self-serve in dev and prod (ALLOW_REGISTRATION=true): email verification and the
+# sign-up rate limit (5/hour per IP in prod) protect it. Set ALLOW_REGISTRATION=false in .env
+# for an invite-only console. Dev relaxes the rate limit so `make e2e` can run repeatedly.
 #
 # Never overwrites an existing deploy/.env.
 set -euo pipefail
@@ -66,7 +67,6 @@ fi
 ALLOW_REGISTRATION="true"
 REGISTER_LIMIT="50"
 if [[ "$ENV_VALUE" == "prod" ]]; then
-  ALLOW_REGISTRATION="false"
   REGISTER_LIMIT="5"
 fi
 

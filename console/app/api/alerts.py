@@ -1,26 +1,32 @@
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import Tenant, get_tenant, require_writer
+from app.core import audit, plans
 from app.core.db import get_db
-from app.models import Alert, User
+from app.models import Alert
 from app.schemas import AlertOut, AlertPatch, AlertStatus
 
 router = APIRouter(prefix="/alerts", tags=["alerts"])
+
+
+def visible(plan: str):
+    """Alerts active within the plan's history window."""
+    return func.coalesce(Alert.last_seen_at, Alert.created_at) >= plans.history_cutoff(plan)
 
 
 @router.get("", response_model=list[AlertOut])
 def list_alerts(
     status_filter: AlertStatus | None = Query(None, alias="status"),
     limit: int = Query(100, ge=1, le=500),
-    user: User = Depends(get_current_user),
+    tenant: Tenant = Depends(get_tenant),
     db: Session = Depends(get_db),
 ) -> list[Alert]:
-    stmt = select(Alert).where(Alert.user_id == user.id)
+    stmt = select(Alert).where(Alert.user_id == tenant.owner_id, visible(tenant.plan))
     if status_filter is not None:
         stmt = stmt.where(Alert.status == status_filter)
     # Most recently *active* first: an ongoing attack (aggregation v2) stays at the top.
@@ -34,14 +40,24 @@ def list_alerts(
 def update_alert(
     alert_id: uuid.UUID,
     body: AlertPatch,
-    user: User = Depends(get_current_user),
+    request: Request,
+    tenant: Tenant = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> Alert:
-    alert = db.scalar(select(Alert).where(Alert.id == alert_id, Alert.user_id == user.id))
+    alert = db.scalar(select(Alert).where(Alert.id == alert_id, Alert.user_id == tenant.owner_id))
     if alert is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Alert not found")
     alert.status = body.status
     alert.updated_at = datetime.now(UTC)
+    audit.record(
+        db,
+        tenant.owner_id,
+        tenant.user.id,
+        "alert_updated",
+        str(alert.id),
+        request,
+        status=body.status,
+    )
     db.commit()
     db.refresh(alert)
     return alert

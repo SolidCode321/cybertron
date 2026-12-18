@@ -7,6 +7,21 @@ engine (hard rules → supervised ML → anomaly detection) and raises clear ale
 
 Academic project — ECE Paris MSc Cybersecurity Management, proposal P2027-4, group G4.4.
 
+## What you get (SaaS)
+
+- **Public site**: landing, pricing, help docs, security, terms, privacy, live status page.
+- **Self-serve accounts**: sign-up with email verification, password reset, change email/password,
+  two-step sign-in (authenticator app + recovery codes), sign out everywhere.
+- **Households**: share one home with family; roles owner / admin / view-only; invite by email.
+- **Plans**: Free / Home / Family with device, history, member and webhook limits (showcase pricing,
+  no payment provider; an operator changes plans in the admin view).
+- **Alerts where you are**: instant email for serious warnings, daily or weekly summary, signed
+  webhooks (HMAC-SHA256, SSRF-safe).
+- **Trust**: activity (audit) log, download all your data (GDPR), account deletion, rate limits.
+- **Operator admin**: households, plans, usage, disable accounts (`python -m app.admin promote <email>`).
+
+API and behaviour: `docs/CONTRACT.md` ("Phase 2 — SaaS").
+
 ## Architecture
 
 ```
@@ -38,7 +53,7 @@ Requires Docker with the Compose plugin.
 ```bash
 git clone https://github.com/SolidCode321/cybertron.git && cd cybertron
 make env      # creates deploy/.env with random secrets
-make up       # builds and starts postgres, redis, api, worker, web
+make up       # builds and starts postgres, redis, api, worker, web, mailpit
 ```
 
 Open <http://localhost>, register, and click **Add device**. (Port 80 busy? Set `HTTP_PORT=8080` and
@@ -94,7 +109,8 @@ and starts the `cybertron-agent` systemd service. Revoke a device from the dashb
 | Platform | Status |
 |---|---|
 | **Ubuntu 24.04 LTS** (x86_64, arm64) | Primary target |
-| **Debian 12 / Raspberry Pi OS (64-bit)** | Supported |
+| **Debian 12** | Supported |
+| Raspberry Pi OS | Not offered for now |
 | macOS | Development only (`cybertron-agent run --synthetic`, or capture with sudo) |
 | Anything with Docker | Containerised agent option |
 | Windows | Deferred |
@@ -120,7 +136,7 @@ docs/      CONTRACT.md (component interface), AWS.md
 
 ## Roadmap
 
-- **Phase 1a — Backbone** *(current)*: user auth, agent enrollment, batched ingest via Redis
+- **Phase 1a — Backbone**: user auth, agent enrollment, batched ingest via Redis
   Streams, Postgres, Tier-1 rules (allow/deny + port-scan heuristics), dashboard, one-command
   local and AWS deployment, CI with end-to-end test.
 - **Phase 1b — Detection + benchmark**: CIC-IDS2017 training (RandomForest/XGBoost +
@@ -128,6 +144,8 @@ docs/      CONTRACT.md (component interface), AWS.md
   F1 / false-positive rate / latency report.
 - **Phase 1c — Dashboard + scenarios**: richer dashboard, `benchmark/run_scenarios.sh`
   (nmap, hydra, hping3, beaconing, exfil, benign runs) auto-scored against alerts.
+- **Phase 2 — SaaS** *(current)*: households and roles, self-serve accounts with 2FA, plans and
+  limits, email/webhook notifications, audit log, data export, admin view, public site and status.
 - **Later**: active response (quarantine, DNS/SNI blocking — graduated and reversible),
   Raspberry Pi / OVA appliance, optional ESP32 Wi-Fi sensor.
 

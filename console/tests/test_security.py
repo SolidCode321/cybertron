@@ -362,7 +362,8 @@ def _alert(user_id, agent_id, flow_id, created_at=None):
 class TestRetention:
     @pytest.fixture
     def tenant(self, db):
-        user = User(email="ret@example.com", password_hash="x")
+        # family keeps 365 days: only the global limits apply (per-plan: test_plans.py)
+        user = User(email="ret@example.com", password_hash="x", plan="family")
         db.add(user)
         db.flush()
         agent = Agent(user_id=user.id, name="a", key_hash="k" * 64, key_prefix="ctk_x")
@@ -429,7 +430,14 @@ class TestRetention:
         keep_alert_id = keep_alert.id
 
         counts = run_cleanup(db, settings, now=now, batch_size=3)  # several batches
-        assert counts == {"flows": 7, "alerts": 1, "enrollment_tokens": 2, "invites": 1}
+        assert counts == {
+            "flows": 7,
+            "alerts": 1,
+            "enrollment_tokens": 2,
+            "invites": 1,
+            "user_tokens": 0,
+            "audit_events": 0,
+        }
         db.expire_all()
         assert db.scalar(select(func.count()).select_from(Flow)) == 3
         survivor = db.get(Alert, keep_alert_id)
@@ -442,6 +450,8 @@ class TestRetention:
             "alerts": 0,
             "enrollment_tokens": 0,
             "invites": 0,
+            "user_tokens": 0,
+            "audit_events": 0,
         }
 
     def test_retention_configurable(self, db, settings, tenant, monkeypatch):

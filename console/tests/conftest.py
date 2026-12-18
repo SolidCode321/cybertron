@@ -119,3 +119,34 @@ def user_headers(client) -> dict:
 @pytest.fixture
 def agent_creds(client, user_headers) -> dict:
     return enroll_agent(client, user_headers)
+
+
+# ------------------------------------------------------------------ Phase 2 (SaaS) helpers
+@pytest.fixture(autouse=True)
+def outbox():
+    from app.core import mailer
+
+    mailer.OUTBOX.clear()
+    yield mailer.OUTBOX
+    mailer.OUTBOX.clear()
+
+
+def mailed_secret(outbox, to: str, param: str) -> str:
+    """The ``?<param>=`` value from the newest email sent to ``to``."""
+    import re
+
+    for msg in reversed(outbox):
+        if msg["To"] == to:
+            found = re.search(rf"[?&]{param}=([A-Za-z0-9_\-]+)", msg.get_content())
+            if found:
+                return found.group(1)
+    raise AssertionError(f"no email to {to} with {param}=")
+
+
+def set_plan(db, email: str, plan: str) -> None:
+    from sqlalchemy import update
+
+    from app.models import User
+
+    db.execute(update(User).where(User.email == email).values(plan=plan))
+    db.commit()

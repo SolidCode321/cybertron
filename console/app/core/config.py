@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     smtp_from: str = "CyberTron <no-reply@cybertron.local>"
     smtp_starttls: bool = True
 
+    # Operator accounts: comma list of emails made admin at login (docs/CONTRACT.md "Admin").
+    admin_emails: str = ""
+
     # Invites (contract: single-use, 7-day TTL)
     invite_ttl_days: int = 7
 
@@ -45,7 +48,8 @@ class Settings(BaseSettings):
     # Data retention (worker cleanup)
     flow_retention_days: int = 30
     alert_retention_days: int = 365
-    token_retention_days: int = 7  # used/expired enrollment tokens and invites
+    token_retention_days: int = 7  # used/expired enrollment tokens, invites, email tokens
+    audit_retention_days: int = 365
     cleanup_interval_s: int = 3600
 
     # Per-device adaptive anomaly baseline (docs/CONTRACT.md, Phase 1c-c)

@@ -685,6 +685,31 @@ but no new ones can be added.
   flows_24h,created_at,disabled}]`; `PATCH /admin/households/{owner_id} {plan?, disabled?}` → 200.
   Non-admin → 404 (do not reveal the route). Admin actions are audited.
 
+## Implementation notes (saas-core, additions to the spec above)
+- Storage: household invites reuse `invites` (+ nullable `email`, `role`; `role` NULL = the old
+  `cti_` registration invite, listed only by `GET /auth/invites`). Recovery codes live in
+  `users.totp_recovery` (space-separated sha256); `users.totp_last_step` makes every TOTP time
+  step usable **once** (replay protection, also for enable/disable).
+- Error codes: `invalid_token` (400) for used/expired/unknown verify/reset tokens;
+  `totp_already_enabled` (409), `totp_setup_required` / `totp_invalid` (400) on `/auth/2fa/*`;
+  `invalid_password` (403) on `/auth/password`, `/auth/email`, `/auth/2fa/disable`;
+  `owner_only` (403) for role changes by non-owners and an admin removing an admin.
+- `POST /auth/register` with an `invite_code` always claims it: wrong code → 403 `invite_required`
+  when registration is closed, 400 `invalid_code` when open (was: ignored).
+- `POST /household/join` → 409 `already_member` also for an owner who has members of their own;
+  an owner can never join their own household.
+- The device limit is also checked at `POST /agents/enroll` (402 `plan_device_limit`; the token
+  stays usable), so tokens made under the limit cannot exceed it.
+- Extra rate limits: household invites 20/h per inviter; `POST /auth/email` shares the 3/h
+  verification-mail bucket. The old address is told when the email changes.
+- Members of a disabled household get 403 `account_disabled` on household data.
+- Extra audit actions: `account_disabled`, `account_enabled` (admin). `GET /audit` items:
+  `{id,created_at,action,actor_id,actor_email,target,ip,meta}`. `GET /plans` items:
+  `{plan,devices,history_days,members,webhooks,price}`.
+- `GET /account/export` has no `notification_prefs` yet (added with `0010_notifications`).
+- Production sign-up is self-serve by default (`gen-env.sh` keeps `ALLOW_REGISTRATION=true`);
+  `ADMIN_EMAILS` is passed through docker compose.
+
 ## Status
 - `GET /status` (no auth) → `{status:'ok'|'degraded'|'down', components:{api, database, queue, worker,
   detection_model}, model_version, checked_at}`. Worker writes `SET worker:heartbeat <ts> EX 120` each loop.

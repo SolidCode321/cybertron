@@ -10,6 +10,7 @@ import Warnings from './views/Warnings.jsx';
 import Activity from './views/Activity.jsx';
 import Rules from './views/Rules.jsx';
 import { copy } from './copy.js';
+import Site, { usePublicRoute } from './site/index.jsx';
 
 const VIEWS = { home: Home, devices: Devices, warnings: Warnings, activity: Activity, rules: Rules };
 // Old Phase 1a/1b hashes keep working.
@@ -24,6 +25,7 @@ function viewFromHash() {
 export default function App() {
   // null = still asking the server whether our session cookie is valid.
   const [authed, setAuthed] = useState(null);
+  const siteRoute = usePublicRoute(); // public marketing/info pages
 
   useEffect(() => {
     let alive = true;
@@ -46,6 +48,8 @@ export default function App() {
       </main>
     );
   }
+  // Signed-in visitors on '#/' go to Home; the other public pages stay reachable.
+  if (siteRoute !== null && (!authed || siteRoute !== '')) return <Site route={siteRoute} authed={authed} />;
   if (!authed) return <Login onLoggedIn={() => setAuthed(true)} />;
   return (
     <DataProvider>

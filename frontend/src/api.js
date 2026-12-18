@@ -90,7 +90,8 @@ export async function request(method, path, body) {
     }
   }
   if (!res.ok) {
-    throw new ApiError(plainMessage(res.status), res.status, data?.detail);
+    const detail = typeof data?.detail === 'string' ? data.detail : undefined;
+    throw new ApiError(copy.codes[detail] || plainMessage(res.status), res.status, data?.detail);
   }
   return data;
 }
@@ -99,7 +100,8 @@ export const api = {
   register: (email, password, inviteCode) =>
     request('POST', '/auth/register', inviteCode ? { email, password, invite_code: inviteCode } : { email, password }),
   // The response also carries access_token (for scripts); the dashboard relies on the cookie.
-  login: (email, password) => request('POST', '/auth/login', { email, password }).then(() => null),
+  login: (email, password, totp) =>
+    request('POST', '/auth/login', totp ? { email, password, totp } : { email, password }).then(() => null),
   me: () => request('GET', '/auth/me'),
   registration: () => request('GET', '/auth/registration'),
   createInvite: () => request('POST', '/auth/invites'),
@@ -125,4 +127,35 @@ export const api = {
       if (e.status === 404) return null;
       throw e;
     }),
+  // Phase 2 (docs/CONTRACT.md "Phase 2 — SaaS")
+  verifyEmail: (token) => request('POST', '/auth/verify-email', { token }),
+  resendVerification: () => request('POST', '/auth/verify-email/resend'),
+  passwordReset: (email) => request('POST', '/auth/password-reset', { email }),
+  passwordResetConfirm: (token, password) => request('POST', '/auth/password-reset/confirm', { token, password }),
+  changePassword: (current_password, new_password) => request('POST', '/auth/password', { current_password, new_password }),
+  changeEmail: (new_email, current_password) => request('POST', '/auth/email', { new_email, current_password }),
+  setDisplayName: (display_name) => request('PATCH', '/auth/me', { display_name }),
+  twoFaSetup: () => request('POST', '/auth/2fa/setup'),
+  twoFaEnable: (code) => request('POST', '/auth/2fa/enable', { code }),
+  twoFaDisable: (password, code) => request('POST', '/auth/2fa/disable', { password, code }),
+  household: () => request('GET', '/household'),
+  invites: () => request('GET', '/household/invites'),
+  inviteMember: (email, role) => request('POST', '/household/invites', { email, role }),
+  cancelInvite: (id) => request('DELETE', `/household/invites/${encodeURIComponent(id)}`),
+  joinHousehold: (code) => request('POST', '/household/join', { code }),
+  setMemberRole: (id, role) => request('PATCH', `/household/members/${encodeURIComponent(id)}`, { role }),
+  removeMember: (id) => request('DELETE', `/household/members/${encodeURIComponent(id)}`),
+  usage: () => request('GET', '/usage'),
+  plans: () => request('GET', '/plans'),
+  notifications: () => request('GET', '/notifications'),
+  setNotifications: (body) => request('PUT', '/notifications', body),
+  webhook: () => request('GET', '/notifications/webhook'),
+  setWebhook: (url) => request('PUT', '/notifications/webhook', { url }),
+  deleteWebhook: () => request('DELETE', '/notifications/webhook'),
+  testWebhook: () => request('POST', '/notifications/webhook/test'),
+  audit: (before) => request('GET', `/audit?limit=50${before ? `&before=${encodeURIComponent(before)}` : ''}`),
+  renameAgent: (id, name) => request('PATCH', `/agents/${encodeURIComponent(id)}`, { name }),
+  exportData: () => request('GET', '/account/export'),
+  adminHouseholds: (q) => request('GET', `/admin/households?q=${encodeURIComponent(q || '')}`),
+  adminPatch: (id, body) => request('PATCH', `/admin/households/${encodeURIComponent(id)}`, body),
 };

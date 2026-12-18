@@ -4,6 +4,7 @@ import { useData } from '../data.jsx';
 import { usePoll } from '../usePoll.js';
 import { DeviceTile, AddDeviceTile } from '../components/DeviceCard.jsx';
 import EnrollDialog from '../components/EnrollDialog.jsx';
+import Onboarding from '../components/Onboarding.jsx';
 import { ErrorMessage, Skeleton } from '../components/Status.jsx';
 import Icon from '../icons.jsx';
 import { isUrgent } from '../alerts.js';
@@ -24,7 +25,7 @@ function homeStatus(agents, alerts) {
 }
 
 export default function Home() {
-  const { agents, alerts } = useData();
+  const { agents, alerts, me, canWrite } = useData();
   const [adding, setAdding] = useState(false);
   const [numbers, setNumbers] = useState(false);
   const ready = agents.data && alerts.data;
@@ -54,10 +55,12 @@ export default function Home() {
             <p className="hero-lead">{status.lead}</p>
             <div className="hero-actions">
               {status.tone === 'neutral' ? (
+                !canWrite ? null : (
                 <button type="button" className="btn btn-primary btn-lg" onClick={() => setAdding(true)}>
                   <Icon name="plus" />
                   {H.addDevice}
                 </button>
+                )
               ) : status.tone !== 'ok' ? (
                 <a href="#/warnings" className={`btn btn-lg ${status.tone === 'danger' ? 'btn-danger' : 'btn-primary'}`}>
                   {H.reviewWarnings}
@@ -79,6 +82,8 @@ export default function Home() {
         </div>
       )}
 
+      <Onboarding me={me.data} active={active} onAddDevice={() => setAdding(true)} />
+
       {numbers && <Numbers />}
 
       <div className="section">
@@ -98,7 +103,7 @@ export default function Home() {
             {active.map((a) => (
               <DeviceTile key={a.id} agent={a} />
             ))}
-            <AddDeviceTile onClick={() => setAdding(true)} />
+            {canWrite && <AddDeviceTile onClick={() => setAdding(true)} />}
           </div>
         )}
       </div>

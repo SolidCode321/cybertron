@@ -26,6 +26,16 @@ export function SuccessMessage({ message }) {
   );
 }
 
+/** Shown on pages where a viewer cannot change things. */
+export function ReadOnlyNote() {
+  return (
+    <div className="callout">
+      <Icon name="info" />
+      <p>{copy.more.readOnlyShort}</p>
+    </div>
+  );
+}
+
 export function Empty({ icon = 'shield-check', title, children, action }) {
   return (
     <div className="empty">

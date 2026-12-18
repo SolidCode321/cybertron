@@ -4,16 +4,18 @@ import { useData } from '../data.jsx';
 import { DeviceCard, AddDeviceTile } from '../components/DeviceCard.jsx';
 import EnrollDialog from '../components/EnrollDialog.jsx';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
-import { Empty, ErrorMessage, PageHeader, Skeleton } from '../components/Status.jsx';
+import RenameDialog from '../components/RenameDialog.jsx';
+import { Empty, ErrorMessage, PageHeader, ReadOnlyNote, Skeleton } from '../components/Status.jsx';
 import Icon from '../icons.jsx';
 import { copy } from '../copy.js';
 
 const D = copy.devices;
 
 export default function Devices() {
-  const { agents } = useData();
+  const { agents, canWrite } = useData();
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState(null);
+  const [renaming, setRenaming] = useState(null);
   const [showRevoked, setShowRevoked] = useState(false);
 
   const all = agents.data || [];
@@ -23,11 +25,14 @@ export default function Devices() {
   return (
     <section className="page">
       <PageHeader title={D.title} lead={D.lead}>
-        <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
-          <Icon name="plus" />
-          {D.add}
-        </button>
+        {canWrite && (
+          <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
+            <Icon name="plus" />
+            {D.add}
+          </button>
+        )}
       </PageHeader>
+      {!canWrite && <ReadOnlyNote />}
       <ErrorMessage message={agents.error && !agents.data ? agents.error : ''} onRetry={agents.reload} />
       {agents.loading && !agents.data ? (
         <Skeleton rows={3} height={120} />
@@ -36,10 +41,12 @@ export default function Devices() {
           icon="laptop"
           title={copy.home.noDevicesTitle}
           action={
-            <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
-              <Icon name="plus" />
-              {D.add}
-            </button>
+            canWrite && (
+              <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
+                <Icon name="plus" />
+                {D.add}
+              </button>
+            )
           }
         >
           {D.empty}
@@ -47,9 +54,9 @@ export default function Devices() {
       ) : (
         <div className="device-grid">
           {active.map((a) => (
-            <DeviceCard key={a.id} agent={a} onRemove={setRemoving} />
+            <DeviceCard key={a.id} agent={a} onRemove={canWrite ? setRemoving : undefined} onRename={canWrite ? setRenaming : undefined} />
           ))}
-          <AddDeviceTile onClick={() => setAdding(true)} />
+          {canWrite && <AddDeviceTile onClick={() => setAdding(true)} />}
         </div>
       )}
 
@@ -81,6 +88,13 @@ export default function Devices() {
             setAdding(false);
             agents.reload();
           }}
+        />
+      )}
+      {renaming && (
+        <RenameDialog
+          agent={renaming}
+          onSaved={() => agents.reload()}
+          onClose={() => setRenaming(null)}
         />
       )}
       {removing && (

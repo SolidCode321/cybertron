@@ -1,0 +1,678 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CyberTron warnings preview</title>
+<style>
+@font-face { font-family: "Atkinson Hyperlegible Next"; font-style: normal; font-weight: 200 800; font-display: swap;
+  src: url("fonts/atkinson-hyperlegible-next-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Atkinson Hyperlegible Next"; font-style: normal; font-weight: 200 800; font-display: swap;
+  src: url("fonts/atkinson-hyperlegible-next-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+:root {
+  --paper: #f6f5f1;
+  --surface: #ffffff;
+  --ink: #1c2321;
+  --muted: #5d6763;
+  --line: #e3e1da;
+  --edge: #b9b6ab;
+  --soft: #eeece6;
+  --safe: #2f6f5e;
+  --safe-soft: #e3efe9;
+  --warn: #8f5410;
+  --warn-soft: #f6ead7;
+  --danger: #b03a2e;
+  --danger-soft: #f7e3df;
+  --mark: #1f4f44;
+  --focus: #1f4f44;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #141816;
+    --surface: #1b201e;
+    --ink: #e9ece9;
+    --muted: #a2aba7;
+    --line: #2c3330;
+    --edge: #59625e;
+    --soft: #232927;
+    --safe: #7cc2a9;
+    --safe-soft: #1f3029;
+    --warn: #e3ac5e;
+    --warn-soft: #34291b;
+    --danger: #f08b7d;
+    --danger-soft: #3a2220;
+    --mark: #8fd0b8;
+    --focus: #8fd0b8;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: 6px; }
+.icon { width: 1.25em; height: 1.25em; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Top bar */
+.bar {
+  display: flex; align-items: center; gap: 2rem;
+  padding: .9rem clamp(1rem, 3vw, 2.5rem);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.brand { display: flex; align-items: center; gap: .55rem; font-weight: 600; font-size: 1.1rem; color: var(--mark); text-decoration: none; }
+.brand .icon { width: 1.5rem; height: 1.5rem; }
+.nav { display: flex; gap: .25rem; flex: 1; min-width: 0; }
+.nav a { padding: .45rem .8rem; border-radius: .5rem; color: var(--muted); text-decoration: none; font-weight: 470; white-space: nowrap; }
+.nav a[aria-current="page"] { color: var(--ink); background: var(--soft); font-weight: 560; }
+.nav a:hover { color: var(--ink); }
+.who { color: var(--muted); font-size: .95rem; }
+
+/* Preview controls (not part of the product) */
+.sample { display: flex; flex-wrap: wrap; gap: .4rem 1.25rem; align-items: center; font-size: .85rem; color: var(--muted); padding: .55rem clamp(1rem, 3vw, 2.5rem); border-bottom: 1px solid var(--line); }
+.sample p { margin: 0; flex: 1 1 18rem; }
+.sample label { display: inline-flex; gap: .4rem; align-items: center; cursor: pointer; }
+.sample input { accent-color: var(--mark); width: 1rem; height: 1rem; }
+
+/* Connection problem banner */
+.offline { display: flex; gap: .7rem; align-items: center; padding: .7rem clamp(1rem, 3vw, 2.5rem); background: var(--warn-soft); color: var(--ink); }
+.offline .icon { color: var(--warn); }
+.offline p { margin: 0; flex: 1; }
+[hidden] { display: none !important; }
+
+/* Directory layout */
+.ts-directory {
+  display: grid;
+  grid-template-columns: minmax(19rem, 25rem) minmax(0, 1fr);
+  min-height: calc(100vh - 7rem);
+}
+.tools {
+  border-right: 1px solid var(--line);
+  padding: clamp(1.25rem, 2.5vw, 2rem) clamp(1rem, 2vw, 1.5rem);
+  display: grid; align-content: start; gap: 1.75rem; min-width: 0;
+}
+
+/* One-line summary (the big status lives on Home) */
+.summary { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .15rem .6rem; align-items: start; }
+.summary .icon { margin-top: .15rem; }
+.summary p { margin: 0; text-wrap: pretty; }
+.summary .sub { grid-column: 2; color: var(--muted); font-size: .9rem; }
+.summary[data-tone="danger"] .icon { color: var(--danger); }
+.summary[data-tone="warn"] .icon { color: var(--warn); }
+.summary[data-tone="safe"] .icon { color: var(--safe); }
+.quiet-note { margin: 0; color: var(--muted); font-size: .9rem; }
+.quiet-note a { color: var(--mark); }
+details.done-group summary { cursor: pointer; color: var(--muted); font-size: .95rem; font-weight: 560; margin-bottom: .5rem; }
+
+.group h2 { margin: 0 0 .5rem; font-size: .95rem; font-weight: 560; color: var(--muted); }
+.list { list-style: none; margin: 0; padding: 0; display: grid; gap: .25rem; }
+.list .none { color: var(--muted); padding: .3rem .8rem; }
+.item {
+  width: 100%; min-width: 0; text-align: left; border: 0; background: transparent; cursor: pointer;
+  padding: .7rem .8rem; border-radius: .75rem;
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .1rem .7rem; align-items: start;
+}
+.item:hover { background: var(--soft); }
+.item[aria-current="true"] { background: var(--surface); box-shadow: 0 0 0 1px var(--edge), 0 1px 3px rgb(0 0 0 / .06); }
+.item .dot { width: .6rem; height: .6rem; border-radius: 50%; margin-top: .5rem; }
+.item .icon { width: 1rem; height: 1rem; margin-top: .2rem; color: var(--safe); }
+.item .t { font-weight: 540; line-height: 1.35; overflow-wrap: anywhere; }
+.item .m { grid-column: 2; color: var(--muted); font-size: .88rem; }
+.item[data-sev="high"] .dot { background: var(--danger); }
+.item[data-sev="medium"] .dot { background: var(--warn); }
+.item[data-sev="low"] .dot { background: var(--muted); }
+.item[data-done="true"] .t { color: var(--muted); font-weight: 470; }
+
+/* The home scene: where this activity comes from and goes */
+.scene { margin: .25rem 0 -.25rem; }
+.scene svg { display: block; width: 100%; height: auto; overflow: visible; }
+.scene .tall { display: none; max-width: 22rem; margin-inline: auto; }
+@media (max-width: 600px) { .scene .wide { display: none; } .scene .tall { display: block; } }
+.scene .house-fill { fill: var(--safe-soft); }
+.scene .house { fill: none; stroke: var(--safe); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.scene .node { fill: var(--surface); stroke: var(--edge); stroke-width: 1.5; }
+.scene .node.out { fill: var(--soft); }
+.scene .node.mine { stroke: var(--ink); stroke-width: 2; }
+.scene .peer { fill: var(--surface); stroke: var(--edge); stroke-width: 1.5; }
+.scene text { font: 600 15px "Atkinson Hyperlegible Next", system-ui, sans-serif; fill: var(--ink); }
+.scene text.sub { font-weight: 400; font-size: 13px; fill: var(--muted); }
+.scene text.flow { font-weight: 700; font-size: 14px; }
+.scene .path { fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 2 7; }
+.scene .head { fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.record[data-sev="high"] .scene :is(.path, .head) { stroke: var(--danger); }
+.record[data-sev="high"] .scene text.flow { fill: var(--danger); }
+.record[data-sev="medium"] .scene :is(.path, .head) { stroke: var(--warn); }
+.record[data-sev="medium"] .scene text.flow { fill: var(--warn); }
+.record[data-sev="low"] .scene :is(.path, .head) { stroke: var(--muted); }
+.record[data-sev="low"] .scene text.flow { fill: var(--muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .record:not([data-done]) .scene .path { animation: travel 1.4s linear infinite; }
+  .record:not([data-done]) .scene .path.rev { animation-direction: reverse; }
+  @keyframes travel { to { stroke-dashoffset: -18; } }
+}
+.record[data-done] .scene { opacity: .55; filter: saturate(.4); }
+
+/* Record */
+.record { padding: clamp(1.25rem, 3vw, 2.75rem) clamp(1rem, 4vw, 3.5rem) 4rem; max-width: 52rem; display: grid; gap: 1.75rem; align-content: start; min-width: 0; }
+.record:focus { outline: none; }
+.back { display: none; }
+.lede { display: grid; gap: .6rem; }
+.sev { display: inline-flex; align-items: center; gap: .45rem; font-weight: 560; font-size: .95rem; }
+.sev[data-sev="high"] { color: var(--danger); }
+.sev[data-sev="medium"] { color: var(--warn); }
+.sev[data-sev="low"] { color: var(--muted); }
+.record .title { margin: 0; font-size: clamp(1.7rem, 1.1rem + 1.7vw, 2.6rem); line-height: 1.12; font-weight: 650; letter-spacing: -.015em; text-wrap: balance; overflow-wrap: anywhere; }
+.record .title:focus { outline: none; }
+.facts { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; color: var(--muted); }
+.facts span { display: inline-flex; gap: .4rem; align-items: center; }
+
+.evidence { background: var(--surface); border: 1px solid var(--line); border-radius: 1rem; padding: 1.1rem 1.25rem 1rem; display: grid; gap: .75rem; }
+.evidence header { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
+.evidence header b { font-weight: 560; }
+.evidence header span { color: var(--muted); font-size: .9rem; font-variant-numeric: tabular-nums; }
+.bars { display: grid; grid-template-columns: repeat(24, 1fr); gap: 3px; align-items: end; height: 4.5rem; }
+.bars i { display: block; background: var(--soft); border-radius: 3px 3px 1px 1px; min-height: 3px; }
+.bars i.hit { background: var(--danger); opacity: .85; }
+.record[data-sev="medium"] .bars i.hit { background: var(--warn); }
+.record[data-sev="low"] .bars i.hit { background: var(--muted); }
+.axis { display: flex; justify-content: space-between; color: var(--muted); font-size: .82rem; font-variant-numeric: tabular-nums; }
+
+.block { display: grid; gap: .6rem; }
+.block h2 { margin: 0; font-size: 1.05rem; font-weight: 600; }
+.block > p { margin: 0; max-width: 48ch; }
+
+.step { display: flex; flex-wrap: wrap; gap: .75rem 1rem; align-items: center; margin-top: .4rem; }
+.step .hint { color: var(--muted); font-size: .9rem; }
+
+.choices { display: grid; gap: .75rem; }
+.choice {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .2rem 1.5rem; align-items: center;
+  padding: 1rem 1.1rem; border-radius: .9rem; border: 1px solid var(--line); background: var(--surface);
+}
+.choice p { margin: 0; font-size: .95rem; max-width: 52ch; }
+.choice .on { display: inline-flex; align-items: center; gap: .4rem; color: var(--safe); font-weight: 560; }
+.confirm { grid-column: 1 / -1; display: grid; gap: .6rem; margin-top: .6rem; padding-top: .8rem; border-top: 1px solid var(--line); }
+.confirm p { color: var(--ink); }
+.confirm .row { display: flex; flex-wrap: wrap; gap: .6rem; }
+
+.ts-button {
+  --ts-fill: var(--mark); --ts-label: var(--surface);
+  position: relative; isolation: isolate;
+  min-height: 2.75rem; padding: .55em 1.1em; border: 0; border-radius: .6em;
+  color: var(--ts-label); background: transparent; font-weight: 590; cursor: pointer;
+}
+.ts-button::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--ts-fill); transition: transform 230ms cubic-bezier(.23,1,.32,1); }
+.ts-button:hover::before { transform: scale(1.025); }
+.ts-button:active::before { transform: scale(.967); transition-duration: 90ms; }
+.ts-button.quiet { --ts-fill: var(--surface); --ts-label: var(--ink); }
+.ts-button.quiet::before { box-shadow: inset 0 0 0 1px var(--edge); }
+.ts-button.danger { --ts-fill: var(--danger); }
+.ts-button[aria-busy="true"], .ts-button:disabled { cursor: progress; opacity: .7; }
+.ts-button:disabled::before { transform: none; }
+.link { border: 0; background: none; padding: .3rem 0; color: var(--mark); font-weight: 540; cursor: pointer; text-decoration: underline; text-underline-offset: .2em; text-decoration-thickness: 1px; }
+
+.done { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .2rem .9rem; align-items: center; padding: 1rem 1.1rem; border-radius: .9rem; background: var(--safe-soft); }
+.done .icon { color: var(--safe); width: 1.5rem; height: 1.5rem; grid-row: span 2; }
+.done b { font-weight: 580; }
+.done p { margin: 0; grid-column: 2; color: var(--ink); font-size: .95rem; }
+.done .link { grid-row: 1 / span 2; grid-column: 3; }
+
+.err { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .3rem .8rem; padding: .9rem 1.1rem; border-radius: .9rem; background: var(--danger-soft); }
+.err .icon { color: var(--danger); margin-top: .1rem; }
+.err p { margin: 0; }
+.err .row { grid-column: 2; display: flex; gap: 1rem; }
+
+details.tech { border-top: 1px solid var(--line); padding-top: 1rem; }
+details.tech summary { cursor: pointer; color: var(--muted); font-weight: 520; }
+dl.techgrid { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .4rem 1.5rem; margin: 1rem 0 0; font-size: .93rem; }
+dl.techgrid dt { color: var(--muted); }
+dl.techgrid dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+.empty { display: grid; gap: .5rem; justify-items: start; padding-top: 2rem; }
+.empty .icon { width: 2.5rem; height: 2.5rem; color: var(--safe); }
+.empty h1 { margin: 0; font-size: 1.8rem; font-weight: 560; }
+.empty p { margin: 0; color: var(--muted); max-width: 48ch; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .record.enter > * { animation: rise 320ms cubic-bezier(.23,1,.32,1) both; }
+  .record.enter > *:nth-child(2) { animation-delay: 30ms; }
+  .record.enter > *:nth-child(3) { animation-delay: 60ms; }
+  .record.enter > *:nth-child(4) { animation-delay: 90ms; }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+}
+@media (prefers-reduced-motion: reduce) { .ts-button::before { transition: none; } }
+
+/* Phones: list and record take turns */
+@media (max-width: 810px) {
+  .bar { gap: 1rem; flex-wrap: wrap; }
+  .nav { order: 3; flex-basis: 100%; overflow-x: auto; }
+  .who { margin-left: auto; }
+  .ts-directory { grid-template-columns: 1fr; }
+  .tools { border-right: 0; }
+  .ts-directory[data-view="record"] .tools { display: none; }
+  .ts-directory[data-view="list"] .record { display: none; }
+  .back { display: inline-flex; align-items: center; gap: .3rem; justify-self: start; border: 0; background: none; color: var(--mark); font-weight: 540; padding: .4rem 0; cursor: pointer; }
+  .choice { grid-template-columns: 1fr; }
+  .choice > .ts-button { justify-self: start; margin-top: .5rem; }
+  .done { grid-template-columns: auto minmax(0, 1fr); }
+  .done .link { grid-column: 2; grid-row: auto; justify-self: start; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6L12 3Z"/></symbol>
+  <symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6L12 3Z"/><path d="m8.75 12 2.25 2.25 4.25-4.5"/></symbol>
+  <symbol id="i-shield-alert" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6L12 3Z"/><path d="M12 8.5v4"/><path d="M12 15.75h.01"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 4.2 2.9 17a2 2 0 0 0 1.7 3h14.8a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0Z"/><path d="M12 9.5v4"/><path d="M12 16.75h.01"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.25 12.25 2.5 2.5 5-5.25"/></symbol>
+  <symbol id="i-tick" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2.5 19h19"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M17 3l3 3-3 3"/><path d="M4 11V9a3 3 0 0 1 3-3h13"/><path d="M7 21l-3-3 3-3"/><path d="M20 13v2a3 3 0 0 1-3 3H4"/></symbol>
+  <symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M8.5 6.3A5.5 5.5 0 0 1 17 10h.5a3.5 3.5 0 0 1 2.4 6"/><path d="M17 19H7a4 4 0 0 1-1.5-7.7"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
+</svg>
+
+<header class="bar">
+  <a class="brand" href="#"><svg class="icon"><use href="#i-shield"/></svg>CyberTron</a>
+  <nav class="nav" aria-label="Main">
+    <a href="#">Home</a>
+    <a href="#">Devices</a>
+    <a href="#" aria-current="page">Warnings</a>
+    <a href="#">Activity</a>
+    <a href="#">Your rules</a>
+  </nav>
+  <span class="who">Account</span>
+</header>
+<div class="sample">
+  <p>Design preview with sample data. Nothing here is connected to a real device.</p>
+  <label><input type="checkbox" id="simFail"> Simulate a connection problem</label>
+</div>
+<div class="offline" id="offline" hidden>
+  <svg class="icon" aria-hidden="true"><use href="#i-cloud-off"/></svg>
+  <p>We can’t reach your CyberTron server right now. What you see may be out of date, and choices you make can’t be saved until the connection is back.</p>
+</div>
+
+<main class="ts-directory" id="dir" data-view="list">
+  <aside class="tools" aria-label="Status and warnings">
+    <div class="summary" id="summary" aria-live="polite"></div>
+    <section class="group" aria-labelledby="openHead">
+      <h2 id="openHead"></h2>
+      <ul class="list" id="openList"></ul>
+    </section>
+    <details class="group done-group" id="doneGroup">
+      <summary id="doneHead"></summary>
+      <ul class="list" id="doneList"></ul>
+    </details>
+    <p class="quiet-note" id="deviceNote" hidden></p>
+  </aside>
+  <article class="record" id="record" tabindex="-1"></article>
+</main>
+<div class="sr" id="announce" aria-live="polite"></div>
+
+<script>
+/* Sample clock: "now" is today at 14:10. Every chart covers the 24 hours that end now,
+   oldest bar first, so the right-hand bar is always the current hour. */
+const NOW_HOUR = 14, NOW_LABEL = '14:10';
+const HIGH_STILL_ACTIVE_MIN = 60;
+
+const devices = [
+  { name: 'Raspberry Pi', seen: '1 minute ago' },
+  { name: 'Living-room PC', seen: '2 minutes ago' },
+  { name: 'Study laptop', seen: '5 minutes ago' },
+  { name: 'Garage Raspberry Pi (workshop, behind the freezer)', seen: '3 days ago', late: true },
+];
+
+/** Build a 24-bucket array from { hoursAgo: count }. Index 23 is the current hour. */
+const window24 = (hits) => Array.from({ length: 24 }, (_, i) => hits[23 - i] || 0);
+
+const warnings = [
+  {
+    id: 'w1', sev: 'high', device: 'Raspberry Pi', icon: 'chip',
+    title: 'An outside computer kept trying passwords to log in to your Raspberry Pi',
+    short: 'Password guessing on Raspberry Pi',
+    status: 'Someone may be trying to break into your Raspberry Pi',
+    count: 214, first: 'today at 09:12', last: '4 minutes ago', lastMin: 4,
+    hours: window24({ 5: 18, 4: 34, 3: 41, 2: 45, 1: 48, 0: 28 }),
+    chart: 'Login attempts per hour',
+    scene: { kind: 'in', flow: '214 login attempts' },
+    explain: 'This looks like password guessing: one computer tried to log in over and over in a short time, hoping one of the passwords works.',
+    todo: 'Change the password on your Raspberry Pi to a long, unique one, and turn off remote login if you don’t use it.',
+    step: { label: 'I changed the password', done: 'You changed the Raspberry Pi’s password' },
+    who: 'the computer that tried these passwords',
+    fineAsk: 'Was it you, trying to log in from outside your home?',
+    tech: { 'Detected by': 'Built-in check: password guessing', 'From': '203.0.113.45', 'To': '192.168.1.20 port 22 (Remote login)', 'Confidence': '0.97', 'Warning ID': '8c41f2' },
+  },
+  {
+    id: 'w2', sev: 'medium', device: 'Living-room PC', icon: 'laptop',
+    title: 'Your Living-room PC may be taking orders from an outside computer',
+    short: 'Regular check-ins from Living-room PC',
+    count: 20, first: 'today at 07:40', last: '12 minutes ago', lastMin: 12,
+    hours: window24({ 7: 1, 6: 3, 5: 3, 4: 3, 3: 3, 2: 3, 1: 3, 0: 1 }),
+    chart: 'Check-ins per hour',
+    scene: { kind: 'out', flow: 'Every 20 minutes' },
+    explain: 'This device keeps contacting the same outside computer on a regular, clockwork schedule. Hijacked devices do this to check in with attackers for instructions. Some apps also check in regularly, so it can be harmless.',
+    todo: 'If you don’t recognise what the device is talking to, run a virus scan, update the device and change its passwords. If you recognise the app or service, choose “This is fine”.',
+    step: { label: 'I ran a virus scan', done: 'You ran a virus scan on the Living-room PC' },
+    who: 'the outside computer your Living-room PC keeps contacting',
+    tech: { 'Detected by': 'Built-in check: regular check-ins', 'From': '192.168.1.31', 'To': '198.51.100.23 port 443 (Secure web)', 'Confidence': '0.81', 'Warning ID': '3f09ad' },
+  },
+  {
+    id: 'w3', sev: 'low', device: 'Study laptop', icon: 'laptop',
+    title: 'Your Study laptop used a service it has never used before',
+    short: 'New service on Study laptop',
+    count: 3, first: 'today at 11:05', last: '1 hour ago', lastMin: 60,
+    hours: window24({ 3: 1, 2: 1, 1: 1 }),
+    chart: 'Connections per hour',
+    scene: { kind: 'out', flow: 'Remote desktop' },
+    explain: 'This device used a service it has never used before (Remote desktop). It may be a new app or game, or something you did not set up.',
+    todo: 'If you recognise it, for example a new app or game, choose “This is fine”. If not, keep an eye on this device.',
+    step: { label: 'Mark as dealt with', done: 'Marked as dealt with' },
+    who: 'the computer your Study laptop connected to',
+    fineNote: 'This covers only that one computer. If your Study laptop uses Remote desktop with a different computer, CyberTron will warn you again.',
+    tech: { 'Detected by': 'Unusual behaviour (this device’s normal)', 'From': '192.168.1.42', 'To': '192.0.2.77 port 3389 (Remote desktop)', 'Confidence': '0.62', 'Warning ID': 'b7e210' },
+  },
+  {
+    id: 'w4', sev: 'medium', device: 'Living-room PC', icon: 'laptop', handled: 'fine', rule: 'fine',
+    title: 'A device on your network checked many devices',
+    short: 'Network sweep by a device on your network',
+    count: 6, first: 'yesterday at 18:20', last: 'yesterday at 18:24', lastMin: 1186,
+    hours: window24({ 20: 6 }),
+    chart: 'Sweeps per hour',
+    scene: { kind: 'sweep', flow: '24 devices checked' },
+    spotted: 'Spotted by Living-room PC',
+    explain: 'A network sweep is when one computer tries to reach lots of devices one after another, usually to map out what is there.',
+    todo: 'This is common for printers and smart-home hubs looking for each other. If the computer doing it is unfamiliar, keep an eye on it.',
+    who: 'the device on your network that did the sweep',
+    tech: { 'Detected by': 'Built-in check: network sweep', 'From': '192.168.1.5 (not one of your CyberTron devices)', 'To': '24 addresses on your network', 'Confidence': '0.74', 'Warning ID': '1a77c3' },
+  },
+];
+
+const sevWord = { high: 'Important', medium: 'Worth a look', low: 'Low priority' };
+const fmt = new Intl.NumberFormat('en');
+const plural = (n, one, many) => `${fmt.format(n)} ${n === 1 ? one : many}`;
+const clock = (h) => `${String(((h % 24) + 24) % 24).padStart(2, '0')}:00`;
+
+let selected = 'w1';
+let saving = null;      // { id, action } while a save is in flight
+let failed = null;      // { id, action } after a save failed
+let confirming = null;  // warning id while "This is fine" asks for confirmation
+let offline = false;
+const dir = document.getElementById('dir');
+const icon = (n) => `<svg class="icon" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const say = (msg) => { const a = document.getElementById('announce'); a.textContent = ''; requestAnimationFrame(() => { a.textContent = msg; }); };
+const byId = (id) => warnings.find((w) => w.id === id);
+
+/* ---------- Summary: never says "safe" while a serious attack is open or still arriving ---------- */
+function renderSummary() {
+  const open = warnings.filter((w) => !w.handled);
+  const high = open.filter((w) => w.sev === 'high').length;
+  const highActive = warnings.find((w) => w.sev === 'high' && w.lastMin < HIGH_STILL_ACTIVE_MIN);
+  let tone, main, sub = '';
+  if (open.length) {
+    tone = high ? 'danger' : 'warn';
+    main = high ? `<b>${plural(high, 'important warning', 'important warnings')}</b>` : `<b>${plural(open.length, 'warning', 'warnings')} to look at</b>`;
+    const rest = open.length - high;
+    if (high && rest) sub = `and ${plural(rest, 'other', 'others')} to look at when you can`;
+  } else if (highActive) {
+    tone = 'warn'; main = '<b>You’ve dealt with everything for now</b>';
+    sub = `Attempts on your ${esc(highActive.device)} were still arriving ${esc(highActive.last)}. CyberTron is keeping a close eye on it.`;
+  } else {
+    tone = 'safe'; main = '<b>Nothing new.</b> Your home network looks safe.';
+  }
+  const el = document.getElementById('summary');
+  el.dataset.tone = tone;
+  el.innerHTML = `${icon(tone === 'safe' ? 'shield-check' : 'shield-alert')}<p>${main}</p>${sub ? `<p class="sub">${sub}</p>` : ''}`;
+  document.getElementById('openHead').textContent = `New warnings (${fmt.format(open.length)})`;
+  const late = devices.filter((d) => d.late);
+  const note = document.getElementById('deviceNote');
+  note.hidden = !late.length;
+  if (late.length) note.innerHTML = late.length === 1
+    ? `${esc(late[0].name)} hasn’t checked in for ${esc(late[0].seen.replace(' ago', ''))}, so it can’t warn you. <a href="#">Check it in Devices</a>`
+    : `${fmt.format(late.length)} devices aren’t checking in, so they can’t warn you. <a href="#">Check them in Devices</a>`;
+}
+
+function itemHTML(w) {
+  const meta = w.handled === 'fine' ? 'Marked as fine' : w.handled === 'step' ? 'Dealt with' : sevWord[w.sev];
+  return `<li><button class="item" data-id="${w.id}" data-sev="${w.sev}" data-done="${!!w.handled}" aria-current="${w.id === selected}">
+    ${w.handled ? icon('tick') : '<span class="dot" aria-hidden="true"></span>'}
+    <span class="t">${esc(w.short)}</span>
+    <span class="m">${meta} · ${esc(w.last)}</span>
+  </button></li>`;
+}
+
+function renderLists() {
+  const open = warnings.filter((w) => !w.handled);
+  document.getElementById('openList').innerHTML = open.map(itemHTML).join('') || '<li class="none">Nothing new.</li>';
+  const done = warnings.filter((w) => w.handled);
+  document.getElementById('doneGroup').hidden = !done.length;
+  document.getElementById('doneHead').textContent = `Dealt with (${fmt.format(done.length)})`;
+  document.getElementById('doneList').innerHTML = done.map(itemHTML).join('');
+}
+
+/* ---------- Record ---------- */
+function busy(w, action) { return saving && saving.id === w.id && saving.action === action; }
+function btn(w, action, label, cls = '') {
+  const b = busy(w, action);
+  return `<button class="ts-button ${cls}" data-act="${action}" ${saving ? 'disabled' : ''} aria-busy="${b}">${b ? 'Saving…' : esc(label)}</button>`;
+}
+
+function errorHTML(w) {
+  if (!failed || failed.id !== w.id) return '';
+  return `<div class="err" role="alert">${icon('alert')}<p><b>We couldn’t save that.</b> We can’t reach your CyberTron server right now. Check your internet connection, then try again. Nothing was changed.</p>
+    <div class="row"><button class="link" data-retry>Try again</button><button class="link" data-dismiss>Dismiss</button></div></div>`;
+}
+
+function stepHTML(w) {
+  if (w.handled === 'step') {
+    return `<div class="done">${icon('check')}<b>${esc(w.step.done)}</b><p>This warning is dealt with. CyberTron keeps watching ${esc(w.device)} and will warn you again if it happens.</p><button class="link" data-undo="step">Undo</button></div>`;
+  }
+  if (w.handled === 'fine') {
+    return `<div class="done">${icon('check')}<b>Marked as fine</b><p>CyberTron won’t warn you about ${esc(w.who)} any more. It still checks it quietly.${w.fineNote ? ' ' + esc(w.fineNote) : ''}</p><button class="link" data-undo="fine">Undo</button></div>`;
+  }
+  if (!w.step) return '';
+  return `<div class="step">${btn(w, 'step', w.step.label)}<span class="hint">This closes the warning. CyberTron keeps watching.</span></div>`;
+}
+
+function choicesHTML(w) {
+  if (w.handled) return '';
+  const lock = saving ? 'disabled' : '';
+  const fineText = `CyberTron stops warning you about ${esc(w.who)}. It still checks it quietly.${w.fineNote ? ' ' + esc(w.fineNote) : ''}`;
+  const fineChoice = confirming === w.id
+    ? `<div class="choice"><p><b>${esc(w.fineAsk)}</b> Only stop the warnings if it was. If you’re not sure, keep them on.</p>
+        <div class="confirm"><div class="row">${btn(w, 'fine', 'Yes, stop warning me', 'danger')}<button class="ts-button quiet" data-cancel ${lock}>No, keep warning me</button></div></div></div>`
+    : `<div class="choice"><p>${fineText}</p>
+        ${w.sev === 'high' ? `<button class="link" data-ask-fine ${lock}>This is fine, stop warning me</button>` : btn(w, 'fine', 'This is fine, stop warning me', 'quiet')}</div>`;
+  const warnChoice = w.rule === 'warn'
+    ? `<div class="choice"><p><span class="on">${icon('tick')}Always warn me is on.</span> You’ll be warned every time any of your devices talks to ${esc(w.who)}. This warning stays open until you’ve dealt with it.</p>
+        <button class="link" data-undo="warn" ${lock}>Turn off</button></div>`
+    : `<div class="choice"><p>You’ll be warned every time any of your devices talks to ${esc(w.who)}.</p>
+        ${btn(w, 'warn', 'Always warn me', 'quiet')}</div>`;
+  return `<section class="block" aria-labelledby="nextHead"><h2 id="nextHead">Should CyberTron warn you about this again?</h2><div class="choices">${fineChoice}${warnChoice}</div></section>`;
+}
+
+/* Line drawing of the home: outside computer, the doorway, and the device involved.
+   A wide version for desktop and an upright one for phones, so the labels stay readable. */
+function sceneSVG(w) {
+  const k = w.scene.kind;
+  const clip = (t, n) => (t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t);
+  const dev = esc(clip(w.device, 20));
+  const flow = esc(w.scene.flow);
+  const label = esc(k === 'sweep'
+    ? `A device on your network checked many devices in your home. ${w.scene.flow}.`
+    : k === 'in'
+      ? `An outside computer on the internet is reaching into your home to your ${w.device}. ${w.scene.flow}.`
+      : `Your ${w.device} is reaching out of your home to a computer on the internet. ${w.scene.flow}.`);
+  const svg = (cls, vb, body) => `<svg class="${cls}" viewBox="${vb}" role="img" aria-label="${label}">${body}</svg>`;
+  const outside = (x, y) => `<rect class="node out" x="${x - 84}" y="${y - 24}" width="168" height="48" rx="24"/><text x="${x}" y="${y - 2}" text-anchor="middle">Outside computer</text><text class="sub" x="${x}" y="${y + 15}" text-anchor="middle">on the internet</text>`;
+  const mine = (x, y) => `<rect class="node mine" x="${x - 103}" y="${y - 24}" width="206" height="48" rx="10"/><text x="${x}" y="${y - 2}" text-anchor="middle">${dev}</text><text class="sub" x="${x}" y="${y + 15}" text-anchor="middle">your device</text>`;
+  let wide, tall;
+  if (k === 'sweep') {
+    const fan = (from, spots) => spots.map(([x, y]) => `<path class="path" d="M${from[0]} ${from[1]} L${x - 20} ${y}"/><rect class="peer" x="${x - 20}" y="${y - 9}" width="40" height="18" rx="5"/>`).join('');
+    wide = svg('wide', '0 0 640 180', `<path class="house-fill" d="M300 168V70L465 14l165 56v98Z"/><path class="house" d="M300 168V70L465 14l165 56v98Z"/>
+      <text class="sub" x="322" y="96">Your home</text>
+      <rect class="node" x="318" y="108" width="154" height="44" rx="10"/><text x="395" y="135" text-anchor="middle">Network device</text>
+      ${fan([472, 130], [[528, 106], [580, 106], [528, 132], [580, 132], [528, 158], [580, 158]])}
+      <text class="flow" x="554" y="86" text-anchor="middle">${flow}</text>`);
+    tall = svg('tall', '0 0 340 300', `<path class="house-fill" d="M20 292V110L170 50l150 60v182Z"/><path class="house" d="M20 292V110L170 50l150 60v182Z"/>
+      <text class="sub" x="40" y="136">Your home</text>
+      <rect class="node" x="36" y="150" width="154" height="44" rx="10"/><text x="113" y="177" text-anchor="middle">Network device</text>
+      ${fan([190, 172], [[262, 130], [262, 160], [262, 190], [262, 220]])}
+      <text class="flow" x="170" y="268" text-anchor="middle">${flow}</text>`);
+  } else {
+    const inbound = k === 'in';
+    wide = svg('wide', '0 0 640 180', `<path class="house-fill" d="M300 168V70L465 14l165 56v98Z"/><path class="house" d="M300 108V70L465 14l165 56v98H300v-16"/>
+      <text class="sub" x="322" y="96">Your home</text>${outside(92, 130)}${mine(503, 130)}
+      <path class="path${inbound ? '' : ' rev'}" d="M182 130H394"/>
+      <path class="head" d="${inbound ? 'M384 120l12 10-12 10' : 'M190 120l-12 10 12 10'}"/>
+      <text class="flow" x="288" y="118" text-anchor="end">${flow}</text>`);
+    tall = svg('tall', '0 0 340 300', `<path class="house-fill" d="M20 292V170L170 118l150 52v122Z"/><path class="house" d="M150 125L20 170V292H320V170L190 125"/>
+      <text class="sub" x="40" y="196">Your home</text>${outside(170, 32)}${mine(170, 244)}
+      <path class="path${inbound ? '' : ' rev'}" d="M170 62V214"/>
+      <path class="head" d="${inbound ? 'M160 202l10 12 10-12' : 'M160 74l10-12 10 12'}"/>
+      <text class="flow" x="184" y="104">${flow}</text>`);
+  }
+  return `<figure class="scene">${wide}${tall}</figure>`;
+}
+
+function renderRecord({ focus = false, enter = false } = {}) {
+  const rec = document.getElementById('record');
+  rec.classList.toggle('enter', enter);
+  const w = byId(selected);
+  if (!w) {
+    rec.removeAttribute('data-sev');
+    delete rec.dataset.done;
+    rec.innerHTML = `<button class="back" data-back>${icon('back')}All warnings</button>
+      <div class="empty">${icon('shield-check')}<h1 class="title" tabindex="-1">All clear</h1><p>Nothing new. CyberTron will let you know here if anything looks wrong.</p></div>`;
+    return;
+  }
+  rec.dataset.sev = w.sev;
+  if (w.handled) rec.dataset.done = ''; else delete rec.dataset.done;
+  const max = Math.max(...w.hours, 1);
+  const active = w.hours.filter(Boolean).length;
+  const bars = w.hours.map((h, i) => `<i class="${h ? 'hit' : ''}" style="height:${h ? Math.max(8, (h / max) * 100) : 4}%" title="${clock(NOW_HOUR - 23 + i)}: ${h}"></i>`).join('');
+  const tech = Object.entries(w.tech).map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
+  rec.innerHTML = `
+    <button class="back" data-back>${icon('back')}All warnings</button>
+    <header class="lede">
+      <span class="sev" data-sev="${w.sev}">${icon(w.sev === 'low' ? 'clock' : 'alert')}${sevWord[w.sev]}</span>
+      <h1 class="title" tabindex="-1">${esc(w.title)}</h1>
+      <div class="facts">
+        <span>${icon(w.icon)}${esc(w.spotted || `Seen on ${w.device}`)}</span>
+        <span>${icon('repeat')}${plural(w.count, 'time', 'times')} since ${esc(w.first)}</span>
+        <span>${icon('clock')}Last ${esc(w.last)}</span>
+      </div>
+    </header>
+    ${sceneSVG(w)}
+    <section class="evidence" aria-label="${w.chart}, last 24 hours">
+      <header><b>${w.chart}, last 24 hours</b><span>Busiest hour: ${fmt.format(max)}</span></header>
+      <div class="bars" role="img" aria-label="${w.chart} from ${clock(NOW_HOUR - 23)} yesterday to now: ${plural(active, 'active hour', 'active hours')}, busiest hour ${fmt.format(max)}">${bars}</div>
+      <div class="axis"><span>${clock(NOW_HOUR - 23)} yesterday</span><span>${clock(NOW_HOUR - 11)}</span><span>Now, ${NOW_LABEL}</span></div>
+    </section>
+    <section class="block" aria-labelledby="whatHead"><h2 id="whatHead">What happened?</h2><p>${esc(w.explain)}</p></section>
+    <section class="block" aria-labelledby="doHead"><h2 id="doHead">What should I do?</h2><p>${esc(w.todo)}</p>${stepHTML(w)}</section>
+    ${errorHTML(w)}
+    ${choicesHTML(w)}
+    <details class="tech"><summary>Technical details</summary><dl class="techgrid">${tech}</dl></details>`;
+  if (focus) rec.querySelector('.title').focus({ preventScroll: true });
+}
+
+function render(opts) { renderSummary(); renderLists(); renderRecord(opts); }
+
+/* ---------- Saving (simulated network; can fail on purpose) ---------- */
+const MESSAGES = {
+  step: (w) => `${w.step.done}. Warning closed.`,
+  fine: () => 'Marked as fine. Warning closed.',
+  warn: () => 'Always warn me is on. This warning stays open until you’ve dealt with it.',
+  'undo-step': () => 'Undone. The warning is open again.',
+  'undo-fine': () => 'Undone. The warning is open again.',
+  'undo-warn': () => 'Always warn me is turned off.',
+};
+function apply(w, action) {
+  if (action === 'step') w.handled = 'step';
+  if (action === 'fine') { w.handled = 'fine'; w.rule = 'fine'; }
+  if (action === 'warn') w.rule = 'warn';
+  if (action === 'undo-step') delete w.handled;
+  if (action === 'undo-fine') { delete w.handled; delete w.rule; }
+  if (action === 'undo-warn') delete w.rule;
+}
+function save(action) {
+  if (saving) return;                       // one write at a time: no double submits
+  const w = byId(selected);
+  saving = { id: w.id, action }; failed = null;
+  render();
+  setTimeout(() => {
+    saving = null;
+    if (offline) {
+      failed = { id: w.id, action };
+      render();
+      document.querySelector('[data-retry]')?.focus();
+      say('We couldn’t save that. Nothing was changed.');
+      return;
+    }
+    apply(w, action);
+    if (action === 'fine' || action === 'undo-fine') confirming = null;
+    render();
+    say(MESSAGES[action](w));
+    const next = document.querySelector('[data-undo]') || document.querySelector('[data-act]');
+    next?.focus();
+  }, 650);
+}
+
+document.addEventListener('click', (e) => {
+  const t = e.target;
+  const item = t.closest('.item');
+  if (item) {
+    selected = item.dataset.id;
+    confirming = null; failed = null;
+    dir.dataset.view = 'record';
+    render({ focus: true, enter: true });
+    if (matchMedia('(max-width: 810px)').matches) window.scrollTo({ top: 0 });
+    return;
+  }
+  if (t.closest('[data-back]')) {
+    dir.dataset.view = 'list';
+    render();
+    document.querySelector(`.item[data-id="${selected}"]`)?.focus();
+    return;
+  }
+  if (t.closest('[data-ask-fine]')) { confirming = selected; render(); document.querySelector('[data-cancel]')?.focus(); return; }
+  if (t.closest('[data-cancel]')) { confirming = null; render(); document.querySelector('[data-ask-fine]')?.focus(); return; }
+  if (t.closest('[data-dismiss]')) { failed = null; render(); return; }
+  if (t.closest('[data-retry]')) { save(failed.action); return; }
+  const act = t.closest('[data-act]');
+  if (act) { save(act.dataset.act); return; }
+  const undo = t.closest('[data-undo]');
+  if (undo) save(`undo-${undo.dataset.undo}`);
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && dir.dataset.view === 'record' && matchMedia('(max-width: 810px)').matches) {
+    document.querySelector('[data-back]')?.click();
+  }
+});
+
+document.getElementById('simFail').addEventListener('change', (e) => {
+  offline = e.target.checked;
+  document.getElementById('offline').hidden = !offline;
+  if (!offline && failed) { failed = null; render(); }
+});
+
+if (matchMedia('(min-width: 811px)').matches) dir.dataset.view = 'record';
+render();
+</script>
+</body>
+</html>

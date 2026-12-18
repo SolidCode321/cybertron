@@ -1,0 +1,1660 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CyberTron</title>
+<meta name="color-scheme" content="light dark">
+<script>
+  /* Apply the saved theme before first paint so there is no flash. */
+  (function () {
+    var p = localStorage.getItem('ct-theme') || 'system';
+    var dark = p === 'dark' || (p === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  })();
+</script>
+<style>
+@font-face { font-family: "Geist"; font-style: normal; font-weight: 100 900; font-display: swap;
+  src: url("fonts/geist-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Geist"; font-style: normal; font-weight: 100 900; font-display: swap;
+  src: url("fonts/geist-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Geist Mono"; font-style: normal; font-weight: 100 900; font-display: swap;
+  src: url("fonts/geist-mono-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Geist Mono"; font-style: normal; font-weight: 100 900; font-display: swap;
+  src: url("fonts/geist-mono-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+
+/* ---------- Tokens ---------- */
+:root {
+  --font: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --r-s: 6px; --r: 8px; --r-l: 12px;
+  /* Motion: an iOS-like spring with a small settle, and an exponential ease-out. */
+  --spring: linear(0, 0.157 4.8%, 0.494 11.4%, 0.787 18.5%, 0.96 25.2%, 1.044 31.5%, 1.073 37.4%, 1.067 43.5%, 1.04 50.6%, 1.012 59.5%, 0.997 70%, 0.996 81%, 1);
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --t-fast: 160ms; --t: 260ms; --t-slow: 520ms;
+  interpolate-size: allow-keywords;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #ffffff; --side: #fafafa; --surface: #ffffff; --raised: #ffffff; --hover: #f2f2f2; --press: #ebebeb;
+  --line: #ebebeb; --line-2: #dedede; --line-3: #c9c9c9;
+  --ink: #0a0a0a; --ink-2: #4d4d4d; --ink-3: #6b6b6b; --inv: #ffffff;
+  --blue: #0068d6; --blue-bg: #eef5ff; --focus: #0a72ef;
+  --red: #c4262b; --red-bg: #fff0f0; --red-line: #ffd2d2; --red-solid: #e5484d;
+  --amber: #925300; --amber-bg: #fff6e5; --amber-line: #ffe0a8; --amber-solid: #f5a524;
+  --green: #107a3c; --green-bg: #ecfaf1; --green-line: #c4ecd3; --green-solid: #2fb463;
+  --bar: #d4d4d4; --bar-hover: #a3a3a3;
+  --shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px -8px rgba(0,0,0,.08);
+  --shadow-pop: 0 2px 4px rgba(0,0,0,.04), 0 16px 48px -12px rgba(0,0,0,.18);
+  --scrim: rgba(0,0,0,.28);
+}
+/* True black for OLED screens: pixels off, hairlines and type do the work. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #000000; --side: #000000; --surface: #0a0a0a; --raised: #111111; --hover: #161616; --press: #1f1f1f;
+  --line: #1f1f1f; --line-2: #2b2b2b; --line-3: #3d3d3d;
+  --ink: #ededed; --ink-2: #a1a1a1; --ink-3: #8f8f8f; --inv: #000000;
+  --blue: #52a8ff; --blue-bg: #0a1a2e; --focus: #3b9dff;
+  --red: #ff6369; --red-bg: #1f0b0c; --red-line: #4a1517; --red-solid: #e5484d;
+  --amber: #ffb224; --amber-bg: #1c1303; --amber-line: #4a3008; --amber-solid: #f5a524;
+  --green: #4cc38a; --green-bg: #06170e; --green-line: #123d24; --green-solid: #2fb463;
+  --bar: #2e2e2e; --bar-hover: #5c5c5c;
+  --shadow: 0 0 0 1px var(--line);
+  --shadow-pop: 0 0 0 1px var(--line-2), 0 24px 64px -16px rgba(0,0,0,.9);
+  --scrim: rgba(0,0,0,.66);
+}
+
+/* ---------- Base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  font-family: var(--font); font-size: 15px; line-height: 1.55; color: var(--ink); background: var(--bg);
+  -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+  font-feature-settings: "ss01" 0;
+}
+h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; padding: 0; }
+ul { list-style: none; }
+button, input, select { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; }
+a { color: inherit; text-decoration: none; }
+::selection { background: var(--blue-bg); color: var(--ink); }
+:root[data-theme="dark"] ::selection { background: #1c3a5e; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-s); }
+[hidden] { display: none !important; }
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--mono); font-size: .92em; letter-spacing: -.01em; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+* { scrollbar-width: thin; scrollbar-color: var(--line-3) transparent; }
+.icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.icon.s { width: 16px; height: 16px; }
+.icon.xs { width: 14px; height: 14px; }
+.skip { position: absolute; left: 12px; top: -48px; z-index: 50; background: var(--ink); color: var(--inv); padding: 8px 12px; border-radius: var(--r); transition: top var(--t) var(--ease); }
+.skip:focus { top: 12px; }
+
+/* ---------- App shell ---------- */
+.app { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100dvh; }
+.side {
+  position: sticky; top: 0; height: 100vh; height: 100dvh; background: var(--side); border-right: 1px solid var(--line);
+  display: flex; flex-direction: column; padding: 18px 12px 14px;
+}
+.brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 22px; font-weight: 600; font-size: 16px; letter-spacing: -.02em; }
+.logo { width: 26px; height: 26px; border-radius: 7px; background: var(--ink); color: var(--inv); display: grid; place-items: center; }
+.logo svg { width: 16px; height: 16px; stroke-width: 2; }
+.nav { position: relative; display: grid; gap: 2px; }
+.nav a {
+  position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px;
+  border-radius: var(--r); color: var(--ink-2); font-size: 14px; font-weight: 500;
+  transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+}
+.nav a:hover { color: var(--ink); background: var(--hover); }
+.nav a[aria-current="page"] { color: var(--ink); }
+.nav a[aria-current="page"]:hover { background: transparent; }
+.nav .count { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; font-size: 12px; font-weight: 600; display: grid; place-items: center; background: var(--hover); color: var(--ink-2); }
+.nav .count[data-tone="danger"] { background: var(--red-bg); color: var(--red); box-shadow: inset 0 0 0 1px var(--red-line); }
+/* The sliding highlight behind the current page. */
+.nav-pill {
+  position: absolute; left: 0; right: 0; top: 0; height: 36px; border-radius: var(--r);
+  background: var(--raised); box-shadow: 0 0 0 1px var(--line-2), 0 1px 2px rgba(0,0,0,.05);
+  transform: translateY(var(--y, 0)); transition: transform 420ms var(--spring); z-index: 0;
+}
+.side-foot { margin-top: auto; display: grid; gap: 8px; }
+.preview-note { padding: 10px; border: 1px dashed var(--line-3); border-radius: var(--r); font-size: 12.5px; color: var(--ink-2); line-height: 1.45; }
+.preview-note b { color: var(--ink); font-weight: 600; }
+.switch-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; color: var(--ink); font-size: 12.5px; cursor: pointer; }
+.acct-btn { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border-radius: var(--r); text-align: left; transition: background-color var(--t-fast) var(--ease); }
+.acct-btn:hover { background: var(--hover); }
+.avatar { width: 28px; height: 28px; border-radius: 50%; flex: none; display: grid; place-items: center; font-size: 12px; font-weight: 600; color: #fff; background: linear-gradient(135deg, #5b5b5b, #1a1a1a); }
+.acct-btn .who { min-width: 0; line-height: 1.25; }
+.acct-btn .who b { display: block; font-size: 13.5px; font-weight: 500; }
+.acct-btn .who span { display: block; font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-btn .icon { margin-left: auto; color: var(--ink-3); }
+
+.main { min-width: 0; }
+.offline {
+  display: flex; gap: 10px; align-items: flex-start; padding: 12px 40px; font-size: 14px;
+  background: var(--amber-bg); color: var(--ink); border-bottom: 1px solid var(--amber-line);
+  animation: drop var(--t-slow) var(--spring) both;
+}
+.offline .icon { color: var(--amber); margin-top: 2px; }
+@keyframes drop { from { transform: translateY(-100%); opacity: 0; } }
+.view { max-width: 1180px; margin: 0 auto; padding: 36px 40px 80px; view-transition-name: page; }
+
+/* Top bar and tab bar for phones */
+.topbar, .tabbar { display: none; }
+
+/* ---------- Page header ---------- */
+.ph { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 28px; }
+.ph h1 { font-size: 30px; line-height: 1.15; font-weight: 600; letter-spacing: -.035em; }
+.ph p { color: var(--ink-2); margin-top: 6px; font-size: 15px; max-width: 64ch; }
+.ph .actions { display: flex; gap: 8px; flex: none; }
+
+/* ---------- Buttons ---------- */
+.btn {
+  --bg-b: var(--surface); --fg-b: var(--ink);
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 38px; padding: 0 16px;
+  border-radius: var(--r); font-size: 14px; font-weight: 500; white-space: nowrap;
+  background: var(--bg-b); color: var(--fg-b); box-shadow: inset 0 0 0 1px var(--line-2);
+  transition: background-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), opacity var(--t-fast), transform 300ms var(--spring);
+}
+.btn:hover { background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-3); }
+.btn:active:not(:disabled) { transform: scale(.97); transition-duration: 80ms; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btn.primary { --bg-b: var(--ink); --fg-b: var(--inv); box-shadow: none; }
+.btn.primary:hover { background: var(--ink); opacity: .86; }
+.btn.danger { --bg-b: var(--red-solid); --fg-b: #fff; box-shadow: none; }
+.btn.danger:hover { background: var(--red-solid); opacity: .88; }
+.btn.ghost { box-shadow: none; background: transparent; }
+.btn.ghost:hover { background: var(--hover); }
+.btn.sm { height: 32px; padding: 0 12px; font-size: 13.5px; }
+.btn[aria-busy="true"] .spin { display: inline-block; }
+.spin { display: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: rot .7s linear infinite; }
+@keyframes rot { to { transform: rotate(1turn); } }
+.link { color: var(--blue); font-weight: 500; text-underline-offset: 3px; display: inline-flex; align-items: center; gap: 4px; }
+.link:hover { text-decoration: underline; }
+.link:disabled { opacity: .5; cursor: not-allowed; text-decoration: none; }
+
+/* ---------- Cards ---------- */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-l); }
+.card-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--line); }
+.card-h h2 { font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+.card-h .meta { font-size: 13px; color: var(--ink-3); }
+.card-b { padding: 20px; }
+
+/* ---------- Badges & dots ---------- */
+.badge { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 999px; font-size: 12.5px; font-weight: 500; white-space: nowrap; background: var(--hover); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-2); }
+.badge[data-tone="danger"] { background: var(--red-bg); color: var(--red); box-shadow: inset 0 0 0 1px var(--red-line); }
+.badge[data-tone="warn"] { background: var(--amber-bg); color: var(--amber); box-shadow: inset 0 0 0 1px var(--amber-line); }
+.badge[data-tone="safe"] { background: var(--green-bg); color: var(--green); box-shadow: inset 0 0 0 1px var(--green-line); }
+.badge[data-tone="info"] { background: var(--blue-bg); color: var(--blue); box-shadow: none; }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--ink-3); }
+.dot[data-tone="danger"] { background: var(--red-solid); }
+.dot[data-tone="warn"] { background: var(--amber-solid); }
+.dot[data-tone="safe"] { background: var(--green-solid); }
+.dot[data-tone="off"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
+
+/* ---------- Status panel (Home) ---------- */
+.status {
+  position: relative; overflow: hidden; display: grid; grid-template-columns: auto 1fr auto; gap: 22px; align-items: center;
+  padding: 28px 28px; border-radius: 16px; border: 1px solid var(--line); background: var(--surface);
+  transition: border-color var(--t-slow) var(--ease), background-color var(--t-slow) var(--ease);
+}
+.status[data-tone="danger"] { border-color: var(--red-line); background: linear-gradient(180deg, var(--red-bg), var(--surface) 85%); }
+.status[data-tone="warn"] { border-color: var(--amber-line); background: linear-gradient(180deg, var(--amber-bg), var(--surface) 85%); }
+.status[data-tone="safe"] { border-color: var(--green-line); background: linear-gradient(180deg, var(--green-bg), var(--surface) 85%); }
+.beacon { position: relative; width: 52px; height: 52px; display: grid; place-items: center; }
+.beacon i { position: absolute; inset: 0; border-radius: 50%; background: currentColor; opacity: .14; }
+.beacon i + i { inset: 10px; opacity: .22; }
+.beacon b { width: 16px; height: 16px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 4px var(--surface); position: relative; }
+.status[data-tone="danger"] .beacon { color: var(--red-solid); }
+.status[data-tone="warn"] .beacon { color: var(--amber-solid); }
+.status[data-tone="safe"] .beacon { color: var(--green-solid); }
+/* The beacon breathes: quickly when something is happening, slowly when all is calm. */
+.beacon i { animation: breathe 2.4s var(--ease) infinite; }
+.beacon i + i { animation-delay: .25s; }
+.status[data-tone="safe"] .beacon i { animation-duration: 5s; }
+@keyframes breathe { 0% { transform: scale(.6); opacity: .32; } 70%, 100% { transform: scale(1.15); opacity: 0; } }
+.status h2 { font-size: 26px; line-height: 1.2; font-weight: 600; letter-spacing: -.03em; text-wrap: balance; }
+.status p { color: var(--ink-2); margin-top: 6px; max-width: 70ch; }
+.status .btn { height: 42px; padding: 0 18px; font-size: 14.5px; }
+
+/* ---------- Stats ---------- */
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; margin-top: 20px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); }
+.stat { padding: 18px 20px; display: grid; gap: 2px; }
+.stat + .stat { border-left: 1px solid var(--line); }
+.stat dt { font-size: 13px; color: var(--ink-2); }
+.stat dd { font-size: 26px; font-weight: 600; letter-spacing: -.03em; line-height: 1.25; }
+.stat dd small { font-size: 15px; color: var(--ink-3); font-weight: 500; letter-spacing: 0; }
+.stat .sub { font-size: 12.5px; color: var(--ink-3); }
+.stat .sub[data-tone="danger"] { color: var(--red); }
+.stat .sub[data-tone="warn"] { color: var(--amber); }
+
+.grid-2 { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 20px; margin-top: 20px; }
+
+/* ---------- Chart ---------- */
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: 210px; overflow: visible; }
+.chart .grid line { stroke: var(--line); stroke-dasharray: 2 4; }
+.chart .b { fill: var(--bar); transition: fill var(--t-fast) var(--ease); }
+.chart .f { fill: var(--red-solid); }
+.chart .col { transform-box: fill-box; transform-origin: 50% 100%; animation: grow 700ms var(--spring) both; animation-delay: calc(var(--i) * 18ms); }
+.chart .col:hover .b, .chart .col.on .b { fill: var(--bar-hover); }
+.chart .hit { fill: transparent; }
+@keyframes grow { from { transform: scaleY(0); } }
+.axis { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-3); margin-top: 8px; }
+.legend { display: flex; gap: 16px; font-size: 12.5px; color: var(--ink-2); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 10px; height: 10px; border-radius: 3px; background: var(--bar); }
+.legend i.f { background: var(--red-solid); }
+.tip {
+  position: absolute; pointer-events: none; z-index: 5; padding: 8px 10px; border-radius: var(--r); font-size: 12.5px; line-height: 1.4;
+  background: var(--raised); box-shadow: var(--shadow-pop); white-space: nowrap; opacity: 0; transform: translate(-50%, calc(-100% - 6px)) scale(.96);
+  transition: opacity 120ms var(--ease), transform 220ms var(--spring);
+}
+.tip.on { opacity: 1; transform: translate(-50%, calc(-100% - 10px)) scale(1); }
+.tip b { display: block; font-weight: 600; }
+.tip span { color: var(--ink-2); }
+.tip .fl { color: var(--red); }
+
+/* ---------- Rows & lists ---------- */
+.rows > li + li { border-top: 1px solid var(--line); }
+.row { display: flex; align-items: center; gap: 12px; padding: 13px 20px; width: 100%; text-align: left; transition: background-color var(--t-fast) var(--ease); }
+a.row:hover, button.row:hover { background: var(--hover); }
+.row .main-t { min-width: 0; flex: 1; }
+.row .main-t b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .main-t span { display: block; font-size: 13px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .chev { color: var(--ink-3); transition: transform var(--t) var(--spring); }
+a.row:hover .chev { transform: translateX(3px); }
+.dev-ico { width: 34px; height: 34px; border-radius: var(--r); display: grid; place-items: center; background: var(--hover); color: var(--ink-2); flex: none; box-shadow: inset 0 0 0 1px var(--line); }
+.empty-s { padding: 28px 20px; text-align: center; color: var(--ink-2); font-size: 14px; }
+/* Entrance: rows rise in, one after another, only on the first paint of a page. */
+.stagger > * { animation: rise 520ms var(--spring) both; animation-delay: calc(min(var(--i, 0), 10) * 32ms); }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+
+/* ---------- Layers ---------- */
+.layers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.layer { padding: 20px; display: grid; gap: 8px; align-content: start; }
+.layer + .layer { border-left: 1px solid var(--line); }
+.layer .ico { width: 32px; height: 32px; border-radius: var(--r); display: grid; place-items: center; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line); }
+.layer h3 { font-size: 14.5px; font-weight: 600; }
+.layer p { font-size: 13.5px; color: var(--ink-2); line-height: 1.5; }
+.card-f { padding: 12px 20px; border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-2); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+/* ---------- Warnings ---------- */
+.wl { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 28px; align-items: start; }
+.wlist { position: sticky; top: 24px; display: grid; gap: 14px; }
+.summary { padding: 14px 16px; border-radius: var(--r-l); border: 1px solid var(--line); background: var(--surface); display: flex; gap: 12px; align-items: flex-start; transition: border-color var(--t-slow) var(--ease), background-color var(--t-slow) var(--ease); }
+.summary[data-tone="danger"] { border-color: var(--red-line); background: var(--red-bg); }
+.summary[data-tone="warn"] { border-color: var(--amber-line); background: var(--amber-bg); }
+.summary[data-tone="safe"] { border-color: var(--green-line); background: var(--green-bg); }
+.summary .dot { margin-top: 7px; }
+.summary b { font-weight: 600; display: block; }
+.summary p { font-size: 13.5px; color: var(--ink-2); }
+.grp-h { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 500; color: var(--ink-2); padding: 0 4px 6px; }
+.witems { display: grid; gap: 4px; }
+.witem {
+  display: grid; grid-template-columns: 8px 1fr; gap: 4px 12px; align-items: center; width: 100%; text-align: left;
+  padding: 11px 12px; border-radius: var(--r); transition: background-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+.witem:hover { background: var(--hover); }
+.witem[aria-current="true"] { background: var(--surface); box-shadow: 0 0 0 1px var(--line-2), 0 1px 2px rgba(0,0,0,.04); }
+.witem .t { font-weight: 500; font-size: 14.5px; line-height: 1.35; }
+.witem .m { grid-column: 2; font-size: 12.5px; color: var(--ink-3); }
+.witem .tick { color: var(--green); width: 14px; height: 14px; margin-left: -3px; }
+.witem[data-done="true"] .t { color: var(--ink-2); }
+details.done > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; color: var(--ink-2); padding: 6px 4px; border-radius: var(--r-s); }
+details.done > summary::-webkit-details-marker { display: none; }
+details.done > summary .icon { transition: transform var(--t) var(--spring); }
+details.done[open] > summary .icon { transform: rotate(90deg); }
+details::details-content { height: 0; overflow: clip; transition: height var(--t) var(--ease), content-visibility var(--t) allow-discrete; }
+details[open]::details-content { height: auto; }
+.quiet-note { font-size: 13px; color: var(--ink-2); padding: 0 4px; }
+
+.detail { min-width: 0; view-transition-name: detail; }
+.back { display: none; align-items: center; gap: 6px; color: var(--ink-2); font-weight: 500; font-size: 14px; margin-bottom: 18px; }
+.lede .sevline { display: flex; align-items: center; gap: 8px; }
+.lede h1 { font-size: 30px; line-height: 1.18; font-weight: 600; letter-spacing: -.035em; margin-top: 14px; text-wrap: balance; max-width: 32ch; }
+.lede h1:focus { outline: none; }
+.facts { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 14px; color: var(--ink-2); font-size: 14px; }
+.facts span { display: inline-flex; align-items: center; gap: 7px; }
+.facts .icon { color: var(--ink-3); }
+.done-flag { display: inline-flex; }
+
+/* Where it came from: two nodes with traffic moving along the line between them. */
+.flow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(80px, 1.1fr) minmax(0, 1fr); align-items: center; gap: 0; margin-top: 24px; padding: 22px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); }
+.node { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.node.r { flex-direction: row-reverse; text-align: right; }
+.node .ni { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; flex: none; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--ink-2); }
+.node.mine .ni { background: var(--ink); color: var(--inv); box-shadow: none; }
+.node b { display: block; font-weight: 500; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node span { display: block; font-size: 12.5px; color: var(--ink-3); }
+.node > div { min-width: 0; }
+.wire { position: relative; height: 40px; margin: 0 14px; }
+.wire .ln { position: absolute; left: 0; right: 0; top: calc(50% - .75px); height: 1.5px; background: var(--line-3); }
+.wire .pk { position: absolute; left: 0; right: 0; top: calc(50% - 1.5px); height: 3px; border-radius: 2px; background: repeating-linear-gradient(90deg, var(--tone, var(--ink)) 0 4px, transparent 4px 16px) 0 0 / 16px 3px; animation: travel-x 1.1s linear infinite; }
+.wire .pk.rev { animation-direction: reverse; }
+@keyframes travel-x { to { background-position: 16px 0; } }
+@keyframes travel-y { to { background-position: 0 16px; } }
+.wire .lbl { position: absolute; left: 50%; top: -6px; transform: translateX(-50%); font-size: 12px; font-weight: 500; padding: 2px 8px; border-radius: 999px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-2); white-space: nowrap; color: var(--ink-2); }
+.detail[data-sev="high"] { --tone: var(--red-solid); }
+.detail[data-sev="medium"] { --tone: var(--amber-solid); }
+.detail[data-sev="low"] { --tone: var(--ink-3); }
+.detail[data-done] .pk { animation-play-state: paused; opacity: .4; }
+.fan { display: flex; gap: 5px; flex-wrap: wrap; width: 92px; }
+.fan i { width: 14px; height: 14px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px var(--line-3); animation: ping 2.2s var(--ease) infinite; animation-delay: calc(var(--i) * 90ms); }
+@keyframes ping { 0%, 60%, 100% { background: transparent; } 20% { background: var(--tone); } }
+.detail[data-done] .fan i { animation: none; }
+
+.evidence { margin-top: 16px; }
+.evidence .card-h { border: 0; padding-bottom: 4px; }
+.bars { display: grid; grid-template-columns: repeat(24, 1fr); gap: 4px; align-items: end; height: 110px; padding: 10px 20px 0; }
+.bars i { display: block; border-radius: 3px 3px 1px 1px; background: var(--bar); transform-origin: bottom; animation: grow 640ms var(--spring) both; animation-delay: calc(var(--i) * 14ms); }
+.bars i.hit { background: var(--tone); }
+.evidence .axis { padding: 0 20px 16px; }
+
+.block { margin-top: 30px; }
+.block h2 { font-size: 17px; font-weight: 600; letter-spacing: -.02em; margin-bottom: 8px; }
+.block p { color: var(--ink-2); max-width: 68ch; }
+.step { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 16px; }
+.step .hint { font-size: 13px; color: var(--ink-3); }
+.resolved {
+  display: grid; grid-template-columns: auto 1fr auto; gap: 4px 12px; align-items: start; margin-top: 16px; padding: 16px;
+  border-radius: var(--r-l); background: var(--green-bg); border: 1px solid var(--green-line);
+  animation: pop 560ms var(--spring) both;
+}
+.resolved .ok { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--green-solid); color: #fff; grid-row: span 2; }
+.resolved .ok svg { stroke-width: 2.4; stroke-dasharray: 24; stroke-dashoffset: 24; animation: draw 420ms 160ms var(--ease) forwards; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes pop { from { opacity: 0; transform: scale(.97) translateY(4px); } }
+.resolved b { font-weight: 600; }
+.resolved p { grid-column: 2; font-size: 14px; color: var(--ink-2); }
+.resolved .link { grid-row: 1; grid-column: 3; }
+
+.choices { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+.choice { padding: 16px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); display: grid; gap: 12px; align-content: space-between; }
+.choice p { font-size: 14px; color: var(--ink-2); }
+.choice p b { color: var(--ink); font-weight: 600; }
+.choice .on { color: var(--green); font-weight: 600; display: inline-flex; align-items: center; gap: 5px; }
+.choice .row-b { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.choice.ask { border-color: var(--red-line); background: var(--red-bg); animation: pop 420ms var(--spring) both; }
+.err {
+  margin-top: 18px; padding: 14px 16px; border-radius: var(--r-l); background: var(--red-bg); border: 1px solid var(--red-line);
+  display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; animation: shake 420ms var(--ease) both;
+}
+.err .icon { color: var(--red); margin-top: 2px; }
+.err p { font-size: 14px; }
+.err .row-b { grid-column: 2; display: flex; gap: 16px; }
+@keyframes shake { 0% { transform: translateX(0); } 20% { transform: translateX(-4px); } 40% { transform: translateX(4px); } 60% { transform: translateX(-2px); } 80% { transform: translateX(2px); } }
+.tech { margin-top: 30px; border-top: 1px solid var(--line); padding-top: 14px; }
+.tech > summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500; color: var(--ink-2); }
+.tech > summary::-webkit-details-marker { display: none; }
+.tech > summary .icon { transition: transform var(--t) var(--spring); }
+.tech[open] > summary .icon { transform: rotate(90deg); }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 8px 24px; margin-top: 14px; font-size: 13.5px; }
+.kv dt { color: var(--ink-3); }
+.kv dd { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+
+/* ---------- Devices ---------- */
+.table { width: 100%; border-collapse: collapse; }
+.dev-row { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.6fr) minmax(0, 1.5fr) 24px; gap: 16px; align-items: center; padding: 14px 20px; width: 100%; text-align: left; transition: background-color var(--t-fast) var(--ease); }
+.dev-row:hover { background: var(--hover); }
+.dev-head { font-size: 12.5px; color: var(--ink-3); padding-top: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.dev-head:hover { background: transparent; }
+.dev-name { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.dev-name b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dev-name span { display: block; font-size: 12.5px; color: var(--ink-3); }
+.state { display: flex; align-items: center; gap: 8px; font-size: 14px; min-width: 0; }
+.state span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.state .sub { font-size: 12.5px; color: var(--ink-3); display: block; }
+.learn { display: grid; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.meter { height: 6px; border-radius: 99px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+.meter i { display: block; height: 100%; width: var(--v); border-radius: inherit; background: var(--ink); animation: fill 1s var(--ease) both; }
+@keyframes fill { from { width: 0; } }
+.dev-row .chev { transition: transform var(--t) var(--spring); color: var(--ink-3); }
+.dev-row[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.dev-more { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--t-slow) var(--spring); }
+.dev-more.open { grid-template-rows: 1fr; }
+.dev-more > div { overflow: hidden; }
+.dev-more .inner { padding: 4px 20px 20px 66px; display: grid; gap: 16px; }
+.dev-more .kv { margin-top: 0; }
+.dev-more p { font-size: 13.5px; color: var(--ink-2); max-width: 70ch; }
+li.leaving { animation: leave 420ms var(--ease) forwards; overflow: hidden; }
+@keyframes leave { to { opacity: 0; height: 0; padding: 0; transform: translateX(-12px); } }
+
+/* ---------- Activity ---------- */
+.toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+.seg { position: relative; display: inline-flex; padding: 3px; border-radius: 10px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line); }
+.seg button { position: relative; z-index: 1; height: 30px; padding: 0 14px; border-radius: 7px; font-size: 13.5px; font-weight: 500; color: var(--ink-2); transition: color var(--t-fast) var(--ease); display: inline-flex; align-items: center; gap: 6px; }
+.seg button[aria-pressed="true"] { color: var(--ink); }
+.seg .thumb { position: absolute; z-index: 0; top: 3px; bottom: 3px; left: 0; width: var(--w, 0); transform: translateX(var(--x, 0)); border-radius: 7px; background: var(--raised); box-shadow: 0 0 0 1px var(--line-2), 0 1px 3px rgba(0,0,0,.08); transition: transform 420ms var(--spring), width 420ms var(--spring); }
+.field { position: relative; display: flex; align-items: center; }
+.field .icon { position: absolute; left: 11px; color: var(--ink-3); pointer-events: none; }
+.input, .select {
+  height: 36px; border-radius: var(--r); border: 0; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-2); padding: 0 12px; font-size: 14px;
+  transition: box-shadow var(--t-fast) var(--ease);
+}
+.field .input { padding-left: 34px; width: 260px; }
+.input:hover, .select:hover { box-shadow: inset 0 0 0 1px var(--line-3); }
+.input:focus, .select:focus { outline: none; box-shadow: inset 0 0 0 1px var(--focus), 0 0 0 3px color-mix(in srgb, var(--focus) 22%, transparent); }
+.input[aria-invalid="true"] { box-shadow: inset 0 0 0 1px var(--red-solid), 0 0 0 3px color-mix(in srgb, var(--red-solid) 18%, transparent); }
+.toolbar .spacer { flex: 1; }
+.toolbar .count { font-size: 13px; color: var(--ink-3); }
+.act { width: 100%; border-collapse: collapse; font-size: 14px; }
+.act th { text-align: left; font-weight: 500; font-size: 12.5px; color: var(--ink-3); padding: 10px 16px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.act td { padding: 12px 16px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.act tbody tr.r { cursor: pointer; transition: background-color var(--t-fast) var(--ease); }
+.act tbody tr.r:hover { background: var(--hover); }
+.act tbody tr.r:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.act tr:last-child td { border-bottom: 0; }
+.act .t { font-family: var(--mono); font-size: 13px; color: var(--ink-2); white-space: nowrap; }
+.act .to b { font-weight: 500; display: block; }
+.act .to span { font-size: 12.5px; color: var(--ink-3); }
+.act .sz { color: var(--ink-2); white-space: nowrap; }
+.act tr.x td { padding: 0; background: var(--side); }
+.act tr.x .kv { padding: 14px 16px 16px 16px; margin: 0; grid-template-columns: max-content 1fr max-content 1fr; animation: rise 360ms var(--spring) both; }
+.act tbody tr.r.flag td:first-child { box-shadow: none; }
+
+/* ---------- Rules ---------- */
+.rule { display: flex; align-items: center; gap: 14px; padding: 14px 20px; }
+.rule .ri { width: 32px; height: 32px; border-radius: var(--r); display: grid; place-items: center; flex: none; }
+.rule[data-kind="warn"] .ri { background: var(--amber-bg); color: var(--amber); box-shadow: inset 0 0 0 1px var(--amber-line); }
+.rule[data-kind="fine"] .ri { background: var(--green-bg); color: var(--green); box-shadow: inset 0 0 0 1px var(--green-line); }
+.rule .rt { flex: 1; min-width: 0; }
+.rule .rt b { font-weight: 500; display: block; }
+.rule .rt span { font-size: 12.5px; color: var(--ink-3); }
+.rule[data-off] .rt b { color: var(--ink-3); }
+.toggle { position: relative; width: 36px; height: 22px; border-radius: 99px; background: var(--line-3); flex: none; transition: background-color var(--t) var(--ease); }
+.toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform 380ms var(--spring), width 200ms var(--ease); }
+.toggle[aria-checked="true"] { background: var(--green-solid); }
+.toggle[aria-checked="true"]::after { transform: translateX(14px); }
+.toggle:active::after { width: 22px; }
+.toggle[aria-checked="true"]:active::after { transform: translateX(10px); }
+.iconbtn { width: 32px; height: 32px; border-radius: var(--r); display: grid; place-items: center; color: var(--ink-3); transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.iconbtn:hover { background: var(--hover); color: var(--ink); }
+.iconbtn.del:hover { color: var(--red); background: var(--red-bg); }
+.sec + .sec { margin-top: 20px; }
+.built details > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 16px 20px; font-weight: 600; font-size: 15px; }
+.built details > summary::-webkit-details-marker { display: none; }
+.built details > summary .icon { transition: transform var(--t) var(--spring); color: var(--ink-3); }
+.built details[open] > summary .icon { transform: rotate(90deg); }
+.built .lead { padding: 0 20px 12px 46px; font-size: 13.5px; color: var(--ink-2); }
+.built .rule { padding-left: 46px; }
+
+/* ---------- Dialogs ---------- */
+dialog {
+  border: 0; padding: 0; border-radius: 16px; background: var(--raised); color: var(--ink); box-shadow: var(--shadow-pop);
+  width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 48px);
+  opacity: 0; transform: translateY(10px) scale(.97);
+  transition: opacity 220ms var(--ease), transform 420ms var(--spring), overlay 220ms allow-discrete, display 220ms allow-discrete;
+}
+dialog[open] { opacity: 1; transform: none; }
+@starting-style { dialog[open] { opacity: 0; transform: translateY(10px) scale(.97); } }
+dialog::backdrop { background: var(--scrim); backdrop-filter: blur(3px); opacity: 0; transition: opacity 220ms var(--ease), overlay 220ms allow-discrete, display 220ms allow-discrete; }
+dialog[open]::backdrop { opacity: 1; }
+@starting-style { dialog[open]::backdrop { opacity: 0; } }
+.dlg-h { padding: 22px 24px 0; display: flex; justify-content: space-between; gap: 12px; }
+.dlg-h h2 { font-size: 19px; font-weight: 600; letter-spacing: -.02em; }
+.dlg-h p { color: var(--ink-2); font-size: 14px; margin-top: 4px; }
+.dlg-b { padding: 20px 24px; display: grid; gap: 18px; }
+.dlg-f { padding: 14px 24px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 8px; background: var(--side); border-radius: 0 0 16px 16px; }
+.steps { display: grid; gap: 18px; counter-reset: s; }
+.steps li { display: grid; grid-template-columns: 26px 1fr; gap: 4px 12px; }
+.steps li::before { counter-increment: s; content: counter(s); width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 600; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-2); grid-row: span 2; }
+.steps b { font-weight: 600; font-size: 14.5px; }
+.steps p { font-size: 13.5px; color: var(--ink-2); grid-column: 2; }
+.cmd { grid-column: 2; margin-top: 8px; display: flex; align-items: stretch; border-radius: var(--r); background: var(--side); box-shadow: inset 0 0 0 1px var(--line-2); overflow: hidden; }
+.cmd code { flex: 1; padding: 10px 12px; font-family: var(--mono); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.cmd .copy { width: 44px; display: grid; place-items: center; border-left: 1px solid var(--line-2); color: var(--ink-2); transition: background-color var(--t-fast) var(--ease); }
+.cmd .copy:hover { background: var(--hover); color: var(--ink); }
+.cmd .copy .icon { transition: transform 300ms var(--spring), opacity 160ms; }
+.cmd .copy .ok { position: absolute; opacity: 0; transform: scale(.4); color: var(--green); }
+.cmd .copy { position: relative; }
+.cmd .copy.done .cp { opacity: 0; transform: scale(.4); }
+.cmd .copy.done .ok { opacity: 1; transform: scale(1); }
+.waiting { display: flex; align-items: center; gap: 10px; font-size: 13.5px; color: var(--ink-2); padding: 12px 14px; border-radius: var(--r); background: var(--side); box-shadow: inset 0 0 0 1px var(--line); }
+.waiting .dot { animation: blink 1.4s var(--ease) infinite; background: var(--blue); }
+@keyframes blink { 50% { opacity: .25; } }
+.fine-print { font-size: 12.5px; color: var(--ink-3); }
+.radio-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.rc { position: relative; display: grid; gap: 4px; padding: 14px; border-radius: var(--r-l); box-shadow: inset 0 0 0 1px var(--line-2); cursor: pointer; transition: box-shadow var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
+.rc:hover { background: var(--hover); }
+.rc input { position: absolute; opacity: 0; }
+.rc b { font-weight: 600; font-size: 14px; }
+.rc span { font-size: 13px; color: var(--ink-2); }
+.rc:has(input:checked) { box-shadow: inset 0 0 0 1.5px var(--ink); background: var(--surface); }
+.rc:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.lbl { display: grid; gap: 6px; font-size: 14px; font-weight: 500; }
+.lbl .hint { font-weight: 400; font-size: 12.5px; color: var(--ink-3); }
+.lbl .bad { font-weight: 400; font-size: 12.5px; color: var(--red); animation: rise 300ms var(--spring) both; }
+.what { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* ---------- Popover (account) ---------- */
+.menu {
+  position: fixed; inset: auto; margin: 0; border: 0; padding: 6px; width: 260px; border-radius: var(--r-l); background: var(--raised); color: var(--ink);
+  box-shadow: var(--shadow-pop); opacity: 0; transform: translateY(6px) scale(.97); transform-origin: bottom left;
+  transition: opacity 180ms var(--ease), transform 360ms var(--spring), overlay 180ms allow-discrete, display 180ms allow-discrete;
+}
+.menu:popover-open { opacity: 1; transform: none; }
+@starting-style { .menu:popover-open { opacity: 0; transform: translateY(6px) scale(.97); } }
+.menu .mh { padding: 10px 10px 8px; font-size: 12.5px; color: var(--ink-3); }
+.menu .mh b { display: block; color: var(--ink); font-size: 14px; font-weight: 500; }
+.menu hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
+.menu .mi { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border-radius: var(--r-s); font-size: 14px; color: var(--ink-2); transition: background-color var(--t-fast); }
+.menu .mi:hover { background: var(--hover); color: var(--ink); }
+.menu .mi.danger:hover { color: var(--red); background: var(--red-bg); }
+.menu .theme { display: flex; justify-content: space-between; align-items: center; padding: 6px 6px 6px 10px; font-size: 14px; color: var(--ink-2); }
+.seg.s button { height: 26px; padding: 0 8px; }
+
+/* ---------- Toasts ---------- */
+.toasts { position: fixed; right: 20px; bottom: 20px; z-index: 60; display: grid; gap: 8px; justify-items: end; pointer-events: none; }
+.toast {
+  pointer-events: auto; display: flex; align-items: center; gap: 12px; min-width: 300px; max-width: 420px; padding: 12px 12px 12px 14px;
+  border-radius: var(--r-l); background: var(--raised); box-shadow: var(--shadow-pop); font-size: 14px;
+  animation: tin 520ms var(--spring) both;
+}
+.toast.out { animation: tout 240ms var(--ease) forwards; }
+.toast .icon { color: var(--green); }
+.toast[data-tone="danger"] .icon { color: var(--red); }
+.toast[data-tone="info"] .icon { color: var(--ink-3); }
+.toast p { flex: 1; }
+.toast .btn { height: 28px; padding: 0 10px; font-size: 13px; }
+@keyframes tin { from { opacity: 0; transform: translateY(24px) scale(.94); } }
+@keyframes tout { to { opacity: 0; transform: translateY(8px) scale(.97); } }
+
+/* ---------- Skeleton (first load) ---------- */
+.sk { border-radius: var(--r); background: linear-gradient(90deg, var(--hover) 0 40%, var(--press) 50%, var(--hover) 60% 100%) 0 0 / 300% 100%; animation: shimmer 1.4s linear infinite; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+
+/* ---------- View transitions ---------- */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+::view-transition-old(page) { animation: 180ms var(--ease) both vt-out; }
+::view-transition-new(page) { animation: 460ms var(--spring) both vt-in; }
+::view-transition-old(detail) { animation: 160ms var(--ease) both vt-out; }
+::view-transition-new(detail) { animation: 420ms var(--spring) both vt-in-s; }
+::view-transition-group(wtitle) { animation-duration: 480ms; animation-timing-function: var(--spring); }
+@keyframes vt-out { to { opacity: 0; filter: blur(3px); transform: translateY(-4px); } }
+@keyframes vt-in { from { opacity: 0; filter: blur(4px); transform: translateY(10px); } }
+@keyframes vt-in-s { from { opacity: 0; transform: translateX(14px); } }
+html.vt-back ::view-transition-new(page) { animation-name: vt-in-back; }
+html.vt-back ::view-transition-new(detail) { animation-name: vt-in-back; }
+@keyframes vt-in-back { from { opacity: 0; transform: translateX(-14px); } }
+/* Theme change: the new theme spreads from the button in a circle. */
+html.vt-theme * { view-transition-name: none !important; }
+html.vt-theme::view-transition-new(root) { animation: reveal 560ms var(--ease) both; }
+html.vt-theme::view-transition-old(root) { animation: none; }
+@keyframes reveal { from { clip-path: circle(0 at var(--vx, 50%) var(--vy, 50%)); } to { clip-path: circle(150vmax at var(--vx, 50%) var(--vy, 50%)); } }
+
+/* ---------- Phones and tablets ---------- */
+@media (max-width: 1080px) {
+  .grid-2 { grid-template-columns: 1fr; }
+  .wl { grid-template-columns: 300px minmax(0, 1fr); gap: 22px; }
+  .choices { grid-template-columns: 1fr; }
+}
+@media (max-width: 860px) {
+  .app { grid-template-columns: 1fr; }
+  .side { display: none; }
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 20; height: 56px; padding: 0 16px;
+    background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: saturate(1.6) blur(14px); border-bottom: 1px solid var(--line);
+  }
+  .topbar .brand { padding: 0; }
+  .topbar .tb-r { display: flex; gap: 4px; align-items: center; }
+  .tabbar {
+    display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); background: color-mix(in srgb, var(--bg) 86%, transparent);
+    backdrop-filter: saturate(1.6) blur(16px); border-top: 1px solid var(--line);
+  }
+  .tabbar a { position: relative; z-index: 1; display: grid; justify-items: center; gap: 2px; padding: 6px 0 4px; font-size: 11px; font-weight: 500; color: var(--ink-3); transition: color var(--t-fast); }
+  .tabbar a .icon { width: 22px; height: 22px; transition: transform 380ms var(--spring); }
+  .tabbar a[aria-current="page"] { color: var(--ink); }
+  .tabbar a[aria-current="page"] .icon { transform: translateY(-1px) scale(1.06); }
+  .tabbar a:active .icon { transform: scale(.88); }
+  .tabbar .tb-dot { position: absolute; top: 4px; left: calc(50% + 7px); min-width: 16px; height: 16px; border-radius: 99px; padding: 0 4px; font-size: 10.5px; font-weight: 600; display: grid; place-items: center; background: var(--red-solid); color: #fff; box-shadow: 0 0 0 2px var(--bg); }
+  .tab-pill { position: absolute; z-index: 0; top: 6px; height: 48px; left: 6px; width: var(--w, 20%); transform: translateX(var(--x, 0)); border-radius: 12px; background: var(--hover); transition: transform 460ms var(--spring); }
+  .view { padding: 22px 16px calc(96px + env(safe-area-inset-bottom)); }
+  .offline { padding: 12px 16px; }
+  .ph { flex-direction: column; align-items: stretch; margin-bottom: 20px; }
+  .ph h1 { font-size: 26px; }
+  .ph .actions .btn { flex: 1; }
+  .status { grid-template-columns: auto 1fr; padding: 20px; gap: 14px 16px; }
+  .status .btn { grid-column: 1 / -1; width: 100%; }
+  .status h2 { font-size: 21px; }
+  .beacon { width: 40px; height: 40px; }
+  .stats { grid-template-columns: 1fr 1fr; }
+  .stat:nth-child(3) { border-left: 0; }
+  .stat:nth-child(n+3) { border-top: 1px solid var(--line); }
+  .layers { grid-template-columns: 1fr; }
+  .layer + .layer { border-left: 0; border-top: 1px solid var(--line); }
+  .wl { grid-template-columns: 1fr; }
+  .wlist { position: static; }
+  .wl[data-view="detail"] .wlist, .wl[data-view="list"] .detail { display: none; }
+  .back { display: inline-flex; }
+  .lede h1 { font-size: 24px; }
+  .flow { grid-template-columns: 1fr; gap: 6px; padding: 18px; }
+  .node.r { flex-direction: row; text-align: left; }
+  .wire { height: 56px; margin: 0 0 0 19px; }
+  .wire .ln { left: 0; right: auto; top: 0; bottom: 0; width: 1.5px; height: auto; }
+  .wire .pk { left: -.75px; right: auto; top: 0; bottom: 0; width: 3px; height: auto; background: repeating-linear-gradient(180deg, var(--tone, var(--ink)) 0 4px, transparent 4px 16px) 0 0 / 3px 16px; animation-name: travel-y; }
+  .wire .lbl { left: 24px; top: 50%; transform: translateY(-50%); }
+  .card-h { flex-wrap: wrap; }
+  .dev-row { grid-template-columns: minmax(0, 1fr) 24px; }
+  .dev-row > :nth-child(2), .dev-row > :nth-child(3) { display: none; }
+  .dev-row .dev-name span.mob { display: flex; align-items: center; gap: 6px; }
+  .dev-head { display: none; }
+  .dev-more .inner { padding-left: 20px; }
+  .field .input { width: 100%; }
+  .field { flex: 1 1 100%; }
+  .act thead { display: none; }
+  .act td.sz, .act td.dv, .act td.t, .act td.sv { display: none; }
+  .act td { padding: 12px 14px; }
+  .act tr.x .kv { grid-template-columns: max-content 1fr; }
+  .radio-cards { grid-template-columns: 1fr; }
+  .toasts { left: 12px; right: 12px; bottom: calc(84px + env(safe-area-inset-bottom)); justify-items: stretch; }
+  .toast { min-width: 0; max-width: none; }
+  dialog { width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: 20px 20px 0 0; transform: translateY(100%); }
+  dialog[open] { transform: none; }
+  @starting-style { dialog[open] { transform: translateY(100%); } }
+  .dlg-f { border-radius: 0; padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
+  .menu { transform-origin: top right; }
+}
+@media (min-width: 861px) { .dev-row .dev-name span.mob, .m-only { display: none; } }
+
+/* Automated screenshots get the settled page, not a frame from the middle of an animation. */
+html.settled *, html.settled *::before, html.settled *::after { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
+  .beacon i, .wire .pk, .fan i, .waiting .dot, .sk { animation: none !important; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.5 10.5 12 3.5l8.5 7"/><path d="M5.5 9v11h13V9"/><path d="M10 20v-6h4v6"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 4.2 2.6 17.6A2 2 0 0 0 4.3 20.6h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0Z"/><path d="M12 9.5v4.2"/><path d="M12 17.2h.01"/></symbol>
+    <symbol id="i-devices" viewBox="0 0 24 24"><rect x="3" y="4.5" width="13" height="10" rx="1.5"/><path d="M6.5 18.5h6"/><rect x="17.5" y="8.5" width="4" height="11" rx="1.2"/></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h3.5l2.5-6.5 5 13 2.5-6.5H21"/></symbol>
+    <symbol id="i-rules" viewBox="0 0 24 24"><path d="M9 6.5h11"/><path d="M9 12h11"/><path d="M9 17.5h11"/><path d="m3.5 6.5 1.2 1.2 2-2.2"/><path d="m3.5 12 1.2 1.2 2-2.2"/><path d="m3.5 17.5 1.2 1.2 2-2.2"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.6 3.1 8.2 7.5 9.5 4.4-1.3 7.5-4.9 7.5-9.5V6Z"/><path d="m8.8 12.2 2.2 2.2 4.4-4.6"/></symbol>
+    <symbol id="i-chip" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx=".8"/><path d="M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3"/></symbol>
+    <symbol id="i-desktop" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M9 20h6M12 16v4"/></symbol>
+    <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="4.5" y="5" width="15" height="10" rx="1.5"/><path d="M2.5 19h19l-1.5-4h-16Z"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17"/><path d="M12 3.5c2.4 2.4 3.6 5.2 3.6 8.5s-1.2 6.1-3.6 8.5c-2.4-2.4-3.6-5.2-3.6-8.5S9.6 5.9 12 3.5Z"/></symbol>
+    <symbol id="i-router" viewBox="0 0 24 24"><rect x="3" y="13" width="18" height="6" rx="1.5"/><path d="M7 16h.01M10.5 16h.01"/><path d="M8.5 9.5a5 5 0 0 1 7 0"/><path d="M6 7a8.5 8.5 0 0 1 12 0"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></symbol>
+    <symbol id="i-sort" viewBox="0 0 24 24"><path d="m8 9 4-4 4 4M8 15l4 4 4-4"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M4 11V9.5A3.5 3.5 0 0 1 7.5 6H19"/><path d="m16 3 3 3-3 3"/><path d="M20 13v1.5a3.5 3.5 0 0 1-3.5 3.5H5"/><path d="m8 21-3-3 3-3"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15"/><path d="M9.5 7V5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v2"/><path d="M6.5 7l.8 12a1.5 1.5 0 0 0 1.5 1.4h6.4a1.5 1.5 0 0 0 1.5-1.4l.8-12"/></symbol>
+    <symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M8.5 6.6A6 6 0 0 1 17.6 10 4 4 0 0 1 20 16.9"/><path d="M17 18H7a4.5 4.5 0 0 1-1.6-8.7"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="1.5"/><path d="M8.5 20h7"/></symbol>
+    <symbol id="i-user-plus" viewBox="0 0 24 24"><circle cx="9.5" cy="8.5" r="3.5"/><path d="M3.5 19.5a6 6 0 0 1 12 0"/><path d="M18.5 8v6M15.5 11h6"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M14 4.5H6.5a1.5 1.5 0 0 0-1.5 1.5v12a1.5 1.5 0 0 0 1.5 1.5H14"/><path d="M10 12h10.5M17 8.5l3.5 3.5-3.5 3.5"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3.5c.6 4.2 2.3 5.9 6.5 6.5-4.2.6-5.9 2.3-6.5 6.5-.6-4.2-2.3-5.9-6.5-6.5 4.2-.6 5.9-2.3 6.5-6.5Z"/><path d="M18.5 15.5c.3 1.6.9 2.2 2.5 2.5-1.6.3-2.2.9-2.5 2.5-.3-1.6-.9-2.2-2.5-2.5 1.6-.3 2.2-.9 2.5-2.5Z"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></symbol>
+    <symbol id="i-ok-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.4 2.4 4.6-4.8"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><path d="M6 12h.01M12 12h.01M18 12h.01"/></symbol>
+  </defs>
+</svg>
+
+<a class="skip" href="#view">Skip to content</a>
+<div class="app">
+  <aside class="side" aria-label="CyberTron">
+    <div class="brand"><span class="logo"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg></span>CyberTron</div>
+    <nav class="nav" id="nav" aria-label="Main"><span class="nav-pill" id="navPill" aria-hidden="true"></span></nav>
+    <div class="side-foot">
+      <div class="preview-note">
+        <b>Design preview.</b> Sample data only; nothing here is connected to a real device.
+        <label class="switch-row"><span>Simulate a connection problem</span><button class="toggle" role="switch" aria-checked="false" data-sim aria-label="Simulate a connection problem"></button></label>
+      </div>
+      <button class="acct-btn" popovertarget="acctMenu" id="acctBtn">
+        <span class="avatar" aria-hidden="true">F</span>
+        <span class="who"><b>Family account</b><span>family@example.com</span></span>
+        <svg class="icon s" aria-hidden="true"><use href="#i-sort"/></svg>
+      </button>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="brand"><span class="logo"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg></span>CyberTron</div>
+      <div class="tb-r">
+        <button class="iconbtn" data-theme-cycle aria-label="Change theme"><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg></button>
+        <button class="iconbtn" popovertarget="acctMenu" id="acctBtnM" aria-label="Account"><span class="avatar" aria-hidden="true" style="width:26px;height:26px">F</span></button>
+      </div>
+    </header>
+    <div class="offline" id="offline" role="status" hidden>
+      <svg class="icon" aria-hidden="true"><use href="#i-cloud-off"/></svg>
+      <p>We can’t reach your CyberTron server right now. What you see may be out of date, and choices you make can’t be saved until the connection is back.</p>
+    </div>
+    <main class="view" id="view" tabindex="-1"></main>
+  </div>
+</div>
+
+<nav class="tabbar" id="tabbar" aria-label="Main"><span class="tab-pill" id="tabPill" aria-hidden="true"></span></nav>
+
+<div class="menu" id="acctMenu" popover>
+  <div class="mh"><b>Family account</b>family@example.com</div>
+  <hr>
+  <div class="theme"><span>Theme</span>
+    <div class="seg s" id="themeSeg" role="group" aria-label="Theme">
+      <span class="thumb" aria-hidden="true"></span>
+      <button data-theme-set="system" aria-label="Match my device"><svg class="icon s" aria-hidden="true"><use href="#i-monitor"/></svg></button>
+      <button data-theme-set="light" aria-label="Light"><svg class="icon s" aria-hidden="true"><use href="#i-sun"/></svg></button>
+      <button data-theme-set="dark" aria-label="Dark"><svg class="icon s" aria-hidden="true"><use href="#i-moon"/></svg></button>
+    </div>
+  </div>
+  <hr>
+  <button class="mi" data-preview-only="Invites"><svg class="icon" aria-hidden="true"><use href="#i-user-plus"/></svg>Invite someone</button>
+  <button class="mi" data-preview-only="Signing out"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg>Sign out</button>
+  <hr>
+  <button class="mi danger" data-preview-only="Deleting an account"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>Delete my account</button>
+</div>
+
+<dialog id="dlg" aria-labelledby="dlgTitle"></dialog>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<div class="sr" id="announce" aria-live="polite"></div>
+
+<script>
+/* =====================================================================
+   Sample data. The clock is fixed: "now" is today at 14:10.
+   ===================================================================== */
+const NOW_HOUR = 14, NOW_LABEL = '14:10';
+const HIGH_STILL_ACTIVE_MIN = 60;
+const window24 = (hits) => Array.from({ length: 24 }, (_, i) => hits[23 - i] || 0);
+
+const devices = [
+  { id: 'd1', name: 'Raspberry Pi', host: 'raspberrypi', icon: 'chip', os: 'Raspberry Pi OS (Debian 12)', ip: '192.168.1.20', ver: '0.2.0', added: '12 days ago', seenMin: 1, base: { state: 'active', updated: 'this morning' } },
+  { id: 'd2', name: 'Living-room PC', host: 'living-room', icon: 'desktop', os: 'Ubuntu 24.04 LTS', ip: '192.168.1.31', ver: '0.2.0', added: '12 days ago', seenMin: 2, base: { state: 'active', updated: 'this morning' } },
+  { id: 'd3', name: 'Study laptop', host: 'study-laptop', icon: 'laptop', os: 'Debian 12', ip: '192.168.1.42', ver: '0.2.0', added: '3 days ago', seenMin: 5, base: { state: 'learning', pct: 64, seen: 3200, needed: 5000 } },
+  { id: 'd4', name: 'Garage Raspberry Pi (workshop, behind the freezer)', host: 'garage-pi', icon: 'chip', os: 'Raspberry Pi OS (Debian 12)', ip: '192.168.1.57', ver: '0.1.4', added: '2 months ago', seenMin: 4320, base: { state: 'active', updated: '3 days ago' } },
+];
+
+const warnings = [
+  {
+    id: 'w1', sev: 'high', device: 'Raspberry Pi', icon: 'chip',
+    title: 'An outside computer kept trying passwords to log in to your Raspberry Pi',
+    short: 'Password guessing on Raspberry Pi',
+    status: 'Someone may be trying to break into your Raspberry Pi',
+    count: 214, first: 'today at 09:12', last: '4 minutes ago', lastMin: 4,
+    hours: window24({ 5: 18, 4: 34, 3: 41, 2: 45, 1: 48, 0: 28 }), chart: 'Login attempts per hour', unit: 'attempts',
+    flow: { kind: 'in', label: '214 login attempts', peer: '203.0.113.45', peerSub: 'Outside computer' },
+    explain: 'This looks like password guessing: one computer tried to log in over and over in a short time, hoping one of the passwords works.',
+    todo: 'Change the password on your Raspberry Pi to a long, unique one, and turn off remote login if you don’t use it.',
+    step: { label: 'I changed the password', done: 'You changed the Raspberry Pi’s password' },
+    who: 'the computer that tried these passwords', addr: '203.0.113.45', addrWho: 'an outside computer',
+    fineAsk: 'Was it you, trying to log in from outside your home?',
+    tech: { 'Detected by': 'Built-in check: password guessing', 'From': '203.0.113.45', 'To': '192.168.1.20 port 22 (Remote login)', 'Confidence': '0.97', 'Warning ID': '8c41f2' },
+  },
+  {
+    id: 'w2', sev: 'medium', device: 'Living-room PC', icon: 'desktop',
+    title: 'Your Living-room PC may be taking orders from an outside computer',
+    short: 'Regular check-ins from Living-room PC',
+    count: 20, first: 'today at 07:40', last: '12 minutes ago', lastMin: 12,
+    hours: window24({ 7: 1, 6: 3, 5: 3, 4: 3, 3: 3, 2: 3, 1: 3, 0: 1 }), chart: 'Check-ins per hour', unit: 'check-ins',
+    flow: { kind: 'out', label: 'Every 20 minutes', peer: '198.51.100.23', peerSub: 'Outside computer' },
+    explain: 'This device keeps contacting the same outside computer on a regular, clockwork schedule. Hijacked devices do this to check in with attackers for instructions. Some apps also check in regularly, so it can be harmless.',
+    todo: 'If you don’t recognise what the device is talking to, run a virus scan, update the device and change its passwords. If you recognise the app or service, choose “This is fine”.',
+    step: { label: 'I ran a virus scan', done: 'You ran a virus scan on the Living-room PC' },
+    who: 'the outside computer your Living-room PC keeps contacting', addr: '198.51.100.23', addrWho: 'an outside computer',
+    tech: { 'Detected by': 'Built-in check: regular check-ins', 'From': '192.168.1.31', 'To': '198.51.100.23 port 443 (Secure web)', 'Confidence': '0.81', 'Warning ID': '3f09ad' },
+  },
+  {
+    id: 'w3', sev: 'low', device: 'Study laptop', icon: 'laptop',
+    title: 'Your Study laptop used a service it has never used before',
+    short: 'New service on Study laptop',
+    count: 3, first: 'today at 11:05', last: '1 hour ago', lastMin: 60,
+    hours: window24({ 3: 1, 2: 1, 1: 1 }), chart: 'Connections per hour', unit: 'connections',
+    flow: { kind: 'out', label: 'Remote desktop', peer: '192.0.2.77', peerSub: 'Outside computer' },
+    explain: 'This device used a service it has never used before (Remote desktop). It may be a new app or game, or something you did not set up.',
+    todo: 'If you recognise it, for example a new app or game, choose “This is fine”. If not, keep an eye on this device.',
+    step: { label: 'Mark as dealt with', done: 'Marked as dealt with' },
+    who: 'the computer your Study laptop connected to', addr: '192.0.2.77', addrWho: 'an outside computer',
+    fineNote: 'This covers only that one computer. If your Study laptop uses Remote desktop with a different computer, CyberTron will warn you again.',
+    tech: { 'Detected by': 'Unusual behaviour (this device’s normal)', 'From': '192.168.1.42', 'To': '192.0.2.77 port 3389 (Remote desktop)', 'Confidence': '0.62', 'Warning ID': 'b7e210' },
+  },
+  {
+    id: 'w4', sev: 'medium', device: 'Living-room PC', icon: 'desktop', handled: 'fine',
+    title: 'A device on your network checked many devices',
+    short: 'Network sweep by a device on your network',
+    count: 6, first: 'yesterday at 18:20', last: 'yesterday at 18:24', lastMin: 1186,
+    hours: window24({ 20: 6 }), chart: 'Sweeps per hour', unit: 'sweeps',
+    flow: { kind: 'sweep', label: '24 devices checked', peer: '192.168.1.5', peerSub: 'Device on your network' },
+    spotted: 'Spotted by Living-room PC',
+    explain: 'A network sweep is when one computer tries to reach lots of devices one after another, usually to map out what is there.',
+    todo: 'This is common for printers and smart-home hubs looking for each other. If the computer doing it is unfamiliar, keep an eye on it.',
+    who: 'the device on your network that did the sweep', addr: '192.168.1.5', addrWho: 'a device on your network',
+    tech: { 'Detected by': 'Built-in check: network sweep', 'From': '192.168.1.5 (not one of your CyberTron devices)', 'To': '24 addresses on your network', 'Confidence': '0.74', 'Warning ID': '1a77c3' },
+  },
+];
+
+let rules = [
+  { id: 'r1', kind: 'fine', target: '192.168.1.5', who: 'a device on your network', scope: 'All devices', source: 'From a warning', added: 'yesterday', on: true, from: 'w4' },
+  { id: 'r2', kind: 'warn', target: 'connections on port 23 (Insecure remote login)', scope: 'All devices', source: 'Added by you', added: '5 days ago', on: true },
+];
+const builtIn = [
+  'Warn me about port scans', 'Warn me about password guessing', 'Warn me about network sweeps', 'Warn me about regular check-ins to outside computers',
+  'Warn me about large uploads to computers a device has never used', 'Warn me about flood attacks', 'Warn me about floods of strange website-name lookups',
+  'Never warn me about your own CyberTron server',
+];
+
+/* 24 hours of connections checked (sample), oldest first; flagged = the warnings above. */
+const totals = [412, 366, 318, 254, 188, 142, 118, 96, 88, 104, 172, 268, 356, 402, 451, 488, 512, 546, 571, 538, 506, 489, 466, 318];
+const flagged = totals.map((_, i) => warnings.filter((w) => w.sev !== 'low' && w.id !== 'w4').reduce((s, w) => s + w.hours[i], 0));
+
+const activity = [
+  ['14:09', 'Raspberry Pi', '203.0.113.45', 'Outside computer', 'Remote login', '3 KB', 'malicious', 'Rules', '0.97', 'in'],
+  ['14:08', 'Study laptop', 'github.com', 'Website', 'Secure web', '1.2 MB', 'benign', 'AI model', '0.99'],
+  ['14:07', 'Living-room PC', 'time.cloudflare.com', 'Website', 'Clock sync', '180 B', 'benign', 'AI model', '0.99'],
+  ['14:06', 'Raspberry Pi', '203.0.113.45', 'Outside computer', 'Remote login', '2 KB', 'malicious', 'Rules', '0.97', 'in'],
+  ['14:05', 'Living-room PC', 'www.bbc.co.uk', 'Website', 'Secure web', '4.8 MB', 'benign', 'AI model', '0.98'],
+  ['14:03', 'Study laptop', 'mail.example.com', 'Website', 'Email', '86 KB', 'benign', 'AI model', '0.97'],
+  ['14:01', 'Raspberry Pi', 'deb.debian.org', 'Website', 'Web', '22 MB', 'benign', 'AI model', '0.99'],
+  ['13:58', 'Living-room PC', '198.51.100.23', 'Outside computer', 'Secure web', '1 KB', 'suspicious', 'Rules', '0.81'],
+  ['13:55', 'Living-room PC', 'www.youtube.com', 'Website', 'Video', '118 MB', 'benign', 'AI model', '0.99'],
+  ['13:52', 'Study laptop', 'zoom.us', 'Website', 'Calls', '36 MB', 'benign', 'AI model', '0.98'],
+  ['13:49', 'Living-room PC', '192.168.1.5', 'Device on your network', 'Device discovery', '640 B', 'benign', 'Rules', '1.00', null, true],
+  ['13:47', 'Raspberry Pi', '1.1.1.1', 'Name lookup server', 'Name lookup', '220 B', 'benign', 'AI model', '0.99'],
+  ['13:41', 'Study laptop', 'docs.google.com', 'Website', 'Secure web', '2.4 MB', 'benign', 'AI model', '0.99'],
+  ['13:38', 'Living-room PC', '198.51.100.23', 'Outside computer', 'Secure web', '1 KB', 'suspicious', 'Rules', '0.81'],
+  ['13:30', 'Study laptop', 'www.wikipedia.org', 'Website', 'Secure web', '640 KB', 'benign', 'AI model', '0.99'],
+  ['13:22', 'Raspberry Pi', '192.168.1.1', 'Your router', 'Network setup', '600 B', 'benign', 'Rules', '1.00'],
+  ['13:05', 'Study laptop', '192.0.2.77', 'Outside computer', 'Remote desktop', '8 KB', 'suspicious', 'Unusual behaviour', '0.62'],
+  ['12:51', 'Living-room PC', 'open.spotify.com', 'Website', 'Secure web', '9.6 MB', 'benign', 'AI model', '0.98'],
+].map(([t, dev, to, toSub, svc, size, verdict, tier, conf, dir, allowed], i) => ({ i, t, dev, to, toSub, svc, size, verdict, tier, conf, dir, allowed }));
+
+/* =====================================================================
+   Helpers
+   ===================================================================== */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const fmt = new Intl.NumberFormat('en');
+const plural = (n, one, many) => `${fmt.format(n)} ${n === 1 ? one : many}`;
+const clock = (h) => `${String(((h % 24) + 24) % 24).padStart(2, '0')}:00`;
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const icon = (n, cls = '') => `<svg class="icon ${cls}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+const say = (m) => { const a = $('#announce'); a.textContent = ''; requestAnimationFrame(() => { a.textContent = m; }); };
+const AUTOMATED = navigator.webdriver === true;
+if (AUTOMATED) document.documentElement.classList.add('settled');
+const reduced = () => AUTOMATED || matchMedia('(prefers-reduced-motion: reduce)').matches;
+const phone = () => matchMedia('(max-width: 860px)').matches;
+const ago = (m) => m < 1 ? 'just now' : m < 60 ? (m === 1 ? '1 minute ago' : `${m} minutes ago`) : m < 1440 ? (m < 120 ? '1 hour ago' : `${Math.floor(m / 60)} hours ago`) : (m < 2880 ? 'yesterday' : `${Math.floor(m / 1440)} days ago`);
+const sevWord = { high: 'Important', medium: 'Worth a look', low: 'Low priority' };
+const sevTone = { high: 'danger', medium: 'warn', low: 'muted' };
+const byId = (id) => warnings.find((w) => w.id === id);
+const ruleFor = (w) => rules.find((r) => r.from === w.id);
+const isLate = (d) => d.seenMin > 60;
+
+/* =====================================================================
+   State
+   ===================================================================== */
+const S = {
+  route: { page: 'home', id: null },
+  saving: null, failed: null, confirming: null, offline: false,
+  actFilter: 'all', actQuery: '', actOpen: null,
+  devOpen: null, seen: new Set(),
+};
+
+/* Status: never says "safe" while a serious warning is open or still arriving. */
+function homeStatus() {
+  const open = warnings.filter((w) => !w.handled);
+  const high = open.filter((w) => w.sev === 'high');
+  const highActive = warnings.find((w) => w.sev === 'high' && w.lastMin < HIGH_STILL_ACTIVE_MIN);
+  if (high.length) {
+    const w = high[0], rest = open.length - 1;
+    return { tone: 'danger', title: w.status, sub: `${plural(w.count, 'attempt', 'attempts')} since ${w.first}, the last one ${w.last}.${rest ? ` There ${rest === 1 ? 'is' : 'are'} also ${plural(rest, 'other warning', 'other warnings')} to look at when you can.` : ''}`, action: { label: 'Review warning', href: `#/warnings/${w.id}` } };
+  }
+  if (open.length) {
+    return { tone: 'warn', title: open.length === 1 ? '1 thing needs your attention' : `${open.length} things need your attention`, sub: open.map((w) => w.short).join(' · '), action: { label: open.length === 1 ? 'Review warning' : 'Review warnings', href: `#/warnings/${open[0].id}` } };
+  }
+  if (highActive) {
+    return { tone: 'warn', title: 'You’ve dealt with everything for now', sub: `Attempts on your ${highActive.device} were still arriving ${highActive.last}. CyberTron is keeping a close eye on it.` };
+  }
+  return { tone: 'safe', title: 'Your home network looks safe', sub: `${plural(devices.length, 'device', 'devices')} protected · last checked 1 minute ago` };
+}
+
+/* =====================================================================
+   Navigation
+   ===================================================================== */
+const PAGES = [
+  { id: 'home', label: 'Home', icon: 'home' },
+  { id: 'warnings', label: 'Warnings', icon: 'alert' },
+  { id: 'devices', label: 'Devices', icon: 'devices' },
+  { id: 'activity', label: 'Activity', icon: 'activity' },
+  { id: 'rules', label: 'Your rules', short: 'Rules', icon: 'rules' },
+];
+
+function renderNav() {
+  const open = warnings.filter((w) => !w.handled);
+  const tone = open.some((w) => w.sev === 'high') ? 'danger' : '';
+  const nav = $('#nav'), tab = $('#tabbar');
+  $$('a', nav).forEach((a) => a.remove());
+  $$('a', tab).forEach((a) => a.remove());
+  PAGES.forEach((p) => {
+    const cur = S.route.page === p.id ? 'aria-current="page"' : '';
+    const count = p.id === 'warnings' && open.length ? `<span class="count num" data-tone="${tone}" aria-label="${plural(open.length, 'new warning', 'new warnings')}">${open.length}</span>` : '';
+    nav.insertAdjacentHTML('beforeend', `<a href="#/${p.id}" data-page="${p.id}" ${cur}>${icon(p.icon)}${p.label}${count}</a>`);
+    const dot = p.id === 'warnings' && open.length ? `<span class="tb-dot num" aria-hidden="true">${open.length}</span>` : '';
+    tab.insertAdjacentHTML('beforeend', `<a href="#/${p.id}" data-page="${p.id}" ${cur}>${icon(p.icon)}${p.short || p.label}${dot}</a>`);
+  });
+  placePills();
+  requestAnimationFrame(placePills);
+}
+function placePills() {
+  const a = $(`#nav a[data-page="${S.route.page}"]`);
+  if (a) $('#navPill').style.setProperty('--y', `${a.offsetTop}px`);
+  const t = $(`#tabbar a[data-page="${S.route.page}"]`);
+  if (t) { const p = $('#tabPill'); p.style.setProperty('--x', `${t.offsetLeft - 6}px`); p.style.setProperty('--w', `${t.offsetWidth}px`); }
+}
+
+function parseHash() {
+  const [, page = 'home', id = null] = (location.hash || '#/home').split('/');
+  return { page: PAGES.some((p) => p.id === page) ? page : 'home', id };
+}
+
+const ORDER = PAGES.map((p) => p.id);
+function transition(update, { back = false, morph = null } = {}) {
+  if (!document.startViewTransition || reduced()) { update(); return; }
+  document.documentElement.classList.toggle('vt-back', back);
+  if (morph) morph.style.viewTransitionName = 'wtitle';
+  const vt = document.startViewTransition(() => { update(); });
+  vt.ready.catch(() => {}); vt.updateCallbackDone.catch(() => {});
+  vt.finished.catch(() => {}).finally(() => {
+    document.documentElement.classList.remove('vt-back');
+    $$('[style*="view-transition-name"]').forEach((el) => { if (el.id !== 'view') el.style.viewTransitionName = ''; });
+  });
+}
+
+function onRoute() {
+  const prev = S.route, next = parseHash();
+  if (prev.page === next.page && prev.id === next.id && $('#view').childElementCount) return;
+  const samePage = prev.page === next.page;
+  let morph = null;
+  if (samePage && next.page === 'warnings' && next.id) morph = $(`.witem[data-id="${next.id}"] .t`);
+  const back = samePage ? (next.page === 'warnings' && !next.id) : ORDER.indexOf(next.page) < ORDER.indexOf(prev.page);
+  S.confirming = null; S.failed = null;
+  transition(() => {
+    S.route = next;
+    render({ entering: !samePage, morph: !!morph });
+    if (!samePage) { window.scrollTo({ top: 0 }); $('#view').focus({ preventScroll: true }); }
+  }, { back, morph });
+}
+
+/* =====================================================================
+   Pages
+   ===================================================================== */
+function render(opts = {}) {
+  renderNav();
+  const v = $('#view');
+  const page = S.route.page;
+  v.innerHTML = ({ home: pageHome, warnings: pageWarnings, devices: pageDevices, activity: pageActivity, rules: pageRules })[page]();
+  document.title = `${PAGES.find((p) => p.id === page).label} · CyberTron`;
+  after(page, opts);
+}
+
+function after(page, { entering = false, morph = false } = {}) {
+  const first = !S.seen.has(page);
+  S.seen.add(page);
+  $$('.stagger').forEach((el) => { if (!entering && !first) el.classList.remove('stagger'); else [...el.children].forEach((c, i) => c.style.setProperty('--i', i)); });
+  if (page === 'home' && (entering || first)) countUp();
+  if (page === 'home') bindChart();
+  if (page === 'activity') placeSeg($('#actSeg'));
+  if (page === 'warnings') {
+    const h = $('.detail h1');
+    if (morph && h) h.style.viewTransitionName = 'wtitle';
+    if (S.route.id && h && !entering) h.focus({ preventScroll: true });
+  }
+}
+
+/* ---------- Home ---------- */
+function pageHome() {
+  const st = homeStatus();
+  const open = warnings.filter((w) => !w.handled);
+  const high = open.filter((w) => w.sev === 'high').length;
+  const online = devices.filter((d) => !isLate(d)).length;
+  const late = devices.filter(isLate);
+  const total = totals.reduce((a, b) => a + b, 0);
+  const flaggedTotal = flagged.reduce((a, b) => a + b, 0);
+  const activeRules = rules.filter((r) => r.on).length;
+  return `
+  <div class="ph"><div><h1>Good afternoon</h1><p>${plural(devices.length, 'device', 'devices')} protected · last checked 1 minute ago</p></div></div>
+  <section class="status" data-tone="${st.tone}" aria-live="polite">
+    <div class="beacon" aria-hidden="true"><i></i><i></i><b></b></div>
+    <div><h2>${esc(st.title)}</h2><p>${esc(st.sub)}</p></div>
+    ${st.action ? `<a class="btn primary" href="${st.action.href}">${st.action.label}${icon('chev', 's')}</a>` : ''}
+  </section>
+  <dl class="stats">
+    <div class="stat"><dt>Checking in now</dt><dd class="num"><span data-count="${online}">${online}</span><small> of ${devices.length}</small></dd><span class="sub" ${late.length ? 'data-tone="warn"' : ''}>${late.length ? `${esc(late[0].name.split(' (')[0])} last seen ${ago(late[0].seenMin)}` : 'All devices are checking in'}</span></div>
+    <div class="stat"><dt>Open warnings</dt><dd class="num"><span data-count="${open.length}">${open.length}</span></dd><span class="sub" ${high ? 'data-tone="danger"' : ''}>${high ? plural(high, 'important', 'important') : open.length ? 'None important' : 'Nothing new'}</span></div>
+    <div class="stat"><dt>Connections checked</dt><dd class="num"><span data-count="${total}">${fmt.format(total)}</span></dd><span class="sub">In the last 24 hours</span></div>
+    <div class="stat"><dt>Your rules</dt><dd class="num"><span data-count="${activeRules}">${activeRules}</span></dd><span class="sub">Plus ${builtIn.length} built-in</span></div>
+  </dl>
+  <div class="grid-2">
+    <section class="card" aria-labelledby="chartH">
+      <div class="card-h"><h2 id="chartH">Connections checked, last 24 hours</h2>
+        <div class="legend"><span><i></i>Looked fine</span><span><i class="f"></i>Flagged (${fmt.format(flaggedTotal)})</span></div></div>
+      <div class="card-b chart" id="chart">${chartSVG()}<div class="tip" id="tip" role="status"></div>
+        <div class="axis"><span>${clock(NOW_HOUR - 23)} yesterday</span><span>${clock(NOW_HOUR - 11)}</span><span>Now, ${NOW_LABEL}</span></div></div>
+    </section>
+    <section class="card" aria-labelledby="devH">
+      <div class="card-h"><h2 id="devH">Your devices</h2><a class="link" href="#/devices">All devices</a></div>
+      <ul class="rows stagger">${devices.map((d) => `<li><a class="row" href="#/devices/${d.id}">
+        <span class="dev-ico">${icon(d.icon)}</span>
+        <span class="main-t"><b>${esc(d.name)}</b><span>${isLate(d) ? `Not checking in · last seen ${ago(d.seenMin)}` : d.base.state === 'learning' ? `Learning what’s normal · ${d.base.pct}%` : `Last check-in ${ago(d.seenMin)}`}</span></span>
+        <span class="dot" data-tone="${isLate(d) ? 'off' : 'safe'}" aria-label="${isLate(d) ? 'Not checking in' : 'Protected'}"></span>
+        ${icon('chev', 's chev')}</a></li>`).join('')}</ul>
+    </section>
+  </div>
+  <div class="grid-2">
+    <section class="card" aria-labelledby="recH">
+      <div class="card-h"><h2 id="recH">New warnings</h2><a class="link" href="#/warnings">All warnings</a></div>
+      ${open.length ? `<ul class="rows stagger">${open.map((w) => `<li><a class="row" href="#/warnings/${w.id}">
+        <span class="dot" data-tone="${sevTone[w.sev]}"></span>
+        <span class="main-t"><b>${esc(w.short)}</b><span>${sevWord[w.sev]} · ${esc(w.last)}</span></span>${icon('chev', 's chev')}</a></li>`).join('')}</ul>`
+        : `<p class="empty-s">Nothing new. CyberTron will let you know here if anything looks wrong.</p>`}
+    </section>
+    <section class="card" aria-labelledby="howH">
+      <div class="card-h"><h2 id="howH">How CyberTron protects you</h2></div>
+      <ul class="rows">
+        <li class="row">${icon('rules')}<span class="main-t"><b>Rules you and we set</b><span>Applied first, and they always win</span></span></li>
+        <li class="row">${icon('sparkle')}<span class="main-t"><b>AI trained on real attacks</b><span>Scans, floods, password guessing, hijacked devices</span></span></li>
+        <li class="row">${icon('eye')}<span class="main-t"><b>Watching for unusual behaviour</b><span>Learns each device’s normal to catch new kinds of attacks</span></span></li>
+      </ul>
+      <div class="card-f"><span class="dot" data-tone="safe"></span>AI protection is on · model <span class="mono">2026.12.10-1</span></div>
+    </section>
+  </div>`;
+}
+
+function chartSVG() {
+  const W = 720, H = 200, gap = 6, bw = (W - gap * 23) / 24, max = Math.max(...totals);
+  const y = (v) => (v / max) * (H - 8);
+  const grid = [0.25, 0.5, 0.75, 1].map((f) => `<line x1="0" x2="${W}" y1="${H - f * (H - 8)}" y2="${H - f * (H - 8)}"/>`).join('');
+  const cols = totals.map((t, i) => {
+    const x = i * (bw + gap), h = y(t), fh = flagged[i] ? Math.max(3, y(flagged[i]) * 2.2) : 0;
+    return `<g class="col" style="--i:${i}" data-i="${i}">
+      <rect class="b" x="${x}" y="${H - h}" width="${bw}" height="${h}" rx="3"/>
+      ${fh ? `<rect class="f" x="${x}" y="${H - fh}" width="${bw}" height="${fh}" rx="2"/>` : ''}
+      <rect class="hit" x="${x - gap / 2}" y="0" width="${bw + gap}" height="${H}"/></g>`;
+  }).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Connections checked per hour over the last 24 hours. Busiest hour ${fmt.format(max)}. Flagged connections began around 09:00 today."><g class="grid">${grid}</g>${cols}</svg>`;
+}
+function bindChart() {
+  const c = $('#chart'), tip = $('#tip');
+  if (!c) return;
+  const show = (g) => {
+    $$('.col.on', c).forEach((e) => e.classList.remove('on'));
+    if (!g) { tip.classList.remove('on'); return; }
+    g.classList.add('on');
+    const i = +g.dataset.i, r = g.getBoundingClientRect(), cr = c.getBoundingClientRect();
+    tip.innerHTML = `<b>${clock(NOW_HOUR - 23 + i)}${i === 23 ? ' (now)' : ''}</b><span class="num">${fmt.format(totals[i])} checked</span>${flagged[i] ? `<br><span class="fl num">${fmt.format(flagged[i])} flagged</span>` : ''}`;
+    tip.style.left = `${r.left - cr.left + r.width / 2}px`;
+    tip.style.top = `${r.top - cr.top + (r.height - $('.b', g).getBoundingClientRect().height)}px`;
+    tip.classList.add('on');
+  };
+  c.addEventListener('pointermove', (e) => show(e.target.closest('.col')));
+  c.addEventListener('pointerleave', () => show(null));
+}
+function countUp() {
+  if (reduced()) return;
+  $$('[data-count]').forEach((el) => {
+    const end = +el.dataset.count, t0 = performance.now(), dur = 900;
+    const tick = (t) => {
+      const p = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(2, -10 * p);
+      el.textContent = fmt.format(Math.round(end * (p === 1 ? 1 : e)));
+      if (p < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+/* ---------- Warnings ---------- */
+function selectedWarning() {
+  if (S.route.id && byId(S.route.id)) return byId(S.route.id);
+  if (phone()) return null;
+  return warnings.find((w) => !w.handled) || warnings[0];
+}
+function pageWarnings() {
+  const sel = selectedWarning();
+  /* On wide screens, pin the shown warning in the address so it stays put after you act on it. */
+  if (sel && !S.route.id) { S.route.id = sel.id; history.replaceState(null, '', `#/warnings/${sel.id}`); }
+  const view = phone() ? (S.route.id ? 'detail' : 'list') : 'both';
+  return `
+  <div class="ph"><div><h1>Warnings</h1><p>Things CyberTron noticed that might need you.</p></div></div>
+  <div class="wl" data-view="${view}">
+    <aside class="wlist" aria-label="Warning list">${listHTML(sel)}</aside>
+    <article class="detail" id="detail" ${sel ? `data-sev="${sel.sev}" ${sel.handled ? 'data-done' : ''}` : ''}>${sel ? detailHTML(sel) : ''}</article>
+  </div>`;
+}
+function summaryHTML() {
+  const open = warnings.filter((w) => !w.handled), high = open.filter((w) => w.sev === 'high').length;
+  const highActive = warnings.find((w) => w.sev === 'high' && w.lastMin < HIGH_STILL_ACTIVE_MIN);
+  let tone, main, sub = '';
+  if (open.length) {
+    tone = high ? 'danger' : 'warn';
+    main = high ? plural(high, 'important warning', 'important warnings') : `${plural(open.length, 'warning', 'warnings')} to look at`;
+    if (high && open.length - high) sub = `and ${plural(open.length - high, 'other', 'others')} to look at when you can`;
+  } else if (highActive) {
+    tone = 'warn'; main = 'You’ve dealt with everything for now';
+    sub = `Attempts on your ${esc(highActive.device)} were still arriving ${esc(highActive.last)}. CyberTron is keeping a close eye on it.`;
+  } else { tone = 'safe'; main = 'Nothing new. Your home network looks safe.'; }
+  return `<div class="summary" data-tone="${tone}" aria-live="polite"><span class="dot" data-tone="${tone}"></span><div><b>${main}</b>${sub ? `<p>${sub}</p>` : ''}</div></div>`;
+}
+function itemHTML(w, sel) {
+  const meta = w.handled === 'fine' ? 'Marked as fine' : w.handled === 'step' ? 'Dealt with' : sevWord[w.sev];
+  return `<li><a class="witem" href="#/warnings/${w.id}" data-id="${w.id}" data-done="${!!w.handled}" aria-current="${sel && sel.id === w.id}">
+    ${w.handled ? icon('check', 'tick') : `<span class="dot" data-tone="${sevTone[w.sev]}"></span>`}
+    <span class="t">${esc(w.short)}</span><span class="m">${meta} · ${esc(w.last)}</span></a></li>`;
+}
+function listHTML(sel) {
+  const open = warnings.filter((w) => !w.handled), done = warnings.filter((w) => w.handled);
+  const late = devices.filter(isLate);
+  return `${summaryHTML()}
+    <section><h2 class="grp-h">New (${open.length})</h2>
+      <ul class="witems stagger">${open.map((w) => itemHTML(w, sel)).join('') || '<li class="quiet-note">Nothing new.</li>'}</ul></section>
+    ${done.length ? `<details class="done" ${done.some((w) => sel && w.id === sel.id) ? 'open' : ''}><summary>${icon('chev', 's')}Dealt with (${done.length})</summary>
+      <ul class="witems">${done.map((w) => itemHTML(w, sel)).join('')}</ul></details>` : ''}
+    ${late.length ? `<p class="quiet-note">${esc(late[0].name)} hasn’t checked in for ${ago(late[0].seenMin).replace(' ago', '')}, so it can’t warn you. <a class="link" href="#/devices/${late[0].id}">Check it in Devices</a></p>` : ''}`;
+}
+function busy(w, a) { return S.saving && S.saving.id === w.id && S.saving.action === a; }
+function abtn(w, action, label, cls = '') {
+  const b = busy(w, action);
+  return `<button class="btn ${cls}" data-act="${action}" ${S.saving ? 'disabled' : ''} aria-busy="${!!b}"><span class="spin" aria-hidden="true"></span>${b ? 'Saving…' : esc(label)}</button>`;
+}
+function flowHTML(w) {
+  const f = w.flow, inbound = f.kind === 'in';
+  const peer = `<div class="node"><span class="ni">${icon(f.kind === 'sweep' ? 'router' : 'globe')}</span><div><b class="mono">${esc(f.peer)}</b><span>${esc(f.peerSub)}</span></div></div>`;
+  const mine = `<div class="node r mine"><span class="ni">${icon(w.icon)}</span><div><b>${esc(w.device)}</b><span>Your device</span></div></div>`;
+  const wire = (rev) => `<div class="wire" aria-hidden="true"><i class="ln"></i><i class="pk ${rev ? 'rev' : ''}"></i><span class="lbl">${esc(f.label)}</span></div>`;
+  const label = f.kind === 'sweep' ? `A device on your network (${f.peer}) checked many devices in your home. ${f.label}.` : inbound ? `An outside computer (${f.peer}) is reaching into your ${w.device}. ${f.label}.` : `Your ${w.device} is reaching out to an outside computer (${f.peer}). ${f.label}.`;
+  if (f.kind === 'sweep') {
+    return `<figure class="flow" role="img" aria-label="${esc(label)}">${peer}${wire(false)}<div class="node r"><span class="fan">${Array.from({ length: 10 }, (_, i) => `<i style="--i:${i}"></i>`).join('')}</span><div><b>Your devices</b><span>Many addresses</span></div></div></figure>`;
+  }
+  return `<figure class="flow" role="img" aria-label="${esc(label)}">${peer}${wire(!inbound)}${mine}</figure>`;
+}
+function stepHTML(w) {
+  const okIcon = `<span class="ok"><svg class="icon s" aria-hidden="true"><use href="#i-check"/></svg></span>`;
+  if (w.handled === 'step') return `<div class="resolved">${okIcon}<b>${esc(w.step.done)}</b><button class="link" data-undo="step">Undo</button><p>This warning is dealt with. CyberTron keeps watching ${esc(w.device)} and will warn you again if it happens.</p></div>`;
+  if (w.handled === 'fine') return `<div class="resolved">${okIcon}<b>Marked as fine</b><button class="link" data-undo="fine">Undo</button><p>CyberTron won’t warn you about ${esc(w.who)} any more. It still checks it quietly.${w.fineNote ? ' ' + esc(w.fineNote) : ''}</p></div>`;
+  if (!w.step) return '';
+  return `<div class="step">${abtn(w, 'step', w.step.label, 'primary')}<span class="hint">This closes the warning. CyberTron keeps watching.</span></div>`;
+}
+function choicesHTML(w) {
+  if (w.handled) return '';
+  const lock = S.saving ? 'disabled' : '';
+  const rule = ruleFor(w);
+  const fineText = `CyberTron stops warning you about ${esc(w.who)}. It still checks it quietly.${w.fineNote ? ' ' + esc(w.fineNote) : ''}`;
+  const fine = S.confirming === w.id
+    ? `<div class="choice ask"><p><b>${esc(w.fineAsk)}</b> Only stop the warnings if it was. If you’re not sure, keep them on.</p>
+        <div class="row-b">${abtn(w, 'fine', 'Yes, stop warning me', 'danger sm')}<button class="btn sm" data-cancel ${lock}>No, keep warning me</button></div></div>`
+    : `<div class="choice"><p><b>This is fine.</b> ${fineText}</p><div class="row-b">${w.sev === 'high' ? `<button class="btn sm" data-ask-fine ${lock}>This is fine, stop warning me</button>` : abtn(w, 'fine', 'This is fine, stop warning me', 'sm')}</div></div>`;
+  const warn = rule && rule.kind === 'warn'
+    ? `<div class="choice"><p><span class="on">${icon('check', 's')}Always warn me is on.</span> You’ll be warned every time any of your devices talks to ${esc(w.who)}. This warning stays open until you’ve dealt with it.</p><div class="row-b"><button class="btn sm ghost" data-undo="warn" ${lock}>Turn off</button></div></div>`
+    : `<div class="choice"><p><b>Always warn me.</b> You’ll be warned every time any of your devices talks to ${esc(w.who)}.</p><div class="row-b">${abtn(w, 'warn', 'Always warn me', 'sm')}</div></div>`;
+  return `<section class="block" aria-labelledby="nextHead"><h2 id="nextHead">Should CyberTron warn you about this again?</h2><div class="choices">${fine}${warn}</div></section>`;
+}
+function errorHTML(w) {
+  if (!S.failed || S.failed.id !== w.id) return '';
+  return `<div class="err" role="alert">${icon('alert')}<p><b>We couldn’t save that.</b> We can’t reach your CyberTron server right now. Check your internet connection, then try again. Nothing was changed.</p>
+    <div class="row-b"><button class="link" data-retry>Try again</button><button class="link" data-dismiss>Dismiss</button></div></div>`;
+}
+function detailHTML(w) {
+  const max = Math.max(...w.hours, 1), active = w.hours.filter(Boolean).length;
+  const bars = w.hours.map((h, i) => `<i class="${h ? 'hit' : ''}" style="--i:${i};height:${h ? Math.max(8, (h / max) * 100) : 3}%" title="${clock(NOW_HOUR - 23 + i)}: ${h}"></i>`).join('');
+  const tech = Object.entries(w.tech).map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
+  return `
+    <a class="back" href="#/warnings">${icon('back', 's')}All warnings</a>
+    <header class="lede">
+      <div class="sevline"><span class="badge" data-tone="${sevTone[w.sev]}">${icon(w.sev === 'low' ? 'clock' : 'alert', 'xs')}${sevWord[w.sev]}</span>
+        ${w.handled ? `<span class="badge" data-tone="safe">${icon('check', 'xs')}${w.handled === 'fine' ? 'Marked as fine' : 'Dealt with'}</span>` : ''}</div>
+      <h1 tabindex="-1">${esc(w.title)}</h1>
+      <div class="facts"><span>${icon(w.icon, 's')}${esc(w.spotted || `Seen on ${w.device}`)}</span><span>${icon('repeat', 's')}${plural(w.count, 'time', 'times')} since ${esc(w.first)}</span><span>${icon('clock', 's')}Last ${esc(w.last)}</span></div>
+    </header>
+    ${flowHTML(w)}
+    <section class="card evidence" aria-label="${w.chart}, last 24 hours">
+      <div class="card-h"><h2>${w.chart}, last 24 hours</h2><span class="meta num">Busiest hour: ${fmt.format(max)}</span></div>
+      <div class="bars" role="img" aria-label="${w.chart} from ${clock(NOW_HOUR - 23)} yesterday to now: ${plural(active, 'active hour', 'active hours')}, busiest hour ${fmt.format(max)} ${w.unit}">${bars}</div>
+      <div class="axis"><span>${clock(NOW_HOUR - 23)} yesterday</span><span>${clock(NOW_HOUR - 11)}</span><span>Now, ${NOW_LABEL}</span></div>
+    </section>
+    <section class="block" aria-labelledby="whatHead"><h2 id="whatHead">What happened?</h2><p>${esc(w.explain)}</p></section>
+    <section class="block" aria-labelledby="doHead"><h2 id="doHead">What should I do?</h2><p>${esc(w.todo)}</p>${stepHTML(w)}</section>
+    ${errorHTML(w)}
+    ${choicesHTML(w)}
+    <details class="tech"><summary>${icon('chev', 's')}Technical details</summary><dl class="kv">${tech}</dl></details>`;
+}
+/* Re-render only the warning parts after a change, so the page keeps its place. */
+function refreshWarnings({ list = true } = {}) {
+  renderNav();
+  const sel = selectedWarning();
+  if (list) $('.wlist').innerHTML = listHTML(sel);
+  const d = $('#detail');
+  if (sel) { d.dataset.sev = sel.sev; if (sel.handled) d.dataset.done = ''; else delete d.dataset.done; d.innerHTML = detailHTML(sel); }
+  $$('.detail .bars i').forEach((i) => { i.style.animation = 'none'; });
+}
+
+const MESSAGES = {
+  step: (w) => `${w.step.done}. Warning closed.`,
+  fine: () => 'Marked as fine. Warning closed.',
+  warn: () => 'Always warn me is on. This warning stays open until you’ve dealt with it.',
+  'undo-step': () => 'Undone. The warning is open again.',
+  'undo-fine': () => 'Undone. The warning is open again.',
+  'undo-warn': () => 'Always warn me is turned off.',
+};
+function apply(w, action) {
+  const addRule = (kind) => { rules = rules.filter((r) => r.from !== w.id); rules.push({ id: `r-${w.id}`, kind, target: w.addr, who: w.addrWho, scope: 'All devices', source: 'From a warning', added: 'just now', on: true, from: w.id }); };
+  if (action === 'step') w.handled = 'step';
+  if (action === 'fine') { w.handled = 'fine'; addRule('fine'); }
+  if (action === 'warn') addRule('warn');
+  if (action === 'undo-step') delete w.handled;
+  if (action === 'undo-fine') { delete w.handled; rules = rules.filter((r) => r.from !== w.id); }
+  if (action === 'undo-warn') rules = rules.filter((r) => !(r.from === w.id && r.kind === 'warn'));
+}
+function save(action) {
+  if (S.saving) return;                     // one write at a time: no double submits
+  const w = selectedWarning();
+  S.saving = { id: w.id, action }; S.failed = null;
+  refreshWarnings({ list: false });
+  setTimeout(() => {
+    S.saving = null;
+    if (S.offline) {
+      S.failed = { id: w.id, action };
+      refreshWarnings({ list: false });
+      $('[data-retry]')?.focus();
+      say('We couldn’t save that. Nothing was changed.');
+      return;
+    }
+    const update = () => { apply(w, action); if (action === 'fine' || action === 'undo-fine') S.confirming = null; refreshWarnings(); };
+    if (document.startViewTransition && !reduced()) { const vt = document.startViewTransition(update); vt.ready.catch(() => {}); vt.finished.catch(() => {}); } else update();
+    say(MESSAGES[action](w));
+    if (action === 'step' || action === 'fine') toast(MESSAGES[action](w), { undo: () => { S.route.id = w.id; save(`undo-${action}`); } });
+    setTimeout(() => ($('[data-undo]') || $('[data-act]'))?.focus({ preventScroll: true }), 30);
+  }, 650);
+}
+
+/* ---------- Devices ---------- */
+function pageDevices() {
+  if (S.route.id) S.devOpen = S.route.id;
+  return `
+  <div class="ph"><div><h1>Devices</h1><p>The computers CyberTron is watching for you.</p></div>
+    <div class="actions"><button class="btn primary" data-add-device>${icon('plus', 's')}Add a device</button></div></div>
+  <section class="card">
+    <div class="dev-row dev-head" aria-hidden="true"><span>Device</span><span>Status</span><span>Normal behaviour</span><span></span></div>
+    <ul class="rows stagger" id="devList">${devices.map(devHTML).join('')}</ul>
+  </section>`;
+}
+function devHTML(d) {
+  const late = isLate(d), open = S.devOpen === d.id;
+  const status = late ? `<span class="dot" data-tone="off"></span><span>Not checking in<span class="sub">Last seen ${ago(d.seenMin)}</span></span>` : `<span class="dot" data-tone="safe"></span><span>Protected<span class="sub">Last check-in ${ago(d.seenMin)}</span></span>`;
+  const base = d.base.state === 'learning'
+    ? `<div class="learn"><span>Learning what’s normal · ${d.base.pct}%</span><div class="meter" role="progressbar" aria-label="Learning what’s normal for this device" aria-valuenow="${d.base.pct}" aria-valuemin="0" aria-valuemax="100"><i style="--v:${d.base.pct}%"></i></div></div>`
+    : `<div class="learn"><span>Knows its normal behaviour</span></div>`;
+  return `<li data-dev="${d.id}">
+    <button class="dev-row" aria-expanded="${open}" aria-controls="more-${d.id}" data-dev-toggle="${d.id}">
+      <span class="dev-name"><span class="dev-ico">${icon(d.icon)}</span><span style="min-width:0"><b>${esc(d.name)}</b><span class="mono">${d.host}</span><span class="mob"><span class="dot" data-tone="${late ? 'off' : 'safe'}"></span>${late ? `Not checking in · ${ago(d.seenMin)}` : 'Protected'}</span></span></span>
+      <span class="state">${status}</span>${base}${icon('chev', 's chev')}
+    </button>
+    <div class="dev-more ${open ? 'open' : ''}" id="more-${d.id}"><div><div class="inner">
+      ${d.base.state === 'learning' ? `<p>Still learning: ${fmt.format(d.base.seen)} of ${fmt.format(d.base.needed)} everyday connections seen so far. Until then, CyberTron compares it with typical home traffic.</p>` : `<p>Learned from this device’s own everyday traffic, updated ${d.base.updated}. It is refreshed every day.</p>`}
+      ${late ? `<p>This device hasn’t checked in for ${ago(d.seenMin).replace(' ago', '')}, so CyberTron can’t warn you about it. Check that it is switched on and connected to the internet.</p>` : ''}
+      <dl class="kv"><dt>Network address</dt><dd>${d.ip}</dd><dt>Computer name</dt><dd>${d.host}</dd><dt>Operating system</dt><dd>${esc(d.os)}</dd><dt>CyberTron version</dt><dd>${d.ver}</dd><dt>Added</dt><dd>${d.added}</dd></dl>
+      <div><button class="btn sm" data-remove-dev="${d.id}">${icon('trash', 's')}Stop protecting this device</button></div>
+    </div></div></div>
+  </li>`;
+}
+function toggleDevice(id) {
+  S.devOpen = S.devOpen === id ? null : id;
+  $$('#devList > li').forEach((li) => {
+    const on = li.dataset.dev === S.devOpen;
+    $('.dev-row', li).setAttribute('aria-expanded', on);
+    $('.dev-more', li).classList.toggle('open', on);
+  });
+  history.replaceState(null, '', S.devOpen ? `#/devices/${S.devOpen}` : '#/devices');
+  S.route.id = S.devOpen;
+}
+
+/* ---------- Activity ---------- */
+const verdictWord = { benign: 'Looks safe', suspicious: 'Suspicious', malicious: 'Threat' };
+const verdictTone = { benign: 'safe', suspicious: 'warn', malicious: 'danger' };
+function actRows() {
+  const q = S.actQuery.trim().toLowerCase();
+  return activity.filter((r) => (S.actFilter === 'all' || r.verdict !== 'benign') && (!q || [r.dev, r.to, r.toSub, r.svc].some((s) => s.toLowerCase().includes(q))));
+}
+function pageActivity() {
+  const flaggedN = activity.filter((r) => r.verdict !== 'benign').length;
+  return `
+  <div class="ph"><div><h1>Activity</h1><p>The most recent connections your devices made.</p></div></div>
+  <div class="toolbar">
+    <div class="seg" id="actSeg" role="group" aria-label="Show connections"><span class="thumb" aria-hidden="true"></span>
+      <button data-filter="all" aria-pressed="${S.actFilter === 'all'}">All</button>
+      <button data-filter="flagged" aria-pressed="${S.actFilter === 'flagged'}">Only flagged <span class="badge" data-tone="danger" style="height:18px;padding:0 6px;font-size:11.5px">${flaggedN}</span></button></div>
+    <label class="field"><span class="sr">Search connections</span>${icon('search', 's')}<input class="input" id="actQ" type="search" placeholder="Search devices, websites, addresses" value="${esc(S.actQuery)}" autocomplete="off"></label>
+    <span class="spacer"></span><span class="count num" id="actCount"></span>
+  </div>
+  <section class="card" style="overflow:hidden"><table class="act"><thead><tr><th>Time</th><th>Device</th><th>Talked to</th><th>What</th><th>Size</th><th>Result</th></tr></thead><tbody id="actBody"></tbody></table></section>`;
+}
+function fillActivity(anim = true) {
+  const rows = actRows(), body = $('#actBody');
+  if (!body) return;
+  $('#actCount').textContent = `${plural(rows.length, 'connection', 'connections')}`;
+  body.classList.toggle('stagger', anim);
+  body.innerHTML = rows.length ? rows.map((r, n) => `
+    <tr class="r ${r.verdict !== 'benign' ? 'flag' : ''}" tabindex="0" data-row="${r.i}" style="--i:${n}" aria-expanded="${S.actOpen === r.i}">
+      <td class="t">${r.t}</td><td class="dv">${esc(r.dev)}</td>
+      <td class="to"><b class="${/^[\d.]+$/.test(r.to) ? 'mono' : ''}">${esc(r.to)}</b><span>${r.dir === 'in' ? 'Reached into ' + esc(r.dev) : esc(r.toSub)}<span class="m-only"> · ${esc(r.svc)}</span></span></td>
+      <td class="sv">${esc(r.svc)}</td><td class="sz num">${r.size}</td>
+      <td>${r.allowed ? `<span class="badge" data-tone="info" title="You marked this as fine, so CyberTron won’t warn you about it. It still checks it quietly.">Marked as fine by you</span>` : `<span class="badge" data-tone="${verdictTone[r.verdict]}">${verdictWord[r.verdict]}</span>`}</td></tr>
+    ${S.actOpen === r.i ? `<tr class="x"><td colspan="6"><dl class="kv"><dt>Device</dt><dd>${esc(r.dev)}</dd><dt>Time</dt><dd>today ${r.t}</dd><dt>Talked to</dt><dd>${esc(r.to)}</dd><dt>Checked by</dt><dd>${r.tier}</dd><dt>Service</dt><dd>${esc(r.svc)}</dd><dt>Confidence</dt><dd>${r.conf}</dd></dl></td></tr>` : ''}`).join('')
+    : `<tr><td colspan="6"><p class="empty-s">${S.actFilter === 'flagged' && !S.actQuery ? 'No flagged connections. Everything recent looks safe.' : 'No connections match your search.'}</p></td></tr>`;
+  if (anim) [...body.children].forEach((c, i) => c.style.setProperty('--i', i));
+}
+function placeSeg(seg) {
+  if (!seg) return;
+  const on = $('[aria-pressed="true"]', seg), th = $('.thumb', seg);
+  if (!on || !th) return;
+  seg.style.setProperty('--x', `${on.offsetLeft - 3}px`);
+  th.style.setProperty('--x', `${on.offsetLeft}px`);
+  th.style.setProperty('--w', `${on.offsetWidth}px`);
+  th.style.left = '0';
+}
+
+/* ---------- Rules ---------- */
+function ruleSentence(r) {
+  return r.kind === 'warn' ? `Always warn me about ${r.target}${r.who ? ` (${r.who})` : ''}` : `Never warn me about ${r.target}${r.who ? ` (${r.who})` : ''}`;
+}
+function ruleHTML(r) {
+  return `<li class="rule" data-kind="${r.kind}" data-rule="${r.id}" ${r.on ? '' : 'data-off'}>
+    <span class="ri">${icon(r.kind === 'warn' ? 'bell' : 'ok-circle', 's')}</span>
+    <span class="rt"><b>${esc(ruleSentence(r))}</b><span>${r.scope} · ${r.source} · Added ${r.added}</span></span>
+    <button class="toggle" role="switch" aria-checked="${r.on}" data-rule-toggle="${r.id}" aria-label="Rule on: ${esc(ruleSentence(r))}"></button>
+    <button class="iconbtn del" data-rule-del="${r.id}" aria-label="Delete rule: ${esc(ruleSentence(r))}">${icon('trash', 's')}</button></li>`;
+}
+function pageRules() {
+  const warn = rules.filter((r) => r.kind === 'warn'), fine = rules.filter((r) => r.kind === 'fine');
+  const sec = (title, list, empty) => `<section class="card sec"><div class="card-h"><h2>${title}</h2><span class="meta num">${list.length}</span></div>
+    ${list.length ? `<ul class="rows stagger">${list.map(ruleHTML).join('')}</ul>` : `<p class="empty-s">${empty}</p>`}</section>`;
+  return `
+  <div class="ph"><div><h1>Your rules</h1><p>Your rules decide when CyberTron warns you. “Always warn me” wins over “This is fine”, and anything marked as fine is still checked quietly.</p></div>
+    <div class="actions"><button class="btn primary" data-add-rule>${icon('plus', 's')}Add a rule</button></div></div>
+  ${sec('Always warn me', warn, 'No rules yet. Choose “Always warn me” on a warning, or add one yourself.')}
+  ${sec('This is fine', fine, 'No rules yet. Choose “This is fine” on a warning, or add one yourself.')}
+  <section class="card sec built"><details><summary>${icon('chev', 's')}Built-in rules (${builtIn.length})</summary>
+    <p class="lead">These come with CyberTron and apply to everyone. They can’t be changed.</p>
+    <ul class="rows">${builtIn.map((b) => `<li class="rule" data-kind="${b.startsWith('Never') ? 'fine' : 'warn'}"><span class="ri">${icon(b.startsWith('Never') ? 'ok-circle' : 'bell', 's')}</span><span class="rt"><b>${b}</b><span>Built-in · All devices</span></span></li>`).join('')}</ul></details></section>`;
+}
+
+/* =====================================================================
+   Dialogs
+   ===================================================================== */
+const dlg = $('#dlg');
+function openDialog(html, focusSel) {
+  dlg.innerHTML = html;
+  dlg.showModal();
+  if (focusSel) setTimeout(() => $(focusSel, dlg)?.focus(), 30);
+}
+dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+
+function addDeviceDialog() {
+  const cmd = 'curl -sSL https://console.example/install.sh | bash -s -- --console https://console.example --token et_7Kq2mX9pLr';
+  openDialog(`
+    <div class="dlg-h"><div><h2 id="dlgTitle">Add a device</h2><p>It takes about a minute. You’ll need the computer you want to protect.</p></div><button class="iconbtn" data-close aria-label="Close">${icon('x', 's')}</button></div>
+    <div class="dlg-b">
+      <ol class="steps">
+        <li><b>Open the Terminal app on that device</b><p>On Ubuntu, press Ctrl + Alt + T. On a Raspberry Pi, click the black screen icon at the top.</p></li>
+        <li><b>Paste this command and press Enter</b><p>It may ask for the device’s password. That’s normal.</p>
+          <div class="cmd"><code id="cmdText">${cmd}</code><button class="copy" data-copy aria-label="Copy command">${icon('copy', 's cp')}${icon('check', 's ok')}</button></div></li>
+        <li><b>Wait about a minute</b><p>The device will appear on your Devices page by itself. You can close this window.</p></li>
+      </ol>
+      <div class="waiting"><span class="dot"></span>Waiting for your device to check in…</div>
+      <p class="fine-print">Works on Linux computers: Ubuntu, Debian, Raspberry Pi. This command works once and expires in 30 minutes. Sample command: this preview isn’t connected to a server.</p>
+    </div>
+    <div class="dlg-f"><button class="btn primary" data-close>Done</button></div>`, '[data-copy]');
+}
+function confirmDialog({ title, body, confirm, onConfirm }) {
+  openDialog(`
+    <div class="dlg-h"><div><h2 id="dlgTitle">${esc(title)}</h2></div></div>
+    <div class="dlg-b"><p style="color:var(--ink-2)">${esc(body)}</p></div>
+    <div class="dlg-f"><button class="btn" data-close>Cancel</button><button class="btn danger" data-confirm>${esc(confirm)}</button></div>`, '[data-close]');
+  $('[data-confirm]', dlg).addEventListener('click', () => { dlg.close(); onConfirm(); }, { once: true });
+}
+function addRuleDialog() {
+  openDialog(`
+    <form method="dialog" id="ruleForm" novalidate>
+    <div class="dlg-h"><div><h2 id="dlgTitle">Add a rule</h2></div><button type="button" class="iconbtn" data-close aria-label="Close">${icon('x', 's')}</button></div>
+    <div class="dlg-b">
+      <fieldset style="border:0;margin:0;padding:0;display:grid;gap:8px"><legend class="lbl" style="padding:0;margin-bottom:8px">What should CyberTron do?</legend>
+        <div class="radio-cards">
+          <label class="rc"><input type="radio" name="kind" value="warn" checked><b>Always warn me</b><span>Raise a warning every time this happens.</span></label>
+          <label class="rc"><input type="radio" name="kind" value="fine"><b>This is fine</b><span>Stop warning me about this one computer or website. CyberTron still checks it quietly.</span></label>
+        </div></fieldset>
+      <fieldset style="border:0;margin:0;padding:0"><legend class="lbl" style="padding:0;margin-bottom:8px">What is it about?</legend>
+        <div class="seg" id="whatSeg" role="group" aria-label="What is it about?"><span class="thumb" aria-hidden="true"></span>
+          <button type="button" data-what="site" aria-pressed="true">Website</button><button type="button" data-what="address" aria-pressed="false">Computer address</button><button type="button" data-what="port" aria-pressed="false">Port</button></div></fieldset>
+      <label class="lbl" id="valLbl"><span id="valName">Website</span><input class="input" id="ruleVal" placeholder="example.com" autocomplete="off" aria-describedby="valHint"><span class="hint" id="valHint">Just the name, like example.com. Use *.example.com to include every part of the site.</span></label>
+      <label class="lbl">Where should it apply?<select class="select" id="ruleWhere"><option>All my devices</option>${devices.map((d) => `<option>Only on ${esc(d.name)}</option>`).join('')}</select></label>
+    </div>
+    <div class="dlg-f"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn primary" id="ruleSave"><span class="spin" aria-hidden="true"></span>Save rule</button></div>
+    </form>`, 'input[name="kind"]');
+  const seg = $('#whatSeg', dlg);
+  requestAnimationFrame(() => placeSeg(seg));
+  let what = 'site';
+  const hints = {
+    site: ['Website', 'example.com', 'Just the name, like example.com. Use *.example.com to include every part of the site.'],
+    address: ['Computer address (IP)', '203.0.113.5', 'An IP address like 203.0.113.5, or a range like 10.0.0.0/8.'],
+    port: ['Port number', '23', 'A number from 0 to 65535. For example, 23 is an old, insecure remote-login service.'],
+  };
+  const sync = () => {
+    const kind = $('input[name="kind"]:checked', dlg).value;
+    const portBtn = $('[data-what="port"]', seg);
+    portBtn.disabled = kind === 'fine';
+    portBtn.title = kind === 'fine' ? 'A port can’t be marked as fine, because it would cover every computer in the world.' : '';
+    if (kind === 'fine' && what === 'port') pick('site');
+    const [n, ph, h] = hints[what];
+    $('#valName', dlg).textContent = n; $('#ruleVal', dlg).placeholder = ph;
+    $('#valHint', dlg).textContent = kind === 'fine' && what === 'address' ? 'One IP address like 203.0.113.5, or at most a small range like 192.168.1.0/24.' : h;
+    $('#valHint', dlg).className = 'hint';
+    $('#ruleVal', dlg).removeAttribute('aria-invalid');
+  };
+  const pick = (w) => { what = w; $$('button', seg).forEach((b) => b.setAttribute('aria-pressed', b.dataset.what === w)); placeSeg(seg); sync(); };
+  seg.addEventListener('click', (e) => { const b = e.target.closest('[data-what]'); if (b && !b.disabled) pick(b.dataset.what); });
+  $$('input[name="kind"]', dlg).forEach((r) => r.addEventListener('change', sync));
+  $('#ruleForm', dlg).addEventListener('submit', (e) => {
+    e.preventDefault();
+    const v = $('#ruleVal', dlg).value.trim(), kind = $('input[name="kind"]:checked', dlg).value;
+    const ok = what === 'site' ? /^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(v)
+      : what === 'address' ? /^\d{1,3}(\.\d{1,3}){3}(\/\d{1,2})?$/.test(v) && (kind !== 'fine' || !/\/(\d|1\d|2[0-3])$/.test(v))
+      : /^\d+$/.test(v) && +v <= 65535;
+    if (!ok) {
+      const msg = what === 'site' ? 'That doesn’t look like a website name. Try something like example.com.'
+        : what === 'port' ? 'Please enter a whole number between 0 and 65535.'
+        : kind === 'fine' && /\//.test(v) ? 'That covers too much to mark as fine. Use a single address, or at most a range like 192.168.1.0/24.'
+        : 'That doesn’t look like a computer address. Try something like 203.0.113.5.';
+      $('#ruleVal', dlg).setAttribute('aria-invalid', 'true');
+      $('#valHint', dlg).textContent = msg; $('#valHint', dlg).className = 'bad';
+      $('#ruleVal', dlg).focus();
+      return;
+    }
+    const btn = $('#ruleSave', dlg);
+    btn.setAttribute('aria-busy', 'true'); btn.disabled = true;
+    setTimeout(() => {
+      if (S.offline) { btn.removeAttribute('aria-busy'); btn.disabled = false; toast('We couldn’t save that rule. Check your internet connection, then try again.', { tone: 'danger' }); return; }
+      const where = $('#ruleWhere', dlg).value;
+      const target = what === 'site' ? `the website ${v}` : what === 'port' ? `connections on port ${v}` : v;
+      rules.push({ id: `r${Date.now()}`, kind, target, scope: where === 'All my devices' ? 'All devices' : where, source: 'Added by you', added: 'just now', on: true });
+      dlg.close();
+      transition(() => render());
+      toast('Rule saved.');
+    }, 600);
+  });
+}
+
+/* =====================================================================
+   Toasts
+   ===================================================================== */
+function toast(msg, { tone = 'ok', undo = null } = {}) {
+  const box = $('#toasts');
+  while (box.children.length >= 3) box.firstElementChild.remove();
+  const t = document.createElement('div');
+  t.className = 'toast'; t.dataset.tone = tone;
+  t.innerHTML = `${icon(tone === 'danger' ? 'alert' : tone === 'info' ? 'eye' : 'ok-circle')}<p>${esc(msg)}</p>${undo ? '<button class="btn sm">Undo</button>' : ''}<button class="iconbtn" aria-label="Dismiss">${icon('x', 's')}</button>`;
+  const close = () => { t.classList.add('out'); setTimeout(() => t.remove(), 240); };
+  if (undo) $('.btn', t).addEventListener('click', () => { close(); undo(); });
+  $('.iconbtn', t).addEventListener('click', close);
+  box.appendChild(t);
+  let timer = setTimeout(close, 5200);
+  t.addEventListener('pointerenter', () => clearTimeout(timer));
+  t.addEventListener('pointerleave', () => { timer = setTimeout(close, 2400); });
+}
+
+/* =====================================================================
+   Theme
+   ===================================================================== */
+const themeMQ = matchMedia('(prefers-color-scheme: dark)');
+function themePref() { return localStorage.getItem('ct-theme') || 'system'; }
+function setTheme(pref, origin) {
+  localStorage.setItem('ct-theme', pref);
+  const dark = pref === 'dark' || (pref === 'system' && themeMQ.matches);
+  const apply = () => { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; syncThemeUI(); };
+  if (document.documentElement.dataset.theme === (dark ? 'dark' : 'light')) { syncThemeUI(); return; }
+  if (!document.startViewTransition || reduced()) { apply(); return; }
+  const r = origin?.getBoundingClientRect();
+  const root = document.documentElement;
+  root.style.setProperty('--vx', r ? `${r.left + r.width / 2}px` : '50%');
+  root.style.setProperty('--vy', r ? `${r.top + r.height / 2}px` : '50%');
+  root.classList.add('vt-theme');
+  const vt = document.startViewTransition(apply);
+  vt.ready.catch(() => {});
+  vt.finished.catch(() => {}).finally(() => root.classList.remove('vt-theme'));
+}
+function syncThemeUI() {
+  const p = themePref();
+  $$('#themeSeg button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.themeSet === p));
+  placeSeg($('#themeSeg'));
+  const dark = document.documentElement.dataset.theme === 'dark';
+  $('[data-theme-cycle] use')?.setAttribute('href', dark ? '#i-sun' : '#i-moon');
+}
+themeMQ.addEventListener('change', () => { if (themePref() === 'system') setTheme('system'); });
+
+/* =====================================================================
+   Events
+   ===================================================================== */
+document.addEventListener('click', (e) => {
+  const t = e.target;
+  // Warnings
+  if (t.closest('[data-ask-fine]')) { S.confirming = S.route.id || selectedWarning().id; refreshWarnings({ list: false }); $('[data-cancel]')?.focus(); return; }
+  if (t.closest('[data-cancel]')) { S.confirming = null; refreshWarnings({ list: false }); $('[data-ask-fine]')?.focus(); return; }
+  if (t.closest('[data-dismiss]')) { S.failed = null; refreshWarnings({ list: false }); return; }
+  if (t.closest('[data-retry]')) { save(S.failed.action); return; }
+  const act = t.closest('[data-act]'); if (act) { save(act.dataset.act); return; }
+  const undo = t.closest('[data-undo]'); if (undo) { save(`undo-${undo.dataset.undo}`); return; }
+  // Devices
+  const dt = t.closest('[data-dev-toggle]'); if (dt) { toggleDevice(dt.dataset.devToggle); return; }
+  if (t.closest('[data-add-device]')) { addDeviceDialog(); return; }
+  const rm = t.closest('[data-remove-dev]');
+  if (rm) {
+    const d = devices.find((x) => x.id === rm.dataset.removeDev);
+    confirmDialog({ title: `Stop protecting ${d.name}?`, body: 'CyberTron will stop watching this device straight away and it will disappear from your list. To protect it again later, you’ll need to add it as a new device.', confirm: 'Stop protecting',
+      onConfirm: () => {
+        if (S.offline) { toast('We couldn’t save that. Check your internet connection, then try again.', { tone: 'danger' }); return; }
+        const idx = devices.indexOf(d), li = $(`[data-dev="${d.id}"]`);
+        li.classList.add('leaving');
+        setTimeout(() => { devices.splice(idx, 1); S.devOpen = null; history.replaceState(null, '', '#/devices'); S.route.id = null; render(); }, 400);
+        toast(`${d.name} is no longer protected.`, { undo: () => { devices.splice(idx, 0, d); render(); } });
+      } });
+    return;
+  }
+  if (t.closest('[data-copy]')) {
+    const b = t.closest('[data-copy]');
+    navigator.clipboard?.writeText($('#cmdText').textContent).catch(() => {});
+    b.classList.add('done'); b.setAttribute('aria-label', 'Copied');
+    say('Copied');
+    setTimeout(() => { b.classList.remove('done'); b.setAttribute('aria-label', 'Copy command'); }, 1800);
+    return;
+  }
+  if (t.closest('[data-close]')) { dlg.close(); return; }
+  // Activity
+  const f = t.closest('[data-filter]');
+  if (f) { S.actFilter = f.dataset.filter; S.actOpen = null; $$('#actSeg button').forEach((b) => b.setAttribute('aria-pressed', b === f)); placeSeg($('#actSeg')); fillActivity(true); return; }
+  const row = t.closest('tr.r');
+  if (row) { const i = +row.dataset.row; S.actOpen = S.actOpen === i ? null : i; fillActivity(false); $(`tr.r[data-row="${i}"]`)?.focus(); return; }
+  // Rules
+  const rt = t.closest('[data-rule-toggle]');
+  if (rt) {
+    const r = rules.find((x) => x.id === rt.dataset.ruleToggle);
+    if (S.offline) { toast('We couldn’t save that. Check your internet connection, then try again.', { tone: 'danger' }); return; }
+    r.on = !r.on; rt.setAttribute('aria-checked', r.on); rt.closest('.rule').toggleAttribute('data-off', !r.on);
+    say(r.on ? 'Rule turned on' : 'Rule turned off');
+    return;
+  }
+  const rd = t.closest('[data-rule-del]');
+  if (rd) {
+    const r = rules.find((x) => x.id === rd.dataset.ruleDel);
+    confirmDialog({ title: 'Delete this rule?', body: `“${ruleSentence(r)}” will no longer apply. You can always add it again later.`, confirm: 'Delete rule',
+      onConfirm: () => {
+        if (S.offline) { toast('We couldn’t delete that rule. Check your internet connection, then try again.', { tone: 'danger' }); return; }
+        const idx = rules.indexOf(r);
+        $(`[data-rule="${r.id}"]`)?.classList.add('leaving');
+        setTimeout(() => { rules.splice(idx, 1); render(); }, 400);
+        toast('Rule deleted.', { undo: () => { rules.splice(idx, 0, r); render(); } });
+      } });
+    return;
+  }
+  if (t.closest('[data-add-rule]')) { addRuleDialog(); return; }
+  // Shell
+  const ts = t.closest('[data-theme-set]'); if (ts) { setTheme(ts.dataset.themeSet, ts); return; }
+  const tc = t.closest('[data-theme-cycle]'); if (tc) { setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark', tc); return; }
+  const po = t.closest('[data-preview-only]'); if (po) { $('#acctMenu').hidePopover(); toast(`${po.dataset.previewOnly} isn’t available in this design preview.`, { tone: 'info' }); return; }
+  const sim = t.closest('[data-sim]');
+  if (sim) {
+    S.offline = !S.offline; sim.setAttribute('aria-checked', S.offline);
+    $('#offline').hidden = !S.offline;
+    if (!S.offline && S.failed) { S.failed = null; if (S.route.page === 'warnings') refreshWarnings({ list: false }); }
+  }
+});
+document.addEventListener('input', (e) => { if (e.target.id === 'actQ') { S.actQuery = e.target.value; S.actOpen = null; fillActivity(false); } });
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr.r')) { e.preventDefault(); e.target.click(); }
+  if (e.key === 'Escape' && S.route.page === 'warnings' && S.route.id && phone() && !dlg.open) location.hash = '#/warnings';
+});
+
+/* Position the account menu next to whichever button opened it. */
+$('#acctMenu').addEventListener('toggle', (e) => {
+  if (e.newState !== 'open') return;
+  const m = $('#acctMenu'), btn = phone() ? $('#acctBtnM') : $('#acctBtn'), r = btn.getBoundingClientRect();
+  if (phone()) { m.style.top = `${r.bottom + 8}px`; m.style.left = 'auto'; m.style.right = '12px'; m.style.bottom = 'auto'; }
+  else { m.style.left = `${r.left}px`; m.style.bottom = `${innerHeight - r.top + 8}px`; m.style.top = 'auto'; m.style.right = 'auto'; }
+  requestAnimationFrame(syncThemeUI);
+});
+
+window.addEventListener('hashchange', onRoute);
+let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { placePills(); placeSeg($('#actSeg')); if (S.route.page === 'warnings') render(); }, 120); });
+
+/* First load: a short skeleton, then the page. */
+(function boot() {
+  if (!location.hash) history.replaceState(null, '', '#/home');
+  S.route = parseHash();
+  renderNav();
+  $('#view').innerHTML = `<div class="ph"><div><div class="sk" style="width:220px;height:30px"></div><div class="sk" style="width:300px;height:16px;margin-top:12px"></div></div></div>
+    <div class="sk" style="height:118px;border-radius:16px"></div><div class="sk" style="height:96px;margin-top:20px;border-radius:12px"></div>
+    <div class="grid-2"><div class="sk" style="height:300px;border-radius:12px"></div><div class="sk" style="height:300px;border-radius:12px"></div></div>`;
+  const go = () => { transition(() => render({ entering: true })); if (S.route.page === 'activity') fillActivity(true); };
+  setTimeout(go, reduced() ? 0 : 450);
+  syncThemeUI();
+})();
+
+/* Activity rows are filled after the page renders. */
+const _render = render;
+render = function (opts) { _render(opts); if (S.route.page === 'activity') fillActivity(opts?.entering !== false); };
+</script>
+</body>
+</html>

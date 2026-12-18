@@ -104,7 +104,6 @@ export const api = {
     request('POST', '/auth/login', totp ? { email, password, totp } : { email, password }).then(() => null),
   me: () => request('GET', '/auth/me'),
   registration: () => request('GET', '/auth/registration'),
-  createInvite: () => request('POST', '/auth/invites'),
   deleteAccount: (password) => request('DELETE', '/auth/me', { password }),
   stats: () => request('GET', '/stats'),
   // Device-supplied strings are cleaned before any view sees them (CT2-02).
@@ -147,7 +146,8 @@ export const api = {
   removeMember: (id) => request('DELETE', `/household/members/${encodeURIComponent(id)}`),
   usage: () => request('GET', '/usage'),
   plans: () => request('GET', '/plans'),
-  notifications: () => request('GET', '/notifications'),
+  // Older consoles have no notification settings yet (404): the page says so instead of erroring.
+  notifications: () => request('GET', '/notifications').catch((e) => (e.status === 404 ? { unavailable: true } : Promise.reject(e))),
   setNotifications: (body) => request('PUT', '/notifications', body),
   webhook: () => request('GET', '/notifications/webhook'),
   setWebhook: (url) => request('PUT', '/notifications/webhook', { url }),

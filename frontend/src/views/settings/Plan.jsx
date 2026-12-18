@@ -21,13 +21,11 @@ function Meter({ label, used, max }) {
   );
 }
 
-const asList = (d) => (Array.isArray(d) ? d : Object.entries(d || {}).map(([id, v]) => ({ id, ...v })));
-
 export default function Plan() {
   const usage = usePoll(api.usage);
   const plans = usePoll(api.plans);
   const u = usage.data;
-  const list = asList(plans.data);
+  const list = plans.data || []; // GET /plans: [{plan, devices, history_days, members, webhooks, price}]
 
   return (
     <>
@@ -59,20 +57,20 @@ export default function Plan() {
             <table>
               <thead>
                 <tr>
-                  <th scope="col">{P.current}</th>
+                  <th scope="col">{P.plan}</th>
                   <th scope="col">{P.devices}</th>
                   <th scope="col">{P.members}</th>
                   <th scope="col">{P.history}</th>
-                  <th scope="col">{P.webhooks}</th>
+                  <th scope="col" title={P.webhooks}>{P.webhooksShort}</th>
                 </tr>
               </thead>
               <tbody>
                 {list.map((p) => (
-                  <tr key={p.id}>
+                  <tr key={p.plan}>
                     <th scope="row" className="plan-cell">
-                      {P.names[p.id] || p.id}
-                      <span className="muted small"> {P.price[p.id]}</span>
-                      {u?.plan === p.id && <span className="chip"> {P.thisPlan}</span>}
+                      {P.names[p.plan] || p.plan}
+                      <span className="muted small"> {p.price}</span>
+                      {u?.plan === p.plan && <span className="chip"> {P.thisPlan}</span>}
                     </th>
                     <td>{p.devices}</td>
                     <td>{p.members}</td>

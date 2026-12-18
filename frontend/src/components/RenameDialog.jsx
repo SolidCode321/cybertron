@@ -45,7 +45,7 @@ export default function RenameDialog({ agent, onSaved, onClose }) {
       <form id="rename-form" className="stack" onSubmit={submit}>
         <label className="field">
           <span className="field-label">{R.renameLabel}</span>
-          <input type="text" maxLength={80} required data-autofocus value={name} onChange={(e) => setName(e.target.value)} />
+          <input type="text" maxLength={80} required data-autofocus value={name} onFocus={(e) => e.target.select()} onChange={(e) => setName(e.target.value)} />
         </label>
         <ErrorMessage message={error} />
       </form>

@@ -57,7 +57,6 @@ export default function Warnings() {
 
   return (
     <section className="page">
-      {!canWrite && <ReadOnlyNote />}
       <PageHeader title={W.title} lead={W.lead}>
         <div className="segmented" role="group" aria-label={W.filterLabel}>
           <button type="button" aria-pressed={tab === 'new'} onClick={() => setTab('new')}>
@@ -69,6 +68,7 @@ export default function Warnings() {
           </button>
         </div>
       </PageHeader>
+      {!canWrite && <ReadOnlyNote />}
 
       <ErrorMessage message={actionError || (alerts.error && !alerts.data ? alerts.error : '')} onRetry={alerts.error ? alerts.reload : undefined} />
 

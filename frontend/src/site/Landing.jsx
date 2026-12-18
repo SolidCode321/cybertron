@@ -17,8 +17,8 @@ function Preview() {
           <p className="small muted">{s.statusText}</p>
         </div>
       </div>
-      <div className="card preview-alert">
-        <h3>{s.headline}</h3>
+      <div className="preview-alert">
+        <p className="preview-headline">{s.headline}</p>
         <p className="alert-meta">
           <SeverityTag severity="medium" />
           <span className="dot-sep" aria-hidden="true" />
@@ -47,7 +47,6 @@ export default function Landing() {
     <>
       <section className="site-wrap lp-hero">
         <div className="hero-text">
-          <p className="eyebrow">{H.eyebrow}</p>
           <h1>{H.h1}</h1>
           <p className="lp-lead">{H.lead}</p>
           <div className="hero-cta">

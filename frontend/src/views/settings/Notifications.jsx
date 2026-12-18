@@ -106,7 +106,7 @@ function Webhook() {
       {removing && (
         <ConfirmDialog
           title={N.webhookRemove}
-          body={N.webhookTitle}
+          body={N.webhookRemoveBody}
           confirmLabel={N.webhookRemove}
           danger
           onConfirm={async () => {
@@ -131,6 +131,17 @@ export default function Notifications() {
   const save = async (patch) => {
     if (await run(() => api.setNotifications({ ...p, ...patch }))) prefs.reload();
   };
+
+  if (p?.unavailable) {
+    return (
+      <section className="card settings-card stack" aria-labelledby="mail-h">
+        <h2 id="mail-h">{N.emailTitle}</h2>
+        <div className="callout">
+          <p>{N.unavailable}</p>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <>

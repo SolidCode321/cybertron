@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import qrcode from 'qrcode-generator';
 import { api, logoutAll } from '../../api.js';
 import { useData } from '../../data.jsx';
 import CopyButton from '../../components/CopyButton.jsx';
@@ -8,6 +9,22 @@ import { download, useAction } from './useAction.js';
 import { copy } from '../../copy.js';
 
 const S = copy.settings.security;
+
+// QR code of the otpauth:// link, drawn as one SVG path (black on white in both themes so phones can scan it).
+function Qr({ text }) {
+  const qr = qrcode(0, 'M');
+  qr.addData(text);
+  qr.make();
+  const n = qr.getModuleCount();
+  let d = '';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) d += `M${c} ${r}h1v1h-1z`;
+  return (
+    <svg className="qr" viewBox={`-3 -3 ${n + 6} ${n + 6}`} role="img" aria-label={S.twoQrLabel} shapeRendering="crispEdges">
+      <rect x="-3" y="-3" width={n + 6} height={n + 6} fill="#fff" />
+      <path d={d} fill="#000" />
+    </svg>
+  );
+}
 
 function ChangePassword() {
   const [cur, setCur] = useState('');
@@ -110,6 +127,7 @@ function TwoFactor() {
           }}
         >
           <p>{S.twoStep1}</p>
+          {/^otpauth:\/\//.test(setup.otpauth_url) && <Qr text={setup.otpauth_url} />}
           <div className="field">
             <span className="field-label">{S.twoSecret}</span>
             <pre id="totp-secret" className="codebox mono" tabIndex={0}>

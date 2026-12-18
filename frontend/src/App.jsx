@@ -65,7 +65,8 @@ export default function App() {
     );
   }
   const Page = PAGES[page];
-  if (page === 'join' || page === 'verify-email') return <Page authed={authed} onLoggedIn={() => setAuthed(true)} />;
+  // Links from emails work whether or not this browser is signed in.
+  if (page === 'join' || page === 'verify-email' || page === 'reset-password') return <Page authed={authed} onLoggedIn={() => setAuthed(true)} />;
   if (!authed && page) return <Page />;
   // Signed-in visitors on '#/' go to Home; the other public pages stay reachable.
   if (siteRoute !== null && (!authed || siteRoute !== '')) return <Site route={siteRoute} authed={authed} />;

@@ -30,7 +30,6 @@ export const site = {
 
   home: {
     title: 'CyberTron — a calm warning when something looks wrong at home',
-    eyebrow: 'Home network protection',
     h1: 'Know if something is wrong on your home network.',
     lead: 'CyberTron watches how the computers at home talk to the internet. If something looks off, it tells you in plain words and gives you one next step.',
     note: 'It watches and warns. It never changes your traffic.',

@@ -23,6 +23,14 @@ class Settings(BaseSettings):
     agent_dist_dir: str = "/srv/agent-dist"
     model_dir: str = "/srv/models"
 
+    # Outgoing email (docs/CONTRACT.md "Email"). smtp_host empty = log instead of send.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = "CyberTron <no-reply@cybertron.local>"
+    smtp_starttls: bool = True
+
     # Invites (contract: single-use, 7-day TTL)
     invite_ttl_days: int = 7
 

@@ -205,6 +205,13 @@ const PATHS = {
       <path d="M20 20.5V16h-4.5" />
     </>
   ),
+  pencil: (
+    <>
+      <path d="M15.5 5.5 18.5 8.5 8 19H5v-3L15.5 5.5Z" />
+      <path d="m13.5 7.5 3 3" />
+    </>
+  ),
+  download: <path d="M12 4v11m0 0 4-4m-4 4-4-4M5 19.5h14" />,
   question: (
     <>
       <circle cx="12" cy="12" r="9" />

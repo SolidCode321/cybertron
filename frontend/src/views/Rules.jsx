@@ -6,7 +6,7 @@ import Switch from '../components/Switch.jsx';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import Modal from '../components/Modal.jsx';
 import { Chip } from '../components/Chips.jsx';
-import { Empty, ErrorMessage, PageHeader, Skeleton } from '../components/Status.jsx';
+import { Empty, ErrorMessage, PageHeader, Skeleton, ReadOnlyNote } from '../components/Status.jsx';
 import Icon from '../icons.jsx';
 import { copy } from '../copy.js';
 import { formatTime, portName, relativeTime } from '../format.js';
@@ -53,7 +53,7 @@ const KINDS = {
 // ---------------------------------------------------------------- page
 export default function Rules() {
   const { data, error, loading, reload } = usePoll(api.rules, 30000);
-  const { directory } = useData();
+  const { directory, canWrite } = useData();
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState(null);
   const [pending, setPending] = useState(null);
@@ -80,11 +80,14 @@ export default function Rules() {
   return (
     <section className="page">
       <PageHeader title={R.title} lead={R.lead}>
-        <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
-          <Icon name="plus" />
-          {R.add}
-        </button>
+        {canWrite && (
+          <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
+            <Icon name="plus" />
+            {R.add}
+          </button>
+        )}
       </PageHeader>
+      {!canWrite && <ReadOnlyNote />}
       <ErrorMessage message={actionError || (error && !data ? error : '')} onRetry={error ? reload : undefined} />
 
       {loading && !data ? (
@@ -93,10 +96,12 @@ export default function Rules() {
         <Empty
           icon="rules"
           action={
-            <button type="button" className="btn btn-secondary" onClick={() => setAdding(true)}>
-              <Icon name="plus" />
-              {R.add}
-            </button>
+            canWrite && (
+              <button type="button" className="btn btn-secondary" onClick={() => setAdding(true)}>
+                <Icon name="plus" />
+                {R.add}
+              </button>
+            )
           }
         >
           {R.empty}
@@ -123,10 +128,12 @@ export default function Rules() {
                   </p>
                 </div>
                 <div className="rule-actions">
-                  <Switch checked={r.enabled} disabled={pending === r.id} label={R.enabledLabel(s.full)} onChange={(v) => toggle(r, v)} />
-                  <button type="button" className="icon-btn" aria-label={`${R.remove}: ${s.full}`} onClick={() => setRemoving(r)}>
-                    <Icon name="trash" />
-                  </button>
+                  <Switch checked={r.enabled} disabled={pending === r.id || !canWrite} label={R.enabledLabel(s.full)} onChange={(v) => toggle(r, v)} />
+                  {canWrite && (
+                    <button type="button" className="icon-btn" aria-label={`${R.remove}: ${s.full}`} onClick={() => setRemoving(r)}>
+                      <Icon name="trash" />
+                    </button>
+                  )}
                 </div>
               </li>
             );

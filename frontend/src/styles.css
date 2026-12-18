@@ -2362,3 +2362,126 @@ html.vt-theme::view-transition-new(root) { animation: reveal 560ms var(--ease) b
 ::view-transition-group(sidebar), ::view-transition-group(topbar), ::view-transition-group(tabbar) { animation: none; z-index: 10; }
 ::view-transition-old(sidebar), ::view-transition-old(topbar), ::view-transition-old(tabbar) { display: none; }
 ::view-transition-new(sidebar), ::view-transition-new(topbar), ::view-transition-new(tabbar) { animation: none; }
+
+/* ================================================================== Phase 2: settings, banner, onboarding, admin */
+.settings-tabs {
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--border);
+}
+.settings-tabs::-webkit-scrollbar { display: none; }
+.settings-tabs ul {
+  display: flex;
+  gap: var(--s-1);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.settings-tabs a {
+  display: block;
+  padding: var(--s-3) var(--s-3);
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.settings-tabs a:hover { color: var(--text); }
+.settings-tabs a[aria-current='page'] { color: var(--text); border-bottom-color: var(--text); }
+.settings-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-5);
+  max-width: 720px;
+  animation: fade-up var(--t) var(--ease);
+}
+.settings-card { padding: var(--s-6); gap: var(--s-4); }
+.settings-card h2 { font-size: var(--fs-xl); }
+.settings-card h3 { font-size: var(--fs-md); }
+@media (max-width: 640px) { .settings-card { padding: var(--s-4); } }
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+}
+.people {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.people li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-4);
+  padding: var(--s-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+.people li:last-child { border-bottom: 0; }
+.people-actions { display: flex; align-items: center; gap: var(--s-2); }
+.people select, .plan-select {
+  min-height: 36px;
+  padding: 0 var(--s-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+}
+.meter-row { display: flex; flex-direction: column; gap: var(--s-2); }
+.meter-head { display: flex; justify-content: space-between; gap: var(--s-3); }
+.meter { height: 8px; border-radius: var(--r-pill); background: var(--surface-3); overflow: hidden; }
+.meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ok-solid);
+  transition: width var(--t) var(--ease);
+}
+.meter.is-full > span { background: var(--warn-solid); }
+.plan-name { font-size: var(--fs-xl); }
+.plan-cell { white-space: nowrap; text-transform: none; letter-spacing: 0; font-size: var(--fs-sm); color: var(--text); background: transparent; position: static; }
+.admin-search { max-width: 360px; }
+.device-card-head .device-rename { margin-left: auto; align-self: flex-start; }
+
+.verify-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  margin-bottom: var(--s-5);
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--warn-soft);
+  border-radius: var(--r-md);
+  background: var(--warn-tint);
+  font-size: var(--fs-sm);
+}
+.verify-banner > .icon { color: var(--warn); flex: none; }
+.verify-banner p { flex: 1; }
+@media (max-width: 640px) { .verify-banner { flex-wrap: wrap; } }
+
+.onboarding { padding: var(--s-5); display: flex; flex-direction: column; gap: var(--s-4); }
+.onb-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3); }
+.onb-steps li { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
+.onb-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-strong);
+  color: var(--on-brand);
+}
+.is-done .onb-mark { background: var(--ok-solid); border-color: var(--ok-solid); }
+.is-done .onb-text > .strong { color: var(--text-2); text-decoration: line-through; }
+.onb-text { flex: 1; min-width: 180px; display: flex; flex-direction: column; }
+@media (prefers-reduced-motion: reduce) {
+  .settings-body, .meter > span { animation: none; transition: none; }
+}

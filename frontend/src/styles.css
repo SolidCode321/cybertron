@@ -2350,3 +2350,15 @@ html.vt-theme::view-transition-new(root) { animation: reveal 560ms var(--ease) b
 
 /* Low-priority and neutral items use calm blue, not the ink colour. */
 .tone-info, .tone-brand, .tone-neutral { --tone-solid: var(--brand-text); }
+
+/* Page changes: keep the bars still. Without their own transition layer, the page layer
+   (which runs under the fixed tab bar on phones) is drawn on top of them and they flicker. */
+.sidebar { view-transition-name: sidebar; }
+@media (max-width: 820px) {
+  .sidebar { view-transition-name: none; }
+  .topbar { view-transition-name: topbar; }
+  .nav-mobile { view-transition-name: tabbar; }
+}
+::view-transition-group(sidebar), ::view-transition-group(topbar), ::view-transition-group(tabbar) { animation: none; z-index: 10; }
+::view-transition-old(sidebar), ::view-transition-old(topbar), ::view-transition-old(tabbar) { display: none; }
+::view-transition-new(sidebar), ::view-transition-new(topbar), ::view-transition-new(tabbar) { animation: none; }

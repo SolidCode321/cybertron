@@ -5,14 +5,16 @@ import secrets
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
+import redis
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi import status as http
 from sqlalchemy.orm import Session
 
 from app.api.deps import Tenant, get_current_user, get_tenant, require_writer
-from app.core import audit, plans, webhooks
+from app.core import audit, plans, ratelimit, webhooks
 from app.core.config import get_settings
 from app.core.db import get_db
+from app.ingest.stream import get_redis
 from app.models import NotificationPrefs, User, Webhook
 from app.schemas import NotificationPrefsIO, WebhookCreated, WebhookIn, WebhookOut
 
@@ -104,13 +106,23 @@ def delete_webhook(
 
 
 @router.post("/notifications/webhook/test")
-def test_webhook(tenant: Tenant = Depends(require_writer), db: Session = Depends(get_db)) -> dict:
+def test_webhook(
+    tenant: Tenant = Depends(require_writer),
+    db: Session = Depends(get_db),
+    rds: redis.Redis = Depends(get_redis),
+) -> dict:
     _plan_allows(tenant)
     hook = db.get(Webhook, tenant.owner_id)
     if hook is None:
         raise HTTPException(http.HTTP_404_NOT_FOUND, "no_webhook")
+    ratelimit.hit(rds, "webhook-test", str(tenant.owner_id), 5, 60)
+    url, secret = hook.url, hook.secret
+    db.commit()  # don't hold a pooled DB connection while waiting on someone else's server
     payload = {"event": "webhook.test", "url": f"{get_settings().public_base}/#/warnings"}
-    ok, hook.last_status = webhooks.post(hook.url, hook.secret, payload)
-    hook.last_sent_at = datetime.now(UTC)
+    ok, status_ = webhooks.post(url, secret, payload)
+    hook = db.get(Webhook, tenant.owner_id)
+    if hook is None:
+        return {"ok": ok, "status": status_}
+    hook.last_status, hook.last_sent_at = status_, datetime.now(UTC)
     db.commit()
-    return {"ok": ok, "status": hook.last_status}
+    return {"ok": ok, "status": status_}

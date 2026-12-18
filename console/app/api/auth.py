@@ -135,6 +135,8 @@ def claim_invite(
         Invite.used_at.is_(None),
         Invite.expires_at > now,
         Invite.user_id != user_id,
+        # An inviter who has since joined another household no longer owns one to join.
+        Invite.user_id.not_in(select(HouseholdMember.user_id)),
     )
     if household_only:
         stmt = stmt.where(Invite.role.is_not(None))
@@ -357,7 +359,8 @@ def login(
     # toward the per-email ceiling.
     ratelimit.reset(rds, "login-fail", pair, window)
     admins = {e.strip().lower() for e in settings.admin_emails.split(",") if e.strip()}
-    if user.email in admins:
+    # Only a verified address: with open sign-up anyone could register an ADMIN_EMAILS address.
+    if user.email in admins and user.email_verified_at is not None:
         user.is_admin = True
     audit.record(db, household_of(db, user.id)[0], user.id, "login", None, request)
     db.commit()
@@ -667,6 +670,9 @@ def totp_enable(
 ):
     if user.totp_enabled:
         raise HTTPException(status.HTTP_409_CONFLICT, "totp_already_enabled")
+    # Else someone squatting an unverified sign-up could lock the real owner out after a reset.
+    if user.email_verified_at is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "email_not_verified")
     if not user.totp_secret:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "totp_setup_required")
     if not second_factor_ok(db, user, body.code):

@@ -137,8 +137,21 @@ def test_profile_display_name(client):
     }  # fmt: skip
 
 
-def test_totp_lifecycle(client):
+def _verify(db, email):
+    db.execute(update(User).where(User.email == email).values(email_verified_at=datetime.now(UTC)))
+    db.commit()
+
+
+def test_totp_needs_verified_email(client):
+    headers = register_and_login(client, "u@example.com")
+    client.post(f"{API}/auth/2fa/setup", headers=headers)
+    r = client.post(f"{API}/auth/2fa/enable", json={"code": "000000"}, headers=headers)
+    assert r.status_code == 403 and r.json()["detail"] == "email_not_verified"
+
+
+def test_totp_lifecycle(client, db):
     headers = register_and_login(client, "t@example.com")
+    _verify(db, "t@example.com")
     secret = client.post(f"{API}/auth/2fa/setup", headers=headers).json()["secret"]
     step = int(time.time() // 30)
     r = client.post(f"{API}/auth/2fa/enable", json={"code": "000000"}, headers=headers)
@@ -173,9 +186,10 @@ def test_totp_lifecycle(client):
     assert login(client, "t@example.com").status_code == 200
 
 
-def test_totp_failures_count_as_failed_logins(client, settings, monkeypatch):
+def test_totp_failures_count_as_failed_logins(client, db, settings, monkeypatch):
     monkeypatch.setattr(settings, "rate_limit_login_failures", 2)
     headers = register_and_login(client, "f@example.com")
+    _verify(db, "f@example.com")
     secret = client.post(f"{API}/auth/2fa/setup", headers=headers).json()["secret"]
     client.post(
         f"{API}/auth/2fa/enable",
@@ -204,8 +218,11 @@ def test_disabled_account(client, db, user_headers, agent_creds):
 @pytest.mark.parametrize("listed", [True, False])
 def test_admin_emails_applied_at_login(client, db, settings, monkeypatch, listed):
     monkeypatch.setattr(settings, "admin_emails", " Boss@example.com , other@x" if listed else "")
-    headers = register_and_login(client, "boss@example.com")
-    assert me(client, headers)["is_admin"] is listed
+    register_and_login(client, "boss@example.com")
+    # Unverified: someone may have signed up with the operator's address first.
+    assert me(client, bearer(login(client, "boss@example.com")))["is_admin"] is False
+    _verify(db, "boss@example.com")
+    assert me(client, bearer(login(client, "boss@example.com")))["is_admin"] is listed
 
 
 def test_unverified_account_works_normally(client, user_headers):

@@ -203,3 +203,18 @@ def test_owner_deletion_returns_members_home(client, db, home):
     assert me["role"] == "owner"
     assert client.get(f"{API}/agents", headers=home["bob"]).json() == []
     assert db.scalar(select(Flow)) is None and db.scalar(select(Alert)) is None
+
+
+def test_invite_dies_when_inviter_joins_elsewhere(client, db, home, outbox):
+    # carol invites dave, then carol joins alice's household: dave's code must not nest him
+    # under someone who is now a member elsewhere.
+    set_plan(db, "carol@example.com", "home")
+    assert invite(client, home["carol"], "dave@example.com").status_code == 201
+    dave_code = mailed_secret(outbox, "dave@example.com", "code")
+    assert invite(client, home["alice"], "carol@example.com").status_code == 201
+    assert (
+        join(client, home["carol"], mailed_secret(outbox, "carol@example.com", "code")).status_code
+        == 200
+    )
+    dave = register_and_login(client, "dave@example.com")
+    assert join(client, dave, dave_code).status_code == 400

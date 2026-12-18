@@ -150,16 +150,18 @@ def alert_recipients(db: Session, owner_id: uuid.UUID) -> list[str]:
 
 
 # ---------------------------------------------------------------- alert notifier
-def _webhook(db: Session, alert: Alert, agent: Agent | None) -> None:
+def _webhook(db: Session, alert: Alert, agent: Agent | None, failed: set) -> None:
     hook = db.get(Webhook, alert.user_id)
     owner = db.get(User, alert.user_id)
     if hook is None or not hook.enabled or owner is None or owner.disabled_at is not None:
         return
-    if not plans.limits(owner.plan)["webhooks"]:
+    if not plans.limits(owner.plan)["webhooks"] or owner.id in failed:
         return
     _ok, hook.last_status = webhooks.post(hook.url, hook.secret, webhook_payload(alert, agent))
     hook.last_sent_at = datetime.now(UTC)
     db.commit()
+    if hook.last_status == "error":
+        failed.add(owner.id)  # one dead endpoint must not delay other households' alerts
 
 
 def _email_household(db: Session, owner_id: uuid.UUID, ids: list[str]) -> int:
@@ -196,7 +198,7 @@ def _email_household(db: Session, owner_id: uuid.UUID, ids: list[str]) -> int:
 
 def run_notifier(sessions: sessionmaker[Session], rds: redis.Redis) -> int:
     """One notifier pass. Returns the number of alert emails handed to the mailer."""
-    sent = 0
+    sent, failed = 0, set()
     with sessions() as db:
         for _ in range(MAX_BATCH):
             aid = rds.lpop(QUEUE)
@@ -209,7 +211,7 @@ def run_notifier(sessions: sessionmaker[Session], rds: redis.Redis) -> int:
                 owner = str(alert.user_id)
                 rds.rpush(f"notify:pending:{owner}", aid)
                 rds.sadd(OWNERS, owner)
-                _webhook(db, alert, db.get(Agent, alert.agent_id))
+                _webhook(db, alert, db.get(Agent, alert.agent_id), failed)
             except Exception:
                 db.rollback()
                 log.exception("notifying alert %s failed", aid)

@@ -7,6 +7,7 @@ so DNS rebinding cannot swap the address between check and connect. 5 s timeout,
 (``http.client`` never follows them).
 """
 
+import contextlib
 import hashlib
 import hmac
 import http.client
@@ -14,6 +15,7 @@ import ipaddress
 import json
 import socket
 import ssl
+import threading
 from urllib.parse import urlsplit
 
 TIMEOUT_S = 5.0
@@ -80,6 +82,12 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
 
+def _kill(conn: http.client.HTTPConnection) -> None:
+    if conn.sock is not None:
+        with contextlib.suppress(OSError):
+            conn.sock.shutdown(socket.SHUT_RDWR)
+
+
 def post(url: str, secret: str, payload: dict) -> tuple[bool, str]:
     """POST the signed JSON ``payload``. Never raises: → (ok, status) where status is the
     HTTP status code as text, or ``refused`` / ``error``."""
@@ -89,6 +97,9 @@ def post(url: str, secret: str, payload: dict) -> tuple[bool, str]:
         return False, "refused"
     body = json.dumps(payload, separators=(",", ":")).encode()
     conn = _PinnedHTTPS(host, port, ip)
+    # TIMEOUT_S bounds each socket read only; a server trickling bytes could hold us for hours.
+    deadline = threading.Timer(2 * TIMEOUT_S, _kill, (conn,))
+    deadline.start()
     try:
         conn.request(
             "POST",
@@ -105,4 +116,5 @@ def post(url: str, secret: str, payload: dict) -> tuple[bool, str]:
     except (OSError, http.client.HTTPException):
         return False, "error"
     finally:
+        deadline.cancel()
         conn.close()

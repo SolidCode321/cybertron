@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Icon from '../icons.jsx';
 import Logo from './Logo.jsx';
 import { copy } from '../copy.js';
 import { logout, logoutAll } from '../api.js';
+import { setPref, useThemePref } from '../theme.js';
 import InviteDialog from './InviteDialog.jsx';
 import DeleteAccountDialog from './DeleteAccountDialog.jsx';
 
@@ -11,24 +12,63 @@ export const NAV = [
   { key: 'devices', label: copy.nav.devices, icon: 'laptop' },
   { key: 'warnings', label: copy.nav.warnings, icon: 'bell' },
   { key: 'activity', label: copy.nav.activity, icon: 'activity' },
-  { key: 'rules', label: copy.nav.rules, icon: 'rules' },
+  { key: 'rules', label: copy.nav.rules, short: 'Rules', icon: 'rules' },
 ];
 
-function NavLinks({ view, newCount, className }) {
+const THEMES = [
+  { key: 'system', label: 'Match my device', icon: 'monitor' },
+  { key: 'light', label: 'Light', icon: 'sun' },
+  { key: 'dark', label: 'Dark', icon: 'moon' },
+];
+
+/** Moves a highlight pill to the current link, so it glides between pages. */
+function usePill(listRef, view, axis) {
+  const [style, setStyle] = useState(null);
+  useLayoutEffect(() => {
+    const place = () => {
+      const list = listRef.current;
+      const a = list?.querySelector('[aria-current="page"]');
+      if (!a) return setStyle(null);
+      // Measure against the list itself (links sit in positioned <li>s, so offsetLeft is 0).
+      const r = a.getBoundingClientRect();
+      const l = list.getBoundingClientRect();
+      setStyle(
+        axis === 'y'
+          ? { transform: `translateY(${r.top - l.top}px)`, height: r.height }
+          : { transform: `translateX(${r.left - l.left}px)`, width: r.width },
+      );
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [listRef, view, axis]);
+  return style;
+}
+
+function NavLinks({ view, newCount, className, mobile }) {
+  const ref = useRef(null);
+  const pill = usePill(ref, view, mobile ? 'x' : 'y');
   return (
-    <ul className={className}>
+    <ul className={className} ref={ref}>
+      {pill && <li className="nav-pill" style={pill} aria-hidden="true" />}
       {NAV.map((n) => (
         <li key={n.key}>
           <a href={`#/${n.key}`} className="nav-link" aria-current={n.key === view ? 'page' : undefined}>
             <span className="nav-icon">
               <Icon name={n.icon} />
-              {n.key === 'warnings' && newCount > 0 && (
-                <span className="nav-badge" aria-label={copy.nav.newWarnings(newCount)}>
+              {mobile && n.key === 'warnings' && newCount > 0 && (
+                <span className="nav-badge" aria-hidden="true">
                   {newCount > 99 ? '99+' : newCount}
                 </span>
               )}
             </span>
-            <span className="nav-label">{n.label}</span>
+            <span className="nav-label">{mobile ? n.short || n.label : n.label}</span>
+            {!mobile && n.key === 'warnings' && newCount > 0 && (
+              <span className="nav-count" aria-label={copy.nav.newWarnings(newCount)}>
+                {newCount > 99 ? '99+' : newCount}
+              </span>
+            )}
+            {mobile && n.key === 'warnings' && newCount > 0 && <span className="sr-only">{copy.nav.newWarnings(newCount)}</span>}
           </a>
         </li>
       ))}
@@ -36,7 +76,30 @@ function NavLinks({ view, newCount, className }) {
   );
 }
 
-function AccountMenu({ email }) {
+function ThemeSwitch() {
+  const pref = useThemePref();
+  return (
+    <div className="theme-row">
+      <span>Theme</span>
+      <div className="segmented segmented-icons" role="group" aria-label="Theme">
+        {THEMES.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            aria-pressed={pref === t.key}
+            aria-label={t.label}
+            title={t.label}
+            onClick={(e) => setPref(t.key, e.currentTarget)}
+          >
+            <Icon name={t.icon} size={16} />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function AccountMenu({ email, compact }) {
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState(null); // 'invite' | 'delete' | null
   const wrap = useRef(null);
@@ -66,25 +129,33 @@ function AccountMenu({ email }) {
   const initial = (email || '?').charAt(0).toUpperCase();
 
   return (
-    <div className="account" ref={wrap}>
+    <div className={`account ${compact ? 'account-compact' : 'account-side'}`} ref={wrap}>
       <button
         ref={button}
         type="button"
         className="account-btn"
         aria-haspopup="true"
         aria-expanded={open}
-        aria-controls="account-menu"
+        aria-controls={compact ? 'account-menu-m' : 'account-menu'}
         aria-label={copy.nav.account}
         onClick={() => setOpen((o) => !o)}
       >
         <span className="avatar" aria-hidden="true">
           {initial}
         </span>
-        <Icon name="chevron-down" size={16} className="account-chevron" />
+        {!compact && (
+          <>
+            <span className="account-who-inline">
+              <b>{copy.nav.account}</b>
+              <span className="untrusted">{email || '—'}</span>
+            </span>
+            <Icon name="chevrons-up-down" size={16} className="account-chevron" />
+          </>
+        )}
       </button>
       {open && (
         <div
-          id="account-menu"
+          id={compact ? 'account-menu-m' : 'account-menu'}
           className="account-menu"
           onBlur={(e) => {
             if (!wrap.current?.contains(e.relatedTarget)) setOpen(false);
@@ -92,8 +163,10 @@ function AccountMenu({ email }) {
         >
           <div className="account-who">
             <span className="small muted">{copy.nav.signedInAs}</span>
-            <span className="account-email">{email || '—'}</span>
+            <span className="account-email untrusted">{email || '—'}</span>
           </div>
+          <ThemeSwitch />
+          <div className="menu-sep" role="separator" />
           <button
             ref={first}
             type="button"
@@ -137,20 +210,25 @@ function AccountMenu({ email }) {
 export default function Nav({ view, email, newCount }) {
   return (
     <>
+      <aside className="sidebar" aria-label={copy.brand}>
+        <a href="#/home" className="brand" aria-label={`${copy.brand} — ${copy.nav.home}`}>
+          <Logo size={26} />
+          <span className="brand-name">{copy.brand}</span>
+        </a>
+        <nav aria-label={copy.nav.label} className="nav-desktop">
+          <NavLinks view={view} newCount={newCount} className="nav-list" />
+        </nav>
+        <AccountMenu email={email} />
+      </aside>
       <header className="topbar">
-        <div className="topbar-inner">
-          <a href="#/home" className="brand" aria-label={`${copy.brand} — ${copy.nav.home}`}>
-            <Logo size={32} />
-            <span className="brand-name">{copy.brand}</span>
-          </a>
-          <nav aria-label={copy.nav.label} className="nav-desktop">
-            <NavLinks view={view} newCount={newCount} className="nav-list" />
-          </nav>
-          <AccountMenu email={email} />
-        </div>
+        <a href="#/home" className="brand" aria-label={`${copy.brand} — ${copy.nav.home}`}>
+          <Logo size={26} />
+          <span className="brand-name">{copy.brand}</span>
+        </a>
+        <AccountMenu email={email} compact />
       </header>
       <nav aria-label={copy.nav.label} className="nav-mobile">
-        <NavLinks view={view} newCount={newCount} className="nav-list-mobile" />
+        <NavLinks view={view} newCount={newCount} className="nav-list-mobile" mobile />
       </nav>
     </>
   );

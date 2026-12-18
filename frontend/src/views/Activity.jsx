@@ -67,7 +67,8 @@ export default function Activity() {
           {flows.map((f) => {
             const src = directory.resolve(f.src_ip, f.agent_id);
             const dst = directory.resolve(f.dst_ip, f.agent_id);
-            const from = cap(remoteLabel(f, src));
+            const fromRaw = remoteLabel(f, src);
+            const from = fromRaw.includes(' ') ? cap(fromRaw) : fromRaw; // phrases start upper-case; host names stay as-is
             const to = remoteLabel(f, dst);
             const service = serviceName(f);
             const size = humanBytes(f.bytes);

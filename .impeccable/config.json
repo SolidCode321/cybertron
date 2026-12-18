@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "geist",
+        "createdAt": "2026-12-18T13:47:37.629Z",
+        "reason": "User explicitly asked for Vercel-dashboard minimalism; Geist is the pinned face"
+      }
+    ]
+  }
+}

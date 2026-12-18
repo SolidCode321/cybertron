@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { api, LOGOUT_EVENT } from './api.js';
 import { DataProvider, useData } from './data.jsx';
 import Nav from './components/Nav.jsx';
@@ -57,14 +58,28 @@ function Shell() {
   const [view, setView] = useState(viewFromHash);
   const [user, setUser] = useState(null);
   const main = useRef(null);
+  const viewRef = useRef(view);
+  viewRef.current = view;
   const { alerts } = useData();
   const newCount = (alerts.data || []).filter((a) => a.status === 'open').length;
 
   useEffect(() => {
     const onHash = () => {
-      setView(viewFromHash());
-      window.scrollTo(0, 0);
-      main.current?.focus({ preventScroll: true }); // announce page change to screen readers
+      const next = viewFromHash();
+      const go = () => {
+        flushSync(() => setView(next));
+        window.scrollTo(0, 0);
+        main.current?.focus({ preventScroll: true }); // announce page change to screen readers
+      };
+      // Pages cross-fade and rise in on a spring (View Transitions), unless motion is reduced.
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!document.startViewTransition || reduced || next === viewRef.current) {
+        go();
+        return;
+      }
+      const vt = document.startViewTransition(go);
+      vt.ready.catch(() => {});
+      vt.finished.catch(() => {});
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);

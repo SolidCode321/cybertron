@@ -2487,3 +2487,18 @@ html.vt-theme::view-transition-new(root) { animation: reveal 560ms var(--ease) b
 
 /* 2FA setup QR: fixed size, white quiet zone is part of the SVG. */
 .qr { width: 184px; height: 184px; border-radius: var(--r-md); border: 1px solid var(--border); }
+
+/* "or" between the sign-in form and "Continue with Google" */
+.auth-or {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.auth-or::before,
+.auth-or::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--border);
+}

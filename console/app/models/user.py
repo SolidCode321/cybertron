@@ -38,6 +38,8 @@ class User(Base):
     plan: Mapped[str] = mapped_column(
         String(16), nullable=False, default="free", server_default="free"
     )
+    # Google account id ("sub") once linked by Sign in with Google (docs/CONTRACT.md).
+    google_sub: Mapped[str | None] = mapped_column(String(255), unique=True, index=True)
 
 
 class EnrollmentToken(Base):

@@ -737,6 +737,46 @@ but no new ones can be added.
   Components are `ok`/`down`. Cached 10 s per process.
 - `deploy/gen-env.sh` writes `SMTP_HOST=` for prod (log-only until configured); dev keeps Mailpit.
 
+## Google sign-in
+OpenID Connect, authorization code + PKCE (S256). Off unless `GOOGLE_CLIENT_ID` (and
+`GOOGLE_CLIENT_SECRET`) are set; how-to in `deploy/.env.example`. Code: `console/app/api/google.py`.
+- `users.google_sub` (unique, nullable; migration `0011_google_sso`). `GET /auth/me` adds `google_linked`.
+- `GET /auth/providers` (no auth) → `{"google": bool}`.
+- `GET /auth/google/start?next=` → 302 to Google (`scope=openid email profile`, `prompt=select_account`,
+  `redirect_uri={PUBLIC_URL}/api/v1/auth/google/callback`). 20/min per client IP. `state`, `nonce`,
+  `code_verifier` and `next` are kept in Redis `gsso:state:<state>` (10 min, single use via `GETDEL`);
+  the state is also bound to the browser by cookie `__Host-ct_oauth` (`ct_oauth` on plain http):
+  HttpOnly, `SameSite=Lax` (the callback is a top-level cross-site navigation), `Path=/`, 10 min.
+  `next` is kept only if it matches `^#/(?!/)[A-Za-z0-9-._~/?=&%]{0,500}$` (a hash route of this app),
+  else ignored (→ `#/home`).
+- `GET /auth/google/callback?code&state` → cookie must equal `state` and the Redis entry must exist;
+  code exchanged at `https://oauth2.googleapis.com/token` (stdlib `urllib`, 10 s, client secret +
+  verifier). id_token claims checked: `iss` ∈ {`https://accounts.google.com`, `accounts.google.com`},
+  `aud` = client id, `exp` in the future, `nonce`, `email_verified` true. The signature is not
+  checked: the token comes straight from Google's token endpoint over verified TLS (OIDC Core 3.1.3.7).
+  User = by `google_sub`, else by email (normalised like `EmailAddr`) and linked (sets
+  `email_verified_at`), else created (verified, random unknown password, plan free) if registration
+  is open (same rule as `POST /auth/register`). Success = the password-login path (`complete_login`:
+  `ADMIN_EMAILS` if verified, audit `login` with `meta {"method":"google"}`, session cookie) and
+  302 to `{PUBLIC_URL}/` + next. Failures → 302 `{PUBLIC_URL}/#/login?error=` `google_failed` |
+  `registration_closed` | `account_disabled`; provider errors are never shown. The state cookie is
+  cleared on every callback.
+- 2FA on: no session; Redis `gsso:pending:<id>` `{user, next}` (5 min) and 302 to
+  `#/login?sso=totp&pending=<id>`. `POST /auth/google/totp {pending, totp}` → `{access_token,
+  token_type, next}` + session cookie; same limits as `POST /auth/login` (10/min per IP, failed codes
+  counted per (email, IP) and per email, audited `login_failed`); code or recovery code; wrong →
+  401 `totp_invalid`; unknown/expired/used pending → 400 `invalid_token`; disabled → 403.
+- Additions/deviations from the brief:
+  - Linking to an account whose email was **not yet verified** also replaces its password with a
+    random one and bumps `token_version`: whoever signed up with that address never proved the inbox
+    (pre-account-takeover). A verified account keeps its password.
+  - An email whose account is already linked to a *different* Google `sub` → `google_failed` (no relink).
+  - The pending id survives a wrong code (rate limits apply) and is spent only by a successful step,
+    so a typo does not restart the Google round trip.
+  - `next` also refuses `#//…`. The dashboard drops `error`/`pending` from the address bar once read.
+  - The session cookie stays `SameSite=Strict`: it is set on the callback's redirect, so the first
+    page load after Google may not carry it, but the dashboard's same-origin `fetch` calls do.
+
 ## Status
 - `GET /status` (no auth) → `{status:'ok'|'degraded'|'down', components:{api, database, queue, worker,
   detection_model}, model_version, checked_at}`. Worker writes `SET worker:heartbeat <ts> EX 120` each loop.

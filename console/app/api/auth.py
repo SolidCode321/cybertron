@@ -248,6 +248,7 @@ def _me_out(db: Session, user: User) -> MeOut:
         display_name=user.display_name,
         email_verified=user.email_verified_at is not None,
         totp_enabled=user.totp_enabled,
+        google_linked=user.google_sub is not None,
         is_admin=user.is_admin,
         plan=plan or "free",
         role=role,
@@ -358,15 +359,22 @@ def login(
     # Only this (email, IP) pair is cleared: a success must not wipe an attacker's tally
     # toward the per-email ceiling.
     ratelimit.reset(rds, "login-fail", pair, window)
-    admins = {e.strip().lower() for e in settings.admin_emails.split(",") if e.strip()}
+    return TokenOut(access_token=complete_login(db, user, request, response))
+
+
+def complete_login(
+    db: Session, user: User, request: Request, response: Response, **meta: object
+) -> str:
+    """The last step of every sign-in (password or Google): admin grant, audit, cookie."""
+    admins = {e.strip().lower() for e in get_settings().admin_emails.split(",") if e.strip()}
     # Only a verified address: with open sign-up anyone could register an ADMIN_EMAILS address.
     if user.email in admins and user.email_verified_at is not None:
         user.is_admin = True
-    audit.record(db, household_of(db, user.id)[0], user.id, "login", None, request)
+    audit.record(db, household_of(db, user.id)[0], user.id, "login", None, request, **meta)
     db.commit()
     token = create_access_token(user.id, user.token_version)
     _set_session_cookie(response, token)
-    return TokenOut(access_token=token)
+    return token
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)

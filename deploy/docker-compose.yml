@@ -17,6 +17,8 @@ x-console-env: &console-env
   PUBLIC_URL: ${PUBLIC_URL:-http://localhost}
   ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
   ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
   # Email: default = the local Mailpit fake inbox (http://localhost:8025). Prod: set real SMTP_*
   # in deploy/.env, or SMTP_HOST= (empty) to only log emails.
   SMTP_HOST: ${SMTP_HOST-mailpit}

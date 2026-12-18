@@ -193,6 +193,7 @@ class MeOut(UserOut):
     display_name: str | None
     email_verified: bool
     totp_enabled: bool
+    google_linked: bool
     is_admin: bool
     plan: str
     role: Literal["owner", "admin", "viewer"]
@@ -350,6 +351,15 @@ class AdminHouseholdPatch(BaseModel):
 class TokenOut(BaseModel):
     access_token: str
     token_type: Literal["bearer"] = "bearer"  # noqa: S105
+
+
+class GoogleTotpRequest(BaseModel):
+    pending: NoNulStr = Field(min_length=1, max_length=128)
+    totp: NoNulStr = Field(min_length=1, max_length=32)  # code or recovery code
+
+
+class GoogleTotpOut(TokenOut):
+    next: str  # hash route to open, e.g. "#/home"
 
 
 # ---------------------------------------------------------------- agents

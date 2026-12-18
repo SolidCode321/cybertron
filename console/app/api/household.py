@@ -16,6 +16,7 @@ from app.api.agents import agent_out
 from app.api.alerts import visible
 from app.api.auth import claim_invite, join_household
 from app.api.deps import Tenant, get_current_user, get_tenant, household_of, require_writer
+from app.api.notifications import prefs_of
 from app.api.rules import rule_out
 from app.core import audit, mailer, plans, ratelimit
 from app.core.config import get_settings
@@ -342,6 +343,7 @@ def export_account(
             "plan": user.plan,
         },
         "membership": None if role == "owner" else {"owner_id": str(owner_id), "role": role},
+        "notification_prefs": prefs_of(db, user.id).model_dump(),
     }
     if role == "owner":
         cutoff = plans.history_cutoff(user.plan)

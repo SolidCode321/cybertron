@@ -719,3 +719,24 @@ class HealthOut(BaseModel):
     status: str
     db: bool
     redis: bool
+
+
+class NotificationPrefsIO(BaseModel):
+    email_alerts: bool = True
+    digest: Literal["off", "daily", "weekly"] = "weekly"
+
+
+class WebhookIn(BaseModel):
+    url: str = Field(min_length=9, max_length=2048)
+
+
+class WebhookCreated(BaseModel):
+    url: str
+    secret: str
+
+
+class WebhookOut(BaseModel):
+    url: str | None
+    enabled: bool
+    last_status: str | None
+    last_sent_at: UTCDateTime | None

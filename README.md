@@ -45,6 +45,10 @@ Open <http://localhost>, register, and click **Add device**. (Port 80 busy? Set 
 `PUBLIC_URL=http://localhost:8080` in `deploy/.env`, then open <http://localhost:8080>.) Other useful targets:
 `make ps`, `make logs`, `make seed`, `make e2e`, `make down` (`make help` lists everything).
 
+Email (verification, warning alerts, summaries): in dev every email lands in the local Mailpit inbox
+(<http://localhost:8025>). `gen-env.sh` writes `SMTP_HOST=` (empty) for prod, so emails are only logged
+until you set your provider's `SMTP_*` values in `deploy/.env` (see `deploy/.env.example`).
+
 To see data without a real device, run a synthetic agent from the repo:
 
 ```bash

@@ -121,6 +121,7 @@ export const copy = {
   home: {
     title: 'Home',
     safeTitle: 'Your home network looks safe',
+    quietTitle: 'Waiting to hear from your devices',
     attentionTitle: (n) => (n === 1 ? '1 thing needs your attention' : `${n} things need your attention`),
     dangerTitle: 'Possible attack\u00a0— please review',
     noDevicesTitle: 'Let’s protect your first device',
@@ -554,6 +555,7 @@ export const copy = {
     no_webhook: 'Save an address first, then send a test message.',
     totp_already_enabled: 'Two-step sign-in is already on.',
     totp_setup_required: 'Start the setup again, then type the new code.',
+    email_not_verified: 'Confirm your email address first, then turn on two-step sign-in. We sent you a link when you signed up.',
     invite_required: 'You need an invite to create an account here.',
     'Email already registered': 'There’s already an account with that email address.',
     already_member: 'You’re already part of a household. Leave it first, then try again.',

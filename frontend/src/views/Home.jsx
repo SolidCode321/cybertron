@@ -26,6 +26,8 @@ function homeStatus(agents, alerts) {
       : H.subtitle(active.length, relativeTime(lastSeen));
   if (open.some((a) => isUrgent(a))) return { tone: 'danger', icon: 'shield-alert', title: H.dangerTitle, lead, active, open };
   if (open.length > 0) return { tone: 'warn', icon: 'shield-alert', title: H.attentionTitle(open.length), lead, active, open };
+  // Never "looks safe" when nothing is reporting: silence is not evidence of safety.
+  if (!lastSeen || offline === active.length) return { tone: 'neutral', icon: 'shield', title: H.quietTitle, lead, active, open };
   return { tone: 'ok', icon: 'shield-check', title: H.safeTitle, lead, active, open };
 }
 

@@ -1,8 +1,7 @@
 """SaaS accounts: households, emailed tokens, 2FA, plans, admin, audit log
 
-Existing users are marked verified (``email_verified_at = created_at``) and get the free
-plan. ``invites`` gains ``email`` + ``role`` (household invites; NULL role = registration
-invite).
+Existing users are marked verified and grandfathered onto the family plan. ``invites`` gains
+``email`` + ``role`` (household invites; NULL role = registration invite).
 
 Revision ID: 0009_saas_accounts
 Revises: 0008_baseline_v2
@@ -38,7 +37,9 @@ def upgrade() -> None:
     )
     op.add_column("users", sa.Column("disabled_at", TS, nullable=True))
     op.add_column("users", sa.Column("plan", sa.String(16), nullable=False, server_default="free"))
-    op.execute("UPDATE users SET email_verified_at = created_at")
+    # Accounts from before plans are grandfathered onto the top plan, so the upgrade never cuts
+    # their history to the free plan's 7 days (retention would delete it on the next run).
+    op.execute("UPDATE users SET email_verified_at = created_at, plan = 'family'")
 
     op.add_column("invites", sa.Column("email", sa.String(320), nullable=True))
     op.add_column("invites", sa.Column("role", sa.String(16), nullable=True))

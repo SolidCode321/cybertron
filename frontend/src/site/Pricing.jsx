@@ -14,7 +14,7 @@ function normalise(data) {
     const limits = p.limits || p;
     return {
       ...f,
-      price: num(p.price ?? p.price_eur, f.price),
+      price: num(String(p.price ?? '').replace(/[^\d.]/g, '') || undefined, f.price), // API sends '€4 / month'
       devices: num(limits.devices, f.devices),
       history_days: num(limits.history_days, f.history_days),
       members: num(limits.members ?? limits.extra_members, f.members),

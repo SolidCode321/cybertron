@@ -20,9 +20,17 @@ export default function StatusPage() {
 
   const load = useCallback(async (signal) => {
     try {
-      const r = await fetch('/api/v1/status', { signal, headers: { Accept: 'application/json' } });
-      if (!r.ok) throw new Error('bad');
-      const d = await r.json();
+      const opts = { signal, headers: { Accept: 'application/json' } };
+      const r = await fetch('/api/v1/status', opts);
+      let d;
+      if (r.status === 404) {
+        // Consoles without GET /status: fall back to /health ({status, db, redis}; 503 when degraded).
+        const h = await (await fetch('/api/v1/health', opts)).json();
+        d = { status: h.status, components: { api: true, database: h.db, queue: h.redis } };
+      } else {
+        if (!r.ok) throw new Error('bad');
+        d = await r.json();
+      }
       setData(d);
       setState(['ok', 'degraded', 'down'].includes(d.status) ? d.status : 'unreachable');
       setChecked(new Date(d.checked_at || Date.now()));

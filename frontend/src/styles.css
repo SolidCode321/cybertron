@@ -1192,14 +1192,9 @@ h2.device-name {
   padding: var(--s-5);
   overflow: hidden;
 }
-.alert-item.is-new::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 4px;
-  background: var(--tone-solid, var(--warn-solid));
+/* New warnings: the whole card takes the severity hue (a full border, never a side stripe). */
+.alert-item.is-new {
+  border-color: color-mix(in srgb, var(--tone-solid, var(--warn-solid)) 55%, var(--border));
 }
 .alert-item.sev-danger {
   --tone-solid: var(--danger-solid);
@@ -1466,7 +1461,8 @@ th.num {
 tbody tr:hover {
   background: var(--surface-2);
 }
-tbody tr:last-child td {
+tbody tr:last-child td,
+tbody tr:last-child th {
   border-bottom: 0;
 }
 
@@ -1886,6 +1882,9 @@ tbody tr:last-child td {
 .auth-mark {
   display: flex;
   justify-content: center;
+  width: fit-content;
+  margin-inline: auto;
+  border-radius: 14px;
 }
 .auth-title {
   text-align: center;
@@ -2485,3 +2484,6 @@ html.vt-theme::view-transition-new(root) { animation: reveal 560ms var(--ease) b
 @media (prefers-reduced-motion: reduce) {
   .settings-body, .meter > span { animation: none; transition: none; }
 }
+
+/* 2FA setup QR: fixed size, white quiet zone is part of the SVG. */
+.qr { width: 184px; height: 184px; border-radius: var(--r-md); border: 1px solid var(--border); }

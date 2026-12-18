@@ -26,7 +26,12 @@ export default function Settings() {
         <ul>
           {Object.keys(TABS).map((k) => (
             <li key={k}>
-              <a href={`#/settings/${k}`} aria-current={k === tab ? 'page' : undefined}>
+              <a
+                href={`#/settings/${k}`}
+                aria-current={k === tab ? 'page' : undefined}
+                // phones: the tab row scrolls sideways, so keep the current tab in view
+                ref={k === tab ? (el) => el?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) : undefined}
+              >
                 {S.tabs[k]}
               </a>
             </li>

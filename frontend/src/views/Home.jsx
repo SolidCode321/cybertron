@@ -18,7 +18,12 @@ function homeStatus(agents, alerts) {
   if (active.length === 0) return { tone: 'neutral', icon: 'shield', title: H.noDevicesTitle, lead: H.noDevicesLead, active };
   const open = alerts.filter((a) => a.status === 'open');
   const lastSeen = active.reduce((m, a) => (a.last_seen_at && (!m || a.last_seen_at > m) ? a.last_seen_at : m), null);
-  const lead = lastSeen ? H.subtitle(active.length, relativeTime(lastSeen)) : H.subtitleNever(active.length);
+  const offline = active.filter((a) => a.last_seen_at && !a.online).length;
+  const lead = !lastSeen
+    ? H.subtitleNever(active.length)
+    : offline
+      ? H.subtitleOffline(offline, active.length, relativeTime(lastSeen))
+      : H.subtitle(active.length, relativeTime(lastSeen));
   if (open.some((a) => isUrgent(a))) return { tone: 'danger', icon: 'shield-alert', title: H.dangerTitle, lead, active, open };
   if (open.length > 0) return { tone: 'warn', icon: 'shield-alert', title: H.attentionTitle(open.length), lead, active, open };
   return { tone: 'ok', icon: 'shield-check', title: H.safeTitle, lead, active, open };

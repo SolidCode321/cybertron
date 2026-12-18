@@ -4,7 +4,6 @@ import Logo from './Logo.jsx';
 import { copy } from '../copy.js';
 import { logout, logoutAll } from '../api.js';
 import { setPref, useThemePref } from '../theme.js';
-import InviteDialog from './InviteDialog.jsx';
 import DeleteAccountDialog from './DeleteAccountDialog.jsx';
 
 export const NAV = [
@@ -85,7 +84,7 @@ function ThemeSwitch() {
   return (
     <div className="theme-row">
       <span>Theme</span>
-      <div className="segmented segmented-icons" role="group" aria-label="Theme">
+      <div className="segmented segmented-icons" role="group" aria-label={copy.nav.theme}>
         {THEMES.map((t) => (
           <button
             key={t.key}
@@ -105,7 +104,7 @@ function ThemeSwitch() {
 
 function AccountMenu({ email, compact, isAdmin, canWrite }) {
   const [open, setOpen] = useState(false);
-  const [dialog, setDialog] = useState(null); // 'invite' | 'delete' | null
+  const [dialog, setDialog] = useState(null); // 'delete' | null
   const wrap = useRef(null);
   const button = useRef(null);
   const first = useRef(null);
@@ -186,18 +185,10 @@ function AccountMenu({ email, compact, isAdmin, canWrite }) {
             </>
           )}
           {canWrite && (
-            <button
-              ref={compact ? undefined : first}
-              type="button"
-              className="menu-item"
-              onClick={() => {
-                setOpen(false);
-                setDialog('invite');
-              }}
-            >
+            <a ref={compact ? undefined : first} href="#/settings/household" className="menu-item" onClick={() => setOpen(false)}>
               <Icon name="user" />
               {copy.nav.invite}
-            </button>
+            </a>
           )}
           <button type="button" className="menu-item" onClick={logout}>
             <Icon name="log-out" />
@@ -221,7 +212,6 @@ function AccountMenu({ email, compact, isAdmin, canWrite }) {
           </button>
         </div>
       )}
-      {dialog === 'invite' && <InviteDialog onClose={() => setDialog(null)} />}
       {dialog === 'delete' && <DeleteAccountDialog onClose={() => setDialog(null)} />}
     </div>
   );

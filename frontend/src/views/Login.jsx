@@ -48,7 +48,8 @@ function inviteFromHash() {
 
 export default function Login({ onLoggedIn, joinCode }) {
   const [initialInvite] = useState(inviteFromHash);
-  const [mode, setMode] = useState(initialInvite !== null ? 'register' : 'login');
+  // Invite links (registration or household) usually reach someone new: start on sign-up.
+  const [mode, setMode] = useState(initialInvite !== null || joinCode ? 'register' : 'login');
   const [needTotp, setNeedTotp] = useState(false);
   const [totp, setTotp] = useState('');
   const [recovery, setRecovery] = useState(false);
@@ -84,10 +85,9 @@ export default function Login({ onLoggedIn, joinCode }) {
     try {
       if (isRegister) await api.register(email.trim(), password, joinCode || (needsInvite ? invite.trim() : undefined));
       await api.login(email.trim(), password, needTotp ? totp.trim() : undefined); // sets the HttpOnly session cookie
-      // Signing in from an invite link stays on #/join so the join button can show; everything else goes Home.
-      if ((isRegister || !joinCode) && !/^#\/?(home)?$/.test(window.location.hash)) window.location.hash = '#/home';
+      // Stay put until "Continue": changing the hash now would re-route #/join and lose this screen.
       if (isRegister) setRegistered(true);
-      else onLoggedIn();
+      else enter();
     } catch (err) {
       if (err.detail === 'totp_required') {
         setNeedTotp(true);
@@ -101,10 +101,16 @@ export default function Login({ onLoggedIn, joinCode }) {
     }
   }
 
+  // Signing in from an invite link stays on #/join so the join button can show; everything else goes Home.
+  function enter() {
+    if ((registered || !joinCode) && !/^#\/?(home)?$/.test(window.location.hash)) window.location.hash = '#/home';
+    onLoggedIn();
+  }
+
   if (registered) {
     return (
       <AuthShell title={A2.inboxTitle} lead={A2.inboxLead(email.trim())}>
-        <button type="button" className="btn btn-primary btn-block btn-lg" onClick={onLoggedIn} data-autofocus>
+        <button type="button" className="btn btn-primary btn-block btn-lg" onClick={enter} data-autofocus>
           {copy.more.continue}
         </button>
       </AuthShell>
@@ -115,11 +121,11 @@ export default function Login({ onLoggedIn, joinCode }) {
     <main className="auth">
       <div className="auth-glow" aria-hidden="true" />
       <form className="auth-card" onSubmit={submit} noValidate>
-        <div className="auth-mark">
+        <a href="#/" className="auth-mark" aria-label={copy.nav.homeLabel}>
           <Logo size={52} />
-        </div>
-        <h1 className="auth-title">{isRegister ? A.registerTitle : A.signInTitle}</h1>
-        <p className="auth-lead">{copy.tagline}</p>
+        </a>
+        <h1 className="auth-title">{needTotp ? A2.totpTitle : joinCode ? A2.joinTitle : isRegister ? A.registerTitle : A.signInTitle}</h1>
+        <p className="auth-lead">{needTotp ? A2.totpLead : joinCode ? A2.joinNote : copy.tagline}</p>
         {needsInvite && (
           <div className="callout">
             <Icon name="info" />
@@ -129,11 +135,8 @@ export default function Login({ onLoggedIn, joinCode }) {
           </div>
         )}
 
-        {joinCode && !needTotp && <p className="auth-lead">{A2.joinNote}</p>}
         {needTotp ? (
           <>
-            <h2 className="auth-title">{A2.totpTitle}</h2>
-            <p className="auth-lead">{A2.totpLead}</p>
             <label className="field">
               <span className="field-label">{recovery ? A2.recoveryLabel : A2.totpLabel}</span>
               <input

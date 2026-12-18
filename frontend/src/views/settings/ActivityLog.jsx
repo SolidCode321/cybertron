@@ -49,6 +49,7 @@ export default function ActivityLog() {
                   <span>
                     {L.actions[e.action] || e.action}
                     {e.target && <span className="muted untrusted"> · {e.target}</span>}
+                    <span className="muted small untrusted"> · {L.by(e.actor_email || L.someone)}</span>
                   </span>
                   <time className="muted small nowrap" dateTime={e.created_at} title={formatTime(e.created_at)}>
                     {relativeTime(e.created_at)}

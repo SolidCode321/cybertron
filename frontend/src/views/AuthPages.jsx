@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api } from '../api.js';
+import { api, logout } from '../api.js';
 import AuthShell from '../components/AuthShell.jsx';
 import { ErrorMessage } from '../components/Status.jsx';
 import Login from './Login.jsx';
@@ -149,6 +149,10 @@ export function JoinHousehold({ authed, onLoggedIn }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState('');
+  const [email, setEmail] = useState('');
+  useEffect(() => {
+    if (authed) api.me().then((m) => setEmail(m?.email || ''), () => {});
+  }, [authed]);
 
   if (!code) {
     return (
@@ -189,6 +193,14 @@ export function JoinHousehold({ authed, onLoggedIn }) {
       <button type="button" className="btn btn-primary btn-block btn-lg" onClick={join} disabled={busy}>
         {busy ? copy.common.pleaseWait : A2.joinButton}
       </button>
+      {email && (
+        <p className="auth-lead small">
+          <span className="untrusted">{A2.joinNotYou(email)}</span>{' '}
+          <button type="button" className="btn btn-link" onClick={logout}>
+            {A2.signOut}
+          </button>
+        </p>
+      )}
     </AuthShell>
   );
 }

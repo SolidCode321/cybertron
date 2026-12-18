@@ -202,9 +202,16 @@ function TwoFactor() {
 }
 
 export default function Security() {
+  const { me } = useData();
   return (
     <>
       <ChangePassword />
+      {me.data?.google_linked && (
+        <section className="card settings-card stack">
+          <h2>{S.googleTitle}</h2>
+          <p className="tone-ok">{S.googleOn}</p>
+        </section>
+      )}
       <section className="card settings-card stack" aria-labelledby="twofa-h">
         <h2 id="twofa-h">{S.twoTitle}</h2>
         <TwoFactor />

@@ -38,7 +38,7 @@ export async function logoutAll() {
 }
 
 // A 401 from these means "wrong password" / "no account", not "session expired".
-const NO_AUTO_LOGOUT = new Set(['/auth/login', '/auth/register', '/auth/me']);
+const NO_AUTO_LOGOUT = new Set(['/auth/login', '/auth/register', '/auth/me', '/auth/google/totp']);
 
 function plainMessage(status) {
   const E = copy.errors;
@@ -104,6 +104,9 @@ export const api = {
     request('POST', '/auth/login', totp ? { email, password, totp } : { email, password }).then(() => null),
   me: () => request('GET', '/auth/me'),
   registration: () => request('GET', '/auth/registration'),
+  providers: () => request('GET', '/auth/providers'),
+  // Second step of a Google sign-in when two-step sign-in is on; returns {next} (a hash route).
+  googleTotp: (pending, totp) => request('POST', '/auth/google/totp', { pending, totp }),
   deleteAccount: (password) => request('DELETE', '/auth/me', { password }),
   stats: () => request('GET', '/stats'),
   // Device-supplied strings are cleaned before any view sees them (CT2-02).

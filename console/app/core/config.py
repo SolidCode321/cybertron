@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     # Operator accounts: comma list of emails made admin at login (docs/CONTRACT.md "Admin").
     admin_emails: str = ""
 
+    # Sign in with Google (OpenID Connect). Empty client id = feature off.
+    google_client_id: str = ""
+    google_client_secret: str = ""
+
     # Invites (contract: single-use, 7-day TTL)
     invite_ttl_days: int = 7
 

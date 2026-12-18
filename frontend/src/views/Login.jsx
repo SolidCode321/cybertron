@@ -39,6 +39,30 @@ function localPasswordProblem(password, email) {
   return null;
 }
 
+// #/login?error=<code> or #/login?sso=totp&pending=<id>: where the Google sign-in sends us back.
+function loginParams() {
+  const m = window.location.hash.match(/^#\/?login\?(.*)$/);
+  return new URLSearchParams(m ? m[1] : '');
+}
+
+const GOOGLE_ERRORS = {
+  google_failed: A.googleFailed,
+  registration_closed: A.registrationClosed,
+  account_disabled: copy.codes.account_disabled,
+};
+
+// The official multi-colour Google "G" (Google sign-in branding guidelines).
+function GoogleMark() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+      <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+    </svg>
+  );
+}
+
 // #/register?invite=cti_... (the link from "Invite someone") opens the sign-up form prefilled.
 function inviteFromHash() {
   const m = window.location.hash.match(/^#\/?register(?:\?(.*))?$/);
@@ -48,9 +72,12 @@ function inviteFromHash() {
 
 export default function Login({ onLoggedIn, joinCode }) {
   const [initialInvite] = useState(inviteFromHash);
+  const [sso] = useState(loginParams);
+  const [pending, setPending] = useState(sso.get('sso') === 'totp' ? sso.get('pending') : null);
+  const [google, setGoogle] = useState(false);
   // Invite links (registration or household) usually reach someone new: start on sign-up.
   const [mode, setMode] = useState(initialInvite !== null || joinCode ? 'register' : 'login');
-  const [needTotp, setNeedTotp] = useState(false);
+  const [needTotp, setNeedTotp] = useState(Boolean(pending));
   const [totp, setTotp] = useState('');
   const [recovery, setRecovery] = useState(false);
   const [registered, setRegistered] = useState(false); // show "check your inbox" before entering
@@ -60,10 +87,19 @@ export default function Login({ onLoggedIn, joinCode }) {
   // null = unknown yet; false = invite-only (show the invite code field)
   const [regOpen, setRegOpen] = useState(null);
   const [show, setShow] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(GOOGLE_ERRORS[sso.get('error')] || '');
   const [busy, setBusy] = useState(false);
   const isRegister = mode === 'register';
   const needsInvite = isRegister && regOpen === false && !joinCode; // a household code opens sign-up
+
+  useEffect(() => {
+    // Keep the one-time pending id out of the address bar and history.
+    if (sso.toString()) window.history.replaceState(null, '', '#/login');
+    api
+      .providers()
+      .then((r) => setGoogle(Boolean(r?.google)))
+      .catch(() => {});
+  }, [sso]);
 
   useEffect(() => {
     if (!isRegister || regOpen !== null) return;
@@ -82,6 +118,22 @@ export default function Login({ onLoggedIn, joinCode }) {
       return;
     }
     setBusy(true);
+    if (pending) {
+      try {
+        const r = await api.googleTotp(pending, totp.trim()); // sets the HttpOnly session cookie
+        window.location.hash = r?.next || '#/home';
+        onLoggedIn();
+      } catch (err) {
+        if (err.detail === 'invalid_token') {
+          setPending(null);
+          setNeedTotp(false);
+          setError(A.googleExpired);
+        } else setError(authError(err, false, false));
+        setTotp('');
+        setBusy(false);
+      }
+      return;
+    }
     try {
       if (isRegister) await api.register(email.trim(), password, joinCode || (needsInvite ? invite.trim() : undefined));
       await api.login(email.trim(), password, needTotp ? totp.trim() : undefined); // sets the HttpOnly session cookie
@@ -236,10 +288,22 @@ export default function Login({ onLoggedIn, joinCode }) {
         <button
           type="submit"
           className="btn btn-primary btn-block btn-lg"
-          disabled={busy || !email || !password || (needTotp && !totp.trim()) || (needsInvite && !invite.trim())}
+          disabled={busy || (!pending && (!email || !password)) || (needTotp && !totp.trim()) || (needsInvite && !invite.trim())}
         >
           {busy ? copy.common.pleaseWait : isRegister ? A.register : A.signIn}
         </button>
+        {google && !needTotp && (
+          <>
+            <p className="auth-or">{A.or}</p>
+            <a
+              className="btn btn-secondary btn-block btn-lg"
+              href={'/api/v1/auth/google/start' + (joinCode ? '?next=' + encodeURIComponent('#/join?code=' + joinCode) : '')}
+            >
+              <GoogleMark />
+              {A.google}
+            </a>
+          </>
+        )}
         {!needTotp && (
           <button
             type="button"

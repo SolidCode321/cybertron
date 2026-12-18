@@ -116,6 +116,11 @@ export const copy = {
     passwordIsEmail: 'Please don’t use your email address as your password. Choose something else.',
     passwordTooCommon: 'That password is too common and easy to guess. Please choose a different one — a few unrelated words work well.',
     privacy: 'CyberTron looks at how your devices connect, never at what you type or read.',
+    // Sign in with Google (Google's button wording).
+    google: 'Continue with Google',
+    or: 'or',
+    googleFailed: 'Signing in with Google didn’t work. Please try again, or use your email and password.',
+    googleExpired: 'That took a little too long. Please continue with Google again.',
   },
 
   home: {
@@ -683,6 +688,8 @@ export const copy = {
       recoveryCopy: 'Copy all',
       recoveryFile: 'cybertron-recovery-codes.txt',
       recoveryDone: 'I’ve saved them',
+      googleTitle: 'Google account',
+      googleOn: 'Google account connected. You can sign in with Google.',
       sessionsTitle: 'Signed-in devices',
       sessionsLead: 'Sign out of CyberTron on every phone and computer, including this one.',
       signOutAll: 'Sign out on all devices',

@@ -133,7 +133,7 @@ def test_profile_display_name(client):
     assert r.json()["display_name"] is None
     assert set(me(client, headers)) == {
         "id", "email", "display_name", "created_at", "email_verified", "totp_enabled",
-        "is_admin", "plan", "role", "household_owner_id",
+        "google_linked", "is_admin", "plan", "role", "household_owner_id",
     }  # fmt: skip
 
 

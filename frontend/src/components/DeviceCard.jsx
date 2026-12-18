@@ -111,7 +111,7 @@ export function AddDeviceTile({ onClick, label = D.add }) {
 }
 
 /** Full card for the Devices page, with details and "Stop protecting". */
-export function DeviceCard({ agent, onRemove }) {
+export function DeviceCard({ agent, onRemove, onRename }) {
   const [open, setOpen] = useState(false);
   const revoked = Boolean(agent.revoked_at);
   const ips = agent.ips || [];
@@ -132,6 +132,11 @@ export function DeviceCard({ agent, onRemove }) {
           )}
           {!revoked && <BaselineStatus agent={agent} />}
         </div>
+        {!revoked && onRename && (
+          <button type="button" className="icon-btn device-rename" aria-label={`${copy.devicesMore.rename}: ${agent.name}`} onClick={() => onRename(agent)}>
+            <Icon name="pencil" />
+          </button>
+        )}
       </div>
       <button
         type="button"

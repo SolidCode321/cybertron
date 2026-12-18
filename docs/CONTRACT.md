@@ -556,3 +556,195 @@ Lab scenarios have **dev** variants (used for tuning) and **held-out test** vari
 rates/intervals/targets/domains, only used for final scoring), plus **benign look-alikes**
 (clock sync / update checks, cloud backup upload, heavy browsing DNS). Final numbers = test variants,
 `--repeat 3`.
+
+---
+
+# Phase 2 — SaaS (households, accounts, plans, notifications, admin)
+
+All paths below are under `/api/v1`. JSON everywhere. Every new person-chosen string follows
+"Untrusted strings" above. Every new rate limit fails open like the existing ones.
+
+## Households (tenancy)
+- A **household** is identified by its **owner's user id**. Every existing tenant column
+  (`agents.user_id`, `alerts.user_id`, `flows.user_id`, `rules.user_id`, `device_baselines.user_id`,
+  `enrollment_tokens.user_id`) keeps meaning "the household owner" — no data migration.
+- Table `household_members(id uuid pk, owner_id → users CASCADE, user_id → users CASCADE UNIQUE,
+  role 'admin'|'viewer', created_at)`. A user is a member of **at most one** other household.
+- **Tenant of a request** = `owner_id` of the caller's membership, else the caller's own id.
+  Role = `owner` (own household), else the membership role. While a member, the caller's own
+  (empty) household is not shown; leaving returns them to it.
+- Dependency `get_tenant` → `Tenant(user, owner_id, role)`; `require_writer` = owner|admin.
+  **viewer is read-only**: every POST/PATCH/DELETE on agents, rules, alerts, enrollment tokens,
+  invites, notifications-webhook → 403 `{"detail":"read_only"}`. Owner-only: plan-visible
+  billing actions, removing an admin, deleting the household (= owner's account).
+- Every former `user.id` tenant filter becomes `tenant.owner_id`. Other households' ids → 404.
+- Endpoints:
+  - `GET /household` → `{owner:{id,email}, your_role, members:[{user_id,email,role,created_at}], plan}`
+  - `POST /household/invites` (writer) `{email, role:'admin'|'viewer'}` → 201 `{id, expires_at}`;
+    emails a link `{PUBLIC_URL}/#/join?code=<code>`; code `cth_`+urlsafe(16), hashed, single-use,
+    7 days. 402 `{"detail":"plan_member_limit"}` when members (excl. owner) + pending invites ≥ limit.
+  - `GET /household/invites` (writer) → pending `[{id,email,role,expires_at}]`; `DELETE /household/invites/{id}` → 204.
+  - `POST /household/join` (user) `{code}` → 200 household; 409 `already_member`; 400 `invalid_code`.
+    The code also works as `invite_code` on `POST /auth/register` (sign up + join in one step;
+    it opens registration like the old invites).
+  - `PATCH /household/members/{user_id}` (owner) `{role}`; `DELETE /household/members/{user_id}`
+    (writer; admin cannot remove another admin; anyone may remove **themself** = leave) → 204.
+- Agent ingest is unchanged (agent → owner).
+
+## Email
+`app.core.mailer.send_email(to, subject, text) -> bool` (exists). Never raises. Empty `SMTP_HOST`
+= log only and append to `mailer.OUTBOX` (tests). Compose runs **Mailpit** (UI 127.0.0.1:8025);
+`SMTP_*` env vars, see `deploy/.env.example`. Send from FastAPI `BackgroundTasks` in the API.
+Plain-text emails, calm wording, no tracking pixels, every alert email ends with a settings link.
+
+## Accounts
+- `users` gains: `email_verified_at`, `totp_secret` (nullable, encrypted-at-rest not required —
+  stored base32), `totp_enabled bool`, `is_admin bool`, `disabled_at`, `plan` ('free'|'home'|'family',
+  default 'free'), `display_name` (nullable, ≤ 80, person-chosen string rules).
+- Table `user_tokens(id, user_id → users CASCADE, purpose 'verify_email'|'reset_password'|'change_email',
+  token_hash, new_email nullable, created_at, expires_at, used_at)`. Tokens `ctv_`/`ctr_`+urlsafe(32), sha256-hashed,
+  single-use; verify 48 h, reset 1 h.
+- `POST /auth/register` additionally sends a verification email. Existing users are migrated as verified.
+- `POST /auth/verify-email {token}` → 204; `POST /auth/verify-email/resend` (user) → 202 (3/h per user).
+  Link: `{PUBLIC_URL}/#/verify-email?token=`.
+- `POST /auth/password-reset {email}` → always 202 (no enumeration; 5/h per IP and per email);
+  link `{PUBLIC_URL}/#/reset-password?token=`. `POST /auth/password-reset/confirm {token,password}` → 204,
+  password policy applies, bumps `token_version`, disables nothing else.
+- `POST /auth/password {current_password, new_password}` (user) → 204, bumps `token_version`, re-sets the
+  session cookie for the current browser.
+- `POST /auth/email {new_email, current_password}` → 202, emails a confirm link to the new address
+  (`#/verify-email?token=`, purpose change_email); 409 if taken.
+- `PATCH /auth/me {display_name}`. `GET /auth/me` → `{id,email,display_name,created_at,email_verified,
+  totp_enabled,is_admin,plan,role,household_owner_id}`.
+- **2FA (TOTP, RFC 6238, SHA1, 6 digits, 30 s, ±1 step, stdlib only)**:
+  `POST /auth/2fa/setup` → `{secret, otpauth_url}` (not enabled yet); `POST /auth/2fa/enable {code}` →
+  `{recovery_codes:[10 × 'xxxx-xxxx']}` (hashed, single-use); `POST /auth/2fa/disable {password, code}` → 204.
+  Login with 2FA on: without `totp` field → 401 `{"detail":"totp_required"}`; body field `totp`
+  accepts a code or a recovery code; wrong → 401 `totp_invalid` (counts as a failed login).
+- Disabled users (`disabled_at` set): login 403 `account_disabled`; existing sessions 401;
+  their agents' ingest → 403.
+
+## Plans (showcase — no payment provider)
+| plan | devices | history days | extra members | webhooks | price shown |
+|---|---|---|---|---|---|
+| free | 2 | 7 | 0 | no | €0 |
+| home | 5 | 90 | 2 | no | €4 / month |
+| family | 15 | 365 | 5 | yes | €9 / month |
+Single source of truth: `app/core/plans.py` `PLANS` dict. The plan is the **owner's** `users.plan`, set by
+an admin. Enforcement: creating an enrollment token when active agents ≥ devices → 402
+`plan_device_limit`; household invite → 402 `plan_member_limit`; webhook set → 402 `plan_feature`;
+flows/alerts/stats/export only return data newer than history days (retention job also deletes per
+plan, never beyond the global retention). Downgrades never delete devices; extra devices keep working
+but no new ones can be added.
+- `GET /usage` → `{plan, limits:{devices,history_days,members,webhooks}, devices, members, flows_today, flows_30d}`.
+- `GET /plans` (no auth) → the table above (for the pricing page).
+
+## Notifications
+- Table `notification_prefs(user_id pk → users CASCADE, email_alerts bool default true,
+  digest 'off'|'daily'|'weekly' default 'weekly')` — per person.
+- Table `webhooks(owner_id pk → users CASCADE, url, secret, enabled, created_at, last_status, last_sent_at)`
+  — one per household.
+- `GET/PUT /notifications` → `{email_alerts, digest}`; `GET /notifications/webhook` → `{url,enabled,last_status,last_sent_at}`
+  (secret shown once on create); `PUT /notifications/webhook {url}` (writer) → `{url, secret}`;
+  `DELETE` → 204; `POST /notifications/webhook/test` → `{ok, status}`.
+- Webhook URL: `https://` only; host must resolve **only to public addresses** at save and at send
+  time (no private/loopback/link-local/metadata IPs — SSRF); 5 s timeout, no redirects.
+  Body `{event:'alert.created', alert:{id,created_at,severity,kind,headline,device}, url}`;
+  header `X-CyberTron-Signature: sha256=<hex hmac(secret, body)>`.
+- When the worker **creates** a new alert (not an aggregated repeat) with severity `high`
+  (or `medium` for malicious verdicts — reuse the dashboard's "serious" rule), it pushes the id on
+  Redis list `notify:alerts`; a notifier loop in the worker emails every **verified** member of the
+  household with `email_alerts=true` (max 1 email per household per 10 min, the rest summarised in
+  the next one) and posts the webhook. Digest job: daily 07:00 UTC / Mondays for weekly,
+  one plain summary per opted-in verified member (skipped when there is nothing to say? No —
+  "all quiet" weeks are sent too: reassurance is the product).
+
+## Audit log
+- Table `audit_events(id, owner_id → users CASCADE (household), actor_id → users SET NULL, action,
+  target nullable, ip nullable, created_at, meta jsonb)`; helper `app.core.audit.record(db, owner_id,
+  actor_id, action, target=None, request=None, **meta)`.
+- Actions: `login`, `login_failed`, `logout_all`, `password_changed`, `password_reset`, `email_changed`,
+  `2fa_enabled`, `2fa_disabled`, `device_added`, `device_removed`, `device_renamed`, `rule_created`,
+  `rule_updated`, `rule_deleted`, `alert_updated`, `member_invited`, `member_joined`, `member_role_changed`,
+  `member_removed`, `webhook_set`, `webhook_removed`, `data_exported`, `plan_changed` (admin).
+- `GET /audit?limit=100&before=` (writer) → newest first. Kept 365 days.
+
+## Devices
+- `PATCH /agents/{id} {name}` (writer) → agent (rename).
+
+## Data & privacy (GDPR)
+- `GET /account/export` (user) → `application/json` attachment `cybertron-export.json`: profile,
+  memberships, notification prefs, and when owner: devices, rules, alerts, audit, flows within plan
+  history (cap 100 000 rows, newest). 2/hour per user.
+- `DELETE /auth/me` (exists) also removes memberships; an owner's deletion deletes the household
+  (members are returned to their own empty household).
+
+## Admin (operator)
+- `users.is_admin`; granted with `python -m app.admin promote <email>` or env `ADMIN_EMAILS`
+  (comma list, applied at login). `GET /admin/households?q=` → `[{owner_id,email,plan,devices,members,
+  flows_24h,created_at,disabled}]`; `PATCH /admin/households/{owner_id} {plan?, disabled?}` → 200.
+  Non-admin → 404 (do not reveal the route). Admin actions are audited.
+
+## Implementation notes (saas-core, additions to the spec above)
+- Storage: household invites reuse `invites` (+ nullable `email`, `role`; `role` NULL = the old
+  `cti_` registration invite, listed only by `GET /auth/invites`). Recovery codes live in
+  `users.totp_recovery` (space-separated sha256); `users.totp_last_step` makes every TOTP time
+  step usable **once** (replay protection, also for enable/disable).
+- Error codes: `invalid_token` (400) for used/expired/unknown verify/reset tokens;
+  `totp_already_enabled` (409), `totp_setup_required` / `totp_invalid` (400) on `/auth/2fa/*`;
+  `invalid_password` (403) on `/auth/password`, `/auth/email`, `/auth/2fa/disable`;
+  `owner_only` (403) for role changes by non-owners and an admin removing an admin.
+- `POST /auth/register` with an `invite_code` always claims it: wrong code → 403 `invite_required`
+  when registration is closed, 400 `invalid_code` when open (was: ignored).
+- `POST /household/join` → 409 `already_member` also for an owner who has members of their own;
+  an owner can never join their own household.
+- The device limit is also checked at `POST /agents/enroll` (402 `plan_device_limit`; the token
+  stays usable), so tokens made under the limit cannot exceed it.
+- Extra rate limits: household invites 20/h per inviter; `POST /auth/email` shares the 3/h
+  verification-mail bucket. The old address is told when the email changes.
+- Members of a disabled household get 403 `account_disabled` on household data.
+- Extra audit actions: `account_disabled`, `account_enabled` (admin). `GET /audit` items:
+  `{id,created_at,action,actor_id,actor_email,target,ip,meta}`. `GET /plans` items:
+  `{plan,devices,history_days,members,webhooks,price}`.
+- `GET /account/export` includes `notification_prefs` (`{email_alerts, digest}`) since `0010_notifications`.
+- Production sign-up is self-serve by default (`gen-env.sh` keeps `ALLOW_REGISTRATION=true`);
+  `ADMIN_EMAILS` is passed through docker compose.
+
+## Implementation notes (saas-notify, additions to the spec above)
+- "Serious" = severity `high`, or `medium` with verdict `malicious` (Python: `app.notifier.is_serious`;
+  the dashboard's `isUrgent` is the same `high` test plus open/recent). Only **new** alert rows are
+  queued; an aggregated repeat that escalates to high is not.
+- The notifier is a worker **thread** (`app.notifier.notifier_loop`, every 5 s), not a step of the
+  scoring loop, so a slow SMTP or webhook server never delays scoring. The scoring loop writes the
+  heartbeat. Queue pops are at-most-once (an id lost in a crash is not re-sent).
+- Throttle keys: `notify:pending:<owner>` (list), `notify:owners` (set), `notify:throttle:<owner>`
+  (`EX 600`). The webhook is posted per alert, not throttled.
+- Digest keys: `digest:sent:<user>:<date>` (set before sending, `EX 8d`) and `digest:pass:<date>`.
+  Weekly digests go out only on Mondays (after 07:00 UTC), so a worker down all Monday skips that
+  week. "Devices not checking in" = active devices silent for > 1 h (or never connected).
+- Headlines in emails/webhooks mirror `copy.js` kinds; names are simplified to the device name, "a
+  device on your network" (private IP) or "an outside computer". Unknown/NULL `kind` → `unknown`
+  (no reason-text fallback like `kindOf`).
+- Webhook: secret `whsec_`+urlsafe(32), regenerated on every `PUT`. `PUT` with an unsafe URL → 400
+  `invalid_webhook_url`; `POST /notifications/webhook/test` (writer, plan) → 404 `no_webhook` when none,
+  body `{event:'webhook.test', url}`. `GET /notifications/webhook` without one →
+  `{url:null, enabled:false, last_status:null, last_sent_at:null}`. `last_status` is the HTTP status
+  as text, or `refused` (URL failed the SSRF check at send time) / `error` (network/TLS).
+  The connection is pinned to the vetted IP (SNI + certificate + `Host` = hostname); NAT64
+  (`64:ff9b::/96`) and IPv4-mapped addresses are checked as their IPv4 address.
+- `GET /status` is always HTTP 200; `down` when the database or Redis is down, `degraded` when the
+  worker heartbeat is ≥ 120 s old/missing or no detection model is loaded (in the API process).
+  Components are `ok`/`down`. Cached 10 s per process.
+- `deploy/gen-env.sh` writes `SMTP_HOST=` for prod (log-only until configured); dev keeps Mailpit.
+
+## Status
+- `GET /status` (no auth) → `{status:'ok'|'degraded'|'down', components:{api, database, queue, worker,
+  detection_model}, model_version, checked_at}`. Worker writes `SET worker:heartbeat <ts> EX 120` each loop.
+  No tenant data, no counts.
+
+## Dashboard routes (hash router)
+Public (signed out): `#/` landing, `#/pricing`, `#/docs`, `#/security`, `#/terms`, `#/privacy`,
+`#/status`, `#/login`, `#/register`, `#/forgot-password`, `#/reset-password?token=`,
+`#/verify-email?token=`, `#/join?code=`. Signed in: existing pages + `#/settings/{profile|security|
+notifications|household|plan|privacy|activity-log}` and `#/admin` (admins). Signed-in visitors of `#/`
+go to Home. Wording: same voice as copy.js; site copy in `src/site-copy.js`.

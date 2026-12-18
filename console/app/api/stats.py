@@ -5,18 +5,19 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.agents import ONLINE_WINDOW
-from app.api.deps import get_current_user
+from app.api.alerts import visible
+from app.api.deps import Tenant, get_tenant
 from app.core.db import get_db
-from app.models import Agent, Alert, Flow, User
+from app.models import Agent, Alert, Flow
 from app.schemas import StatsOut
 
 router = APIRouter(prefix="/stats", tags=["stats"])
 
 
 @router.get("", response_model=StatsOut)
-def stats(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> StatsOut:
+def stats(tenant: Tenant = Depends(get_tenant), db: Session = Depends(get_db)) -> StatsOut:
     now = datetime.now(UTC)
-    active = (Agent.user_id == user.id, Agent.revoked_at.is_(None))
+    active = (Agent.user_id == tenant.owner_id, Agent.revoked_at.is_(None))
     agents = db.scalar(select(func.count()).select_from(Agent).where(*active)) or 0
     online = (
         db.scalar(
@@ -30,7 +31,7 @@ def stats(user: User = Depends(get_current_user), db: Session = Depends(get_db))
         db.scalar(
             select(func.count())
             .select_from(Flow)
-            .where(Flow.user_id == user.id, Flow.received_at >= now - timedelta(hours=24))
+            .where(Flow.user_id == tenant.owner_id, Flow.received_at >= now - timedelta(hours=24))
         )
         or 0
     )
@@ -38,7 +39,7 @@ def stats(user: User = Depends(get_current_user), db: Session = Depends(get_db))
         db.scalar(
             select(func.count())
             .select_from(Alert)
-            .where(Alert.user_id == user.id, Alert.status == "open")
+            .where(Alert.user_id == tenant.owner_id, Alert.status == "open", visible(tenant.plan))
         )
         or 0
     )

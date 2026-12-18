@@ -6,6 +6,7 @@ rules. Re-running never duplicates rows and never resets an existing password.
 
 import logging
 import os
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -32,7 +33,13 @@ def seed(session: Session, email: str, password: str) -> dict[str, int]:
     created = {"users": 0, "rules": 0}
     email = email.strip().lower()
     if session.scalar(select(User).where(User.email == email)) is None:
-        session.add(User(email=email, password_hash=hash_password(password)))
+        session.add(
+            User(
+                email=email,
+                password_hash=hash_password(password),
+                email_verified_at=datetime.now(UTC),  # demo account: no inbox to verify from
+            )
+        )
         created["users"] += 1
     for field, value, reason in GLOBAL_DENY_RULES:
         exists = session.scalar(

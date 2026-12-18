@@ -3,7 +3,11 @@
 - flows older than ``FLOW_RETENTION_DAYS`` (by ``received_at``); alerts that pointed at them
   keep working with ``flow_id = NULL``;
 - alerts older than ``ALERT_RETENTION_DAYS``;
-- used or expired enrollment tokens and invites older than ``TOKEN_RETENTION_DAYS`` (7).
+- flows and alerts of households whose plan keeps less history (app.core.plans), never
+  longer than the global limits above;
+- used or expired enrollment tokens, invites and emailed account tokens older than
+  ``TOKEN_RETENTION_DAYS`` (7);
+- audit events older than ``AUDIT_RETENTION_DAYS`` (365).
 
 Deletes are batched (at most ``batch_size`` rows per statement, one commit per batch) so a
 large backlog never holds long locks. Pure w.r.t. the session: unit-tested on SQLite.
@@ -15,11 +19,12 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import ColumnElement, delete, or_, select, update
+from sqlalchemy import ColumnElement, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.models import Alert, EnrollmentToken, Flow, Invite
+from app.core.plans import PLANS
+from app.models import Alert, AuditEvent, EnrollmentToken, Flow, Invite, User, UserToken
 
 log = logging.getLogger("cybertron.retention")
 
@@ -87,5 +92,38 @@ def run_cleanup(
             & or_(Invite.used_at.is_not(None), Invite.expires_at < now),
             batch_size,
         ),
+        "user_tokens": _delete_batched(
+            session,
+            UserToken,
+            (UserToken.created_at < token_cutoff)
+            & or_(UserToken.used_at.is_not(None), UserToken.expires_at < now),
+            batch_size,
+        ),
+        "audit_events": _delete_batched(
+            session,
+            AuditEvent,
+            AuditEvent.created_at < now - timedelta(days=s.audit_retention_days),
+            batch_size,
+        ),
     }
+    for plan, limits in PLANS.items():
+        days = limits["history_days"]
+        owners = select(User.id).where(User.plan == plan)
+        if days < s.flow_retention_days:
+            counts["flows"] += _delete_batched(
+                session,
+                Flow,
+                Flow.user_id.in_(owners) & (Flow.received_at < now - timedelta(days=days)),
+                batch_size,
+            )
+        if days < s.alert_retention_days:
+            counts["alerts"] += _delete_batched(
+                session,
+                Alert,
+                Alert.user_id.in_(owners)
+                & (
+                    func.coalesce(Alert.last_seen_at, Alert.created_at) < now - timedelta(days=days)
+                ),
+                batch_size,
+            )
     return counts

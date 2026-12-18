@@ -4,7 +4,6 @@ import Logo from './Logo.jsx';
 import { copy } from '../copy.js';
 import { logout, logoutAll } from '../api.js';
 import { setPref, useThemePref } from '../theme.js';
-import InviteDialog from './InviteDialog.jsx';
 import DeleteAccountDialog from './DeleteAccountDialog.jsx';
 
 export const NAV = [
@@ -14,6 +13,10 @@ export const NAV = [
   { key: 'activity', label: copy.nav.activity, icon: 'activity' },
   { key: 'rules', label: copy.nav.rules, short: 'Rules', icon: 'rules' },
 ];
+
+// Desktop sidebar only; on phones these live in the account menu.
+const EXTRA = [{ key: 'settings', label: copy.more.settings, icon: 'settings' }];
+const ADMIN = { key: 'admin', label: copy.more.admin, icon: 'shield' };
 
 const THEMES = [
   { key: 'system', label: 'Match my device', icon: 'monitor' },
@@ -45,13 +48,13 @@ function usePill(listRef, view, axis) {
   return style;
 }
 
-function NavLinks({ view, newCount, className, mobile }) {
+function NavLinks({ view, newCount, className, mobile, isAdmin }) {
   const ref = useRef(null);
   const pill = usePill(ref, view, mobile ? 'x' : 'y');
   return (
     <ul className={className} ref={ref}>
       {pill && <li className="nav-pill" style={pill} aria-hidden="true" />}
-      {NAV.map((n) => (
+      {(mobile ? NAV : [...NAV, ...(isAdmin ? [...EXTRA, ADMIN] : EXTRA)]).map((n) => (
         <li key={n.key}>
           <a href={`#/${n.key}`} className="nav-link" aria-current={n.key === view ? 'page' : undefined}>
             <span className="nav-icon">
@@ -81,7 +84,7 @@ function ThemeSwitch() {
   return (
     <div className="theme-row">
       <span>Theme</span>
-      <div className="segmented segmented-icons" role="group" aria-label="Theme">
+      <div className="segmented segmented-icons" role="group" aria-label={copy.nav.theme}>
         {THEMES.map((t) => (
           <button
             key={t.key}
@@ -99,9 +102,9 @@ function ThemeSwitch() {
   );
 }
 
-function AccountMenu({ email, compact }) {
+function AccountMenu({ email, compact, isAdmin, canWrite }) {
   const [open, setOpen] = useState(false);
-  const [dialog, setDialog] = useState(null); // 'invite' | 'delete' | null
+  const [dialog, setDialog] = useState(null); // 'delete' | null
   const wrap = useRef(null);
   const button = useRef(null);
   const first = useRef(null);
@@ -167,18 +170,26 @@ function AccountMenu({ email, compact }) {
           </div>
           <ThemeSwitch />
           <div className="menu-sep" role="separator" />
-          <button
-            ref={first}
-            type="button"
-            className="menu-item"
-            onClick={() => {
-              setOpen(false);
-              setDialog('invite');
-            }}
-          >
-            <Icon name="user" />
-            {copy.nav.invite}
-          </button>
+          {compact && (
+            <>
+              <a ref={first} href="#/settings" className="menu-item" onClick={() => setOpen(false)}>
+                <Icon name="settings" />
+                {copy.more.settings}
+              </a>
+              {isAdmin && (
+                <a href="#/admin" className="menu-item" onClick={() => setOpen(false)}>
+                  <Icon name="shield" />
+                  {copy.more.admin}
+                </a>
+              )}
+            </>
+          )}
+          {canWrite && (
+            <a ref={compact ? undefined : first} href="#/settings/household" className="menu-item" onClick={() => setOpen(false)}>
+              <Icon name="user" />
+              {copy.nav.invite}
+            </a>
+          )}
           <button type="button" className="menu-item" onClick={logout}>
             <Icon name="log-out" />
             {copy.nav.signOut}
@@ -201,13 +212,12 @@ function AccountMenu({ email, compact }) {
           </button>
         </div>
       )}
-      {dialog === 'invite' && <InviteDialog onClose={() => setDialog(null)} />}
       {dialog === 'delete' && <DeleteAccountDialog onClose={() => setDialog(null)} />}
     </div>
   );
 }
 
-export default function Nav({ view, email, newCount }) {
+export default function Nav({ view, email, newCount, isAdmin, canWrite }) {
   return (
     <>
       <aside className="sidebar" aria-label={copy.brand}>
@@ -216,16 +226,16 @@ export default function Nav({ view, email, newCount }) {
           <span className="brand-name">{copy.brand}</span>
         </a>
         <nav aria-label={copy.nav.label} className="nav-desktop">
-          <NavLinks view={view} newCount={newCount} className="nav-list" />
+          <NavLinks view={view} newCount={newCount} className="nav-list" isAdmin={isAdmin} />
         </nav>
-        <AccountMenu email={email} />
+        <AccountMenu email={email} canWrite={canWrite} />
       </aside>
       <header className="topbar">
         <a href="#/home" className="brand" aria-label={`${copy.brand} — ${copy.nav.home}`}>
           <Logo size={26} />
           <span className="brand-name">{copy.brand}</span>
         </a>
-        <AccountMenu email={email} compact />
+        <AccountMenu email={email} compact isAdmin={isAdmin} canWrite={canWrite} />
       </header>
       <nav aria-label={copy.nav.label} className="nav-mobile">
         <NavLinks view={view} newCount={newCount} className="nav-list-mobile" mobile />

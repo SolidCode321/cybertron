@@ -130,17 +130,22 @@ AlertStatus = Literal["open", "acknowledged", "resolved", "false_positive"]
 
 
 # ---------------------------------------------------------------- auth
-class Credentials(BaseModel):
-    email: SafeStr = Field(max_length=320)
-    password: str = Field(min_length=1, max_length=1024)
+def _normalise_email(v: str) -> str:
+    v = v.strip().lower()
+    if not _EMAIL_RE.match(v):
+        raise ValueError("invalid email address")
+    return v
 
-    @field_validator("email")
-    @classmethod
-    def _normalise_email(cls, v: str) -> str:
-        v = v.strip().lower()
-        if not _EMAIL_RE.match(v):
-            raise ValueError("invalid email address")
-        return v
+
+EmailAddr = Annotated[SafeStr, Field(max_length=320), AfterValidator(_normalise_email)]
+Password = Annotated[str, Field(min_length=1, max_length=1024)]
+# Emailed / typed secrets (tokens, codes): NUL refused, length capped.
+SecretStr = Annotated[NoNulStr, Field(min_length=1, max_length=256)]
+
+
+class Credentials(BaseModel):
+    email: EmailAddr
+    password: Password
 
 
 class RegisterRequest(Credentials):
@@ -173,7 +178,7 @@ class DeleteAccountRequest(BaseModel):
 
 
 class LoginRequest(Credentials):
-    pass
+    totp: NoNulStr | None = Field(default=None, max_length=32)  # code or recovery code
 
 
 class UserOut(BaseModel):
@@ -182,6 +187,164 @@ class UserOut(BaseModel):
     id: uuid.UUID
     email: str
     created_at: UTCDateTime
+
+
+class MeOut(UserOut):
+    display_name: str | None
+    email_verified: bool
+    totp_enabled: bool
+    is_admin: bool
+    plan: str
+    role: Literal["owner", "admin", "viewer"]
+    household_owner_id: uuid.UUID
+
+
+class MePatch(BaseModel):
+    display_name: SafeStr | None = Field(default=None, max_length=80)
+
+    @field_validator("display_name")
+    @classmethod
+    def _blank_to_none(cls, v: str | None) -> str | None:
+        return (v.strip() or None) if v is not None else None
+
+
+class TokenRequest(BaseModel):
+    token: SecretStr
+
+
+class EmailRequest(BaseModel):
+    email: EmailAddr
+
+
+class PasswordResetConfirm(BaseModel):
+    token: SecretStr
+    password: Password
+
+
+class PasswordChange(BaseModel):
+    current_password: Password
+    new_password: Password
+
+
+class EmailChange(BaseModel):
+    new_email: EmailAddr
+    current_password: Password
+
+
+class TotpSetupOut(BaseModel):
+    secret: str
+    otpauth_url: str
+
+
+class TotpCode(BaseModel):
+    code: NoNulStr = Field(min_length=1, max_length=32)
+
+
+class TotpDisable(TotpCode):
+    password: Password
+
+
+class RecoveryCodesOut(BaseModel):
+    recovery_codes: list[str]
+
+
+# ---------------------------------------------------------------- households / plans / audit
+HouseholdRole = Literal["admin", "viewer"]
+PlanName = Literal["free", "home", "family"]
+
+
+class MemberOut(BaseModel):
+    user_id: uuid.UUID
+    email: str
+    role: HouseholdRole
+    created_at: UTCDateTime
+
+
+class HouseholdOwnerOut(BaseModel):
+    id: uuid.UUID
+    email: str
+
+
+class HouseholdOut(BaseModel):
+    owner: HouseholdOwnerOut
+    your_role: Literal["owner", "admin", "viewer"]
+    members: list[MemberOut]
+    plan: str
+
+
+class HouseholdInviteCreate(BaseModel):
+    email: EmailAddr
+    role: HouseholdRole
+
+
+class HouseholdInviteCreated(BaseModel):
+    id: uuid.UUID
+    expires_at: UTCDateTime
+
+
+class HouseholdInviteOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    email: str
+    role: HouseholdRole
+    expires_at: UTCDateTime
+
+
+class JoinRequest(BaseModel):
+    code: SecretStr
+
+
+class MemberPatch(BaseModel):
+    role: HouseholdRole
+
+
+class PlanLimits(BaseModel):
+    devices: int
+    history_days: int
+    members: int
+    webhooks: bool
+
+
+class PlanOut(PlanLimits):
+    plan: str
+    price: str
+
+
+class UsageOut(BaseModel):
+    plan: str
+    limits: PlanLimits
+    devices: int
+    members: int
+    flows_today: int
+    flows_30d: int
+
+
+class AuditOut(BaseModel):
+    id: uuid.UUID
+    created_at: UTCDateTime
+    action: str
+    actor_id: uuid.UUID | None
+    actor_email: str | None
+    target: str | None
+    ip: str | None
+    meta: dict | None
+
+
+class AdminHouseholdOut(BaseModel):
+    owner_id: uuid.UUID
+    email: str
+    plan: str
+    devices: int
+    members: int
+    flows_24h: int
+    created_at: UTCDateTime
+    disabled: bool
+
+
+class AdminHouseholdPatch(BaseModel):
+    plan: PlanName | None = None
+    disabled: bool | None = None
 
 
 class TokenOut(BaseModel):
@@ -204,6 +367,17 @@ class EnrollRequest(BaseModel):
     hostname: HostnameStr | None = None
     os: OsStr | None = None
     agent_version: VersionStr | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _name_not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("name must not be blank")
+        return v
+
+
+class AgentPatch(BaseModel):
+    name: SafeStr = Field(min_length=1, max_length=128)
 
     @field_validator("name")
     @classmethod
@@ -545,3 +719,24 @@ class HealthOut(BaseModel):
     status: str
     db: bool
     redis: bool
+
+
+class NotificationPrefsIO(BaseModel):
+    email_alerts: bool = True
+    digest: Literal["off", "daily", "weekly"] = "weekly"
+
+
+class WebhookIn(BaseModel):
+    url: str = Field(min_length=9, max_length=2048)
+
+
+class WebhookCreated(BaseModel):
+    url: str
+    secret: str
+
+
+class WebhookOut(BaseModel):
+    url: str | None
+    enabled: bool
+    last_status: str | None
+    last_sent_at: UTCDateTime | None

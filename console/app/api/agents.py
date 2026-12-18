@@ -3,12 +3,12 @@ from datetime import UTC, datetime, timedelta
 
 import redis
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_agent, get_current_user
+from app.api.deps import Tenant, get_current_agent, get_tenant, require_writer
 from app.baseline import baseline_view
-from app.core import ratelimit
+from app.core import audit, plans, ratelimit
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.security import AGENT_KEY_PREFIX, ENROLL_PREFIX, hash_secret, new_secret
@@ -17,6 +17,7 @@ from app.models import Agent, DeviceBaseline, EnrollmentToken, User
 from app.models.base import as_utc
 from app.schemas import (
     AgentOut,
+    AgentPatch,
     BaselineOut,
     EnrollmentTokenOut,
     EnrollRequest,
@@ -60,16 +61,36 @@ def agent_out(
     )
 
 
+def _device_limit_reached(db: Session, owner_id: uuid.UUID) -> bool:
+    plan = db.scalar(select(User.plan).where(User.id == owner_id)) or "free"
+    active = db.scalar(
+        select(func.count())
+        .select_from(Agent)
+        .where(Agent.user_id == owner_id, Agent.revoked_at.is_(None))
+    )
+    return (active or 0) >= plans.limits(plan)["devices"]
+
+
+def _plan_device_limit() -> HTTPException:
+    return HTTPException(status.HTTP_402_PAYMENT_REQUIRED, "plan_device_limit")
+
+
 @router.post(
     "/enrollment-tokens", response_model=EnrollmentTokenOut, status_code=status.HTTP_201_CREATED
 )
 def create_enrollment_token(
-    user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    tenant: Tenant = Depends(require_writer), db: Session = Depends(get_db)
 ) -> EnrollmentTokenOut:
     settings = get_settings()
+    if _device_limit_reached(db, tenant.owner_id):
+        raise _plan_device_limit()
     token = new_secret(ENROLL_PREFIX)
     expires_at = datetime.now(UTC) + timedelta(minutes=settings.enroll_token_ttl_minutes)
-    db.add(EnrollmentToken(user_id=user.id, token_hash=hash_secret(token), expires_at=expires_at))
+    db.add(
+        EnrollmentToken(
+            user_id=tenant.owner_id, token_hash=hash_secret(token), expires_at=expires_at
+        )
+    )
     db.commit()
     return EnrollmentTokenOut(
         token=token,
@@ -112,6 +133,10 @@ def enroll(
         )
     token = db.scalar(select(EnrollmentToken).where(EnrollmentToken.token_hash == token_hash))
     assert token is not None
+    # Checked again here: several tokens made under the limit must not add devices beyond it.
+    if _device_limit_reached(db, token.user_id):
+        db.rollback()  # the token stays usable once a device is removed
+        raise _plan_device_limit()
 
     api_key = new_secret(AGENT_KEY_PREFIX)
     agent = Agent(
@@ -126,6 +151,7 @@ def enroll(
     db.add(agent)
     db.flush()
     token.agent_id = agent.id
+    audit.record(db, token.user_id, None, "device_added", agent.name, request)
     db.commit()
     return EnrollResponse(
         agent_id=agent.id,
@@ -153,26 +179,28 @@ def heartbeat(
     return HeartbeatOut(ok=True)
 
 
+def _baseline_rows(db: Session, owner_id: uuid.UUID, agent_id: uuid.UUID | None = None):
+    stmt = select(
+        DeviceBaseline.agent_id,
+        DeviceBaseline.status,
+        DeviceBaseline.eligible_flows,
+        DeviceBaseline.trained_at,
+        DeviceBaseline.version,
+    ).where(DeviceBaseline.user_id == owner_id)
+    if agent_id is not None:
+        stmt = stmt.where(DeviceBaseline.agent_id == agent_id)
+    return {row.agent_id: row for row in db.execute(stmt).all()}
+
+
 @router.get("", response_model=list[AgentOut])
 def list_agents(
-    user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    tenant: Tenant = Depends(get_tenant), db: Session = Depends(get_db)
 ) -> list[AgentOut]:
     agents = db.scalars(
-        select(Agent).where(Agent.user_id == user.id).order_by(Agent.created_at.desc())
+        select(Agent).where(Agent.user_id == tenant.owner_id).order_by(Agent.created_at.desc())
     ).all()
     min_flows = get_settings().baseline_min_flows
-    baselines = {
-        row.agent_id: row
-        for row in db.execute(
-            select(
-                DeviceBaseline.agent_id,
-                DeviceBaseline.status,
-                DeviceBaseline.eligible_flows,
-                DeviceBaseline.trained_at,
-                DeviceBaseline.version,
-            ).where(DeviceBaseline.user_id == user.id)
-        ).all()
-    }
+    baselines = _baseline_rows(db, tenant.owner_id)
     now = datetime.now(UTC)
     return [
         agent_out(a, now, BaselineOut(**baseline_view(baselines.get(a.id), min_flows)))
@@ -180,16 +208,43 @@ def list_agents(
     ]
 
 
+def _own_agent(db: Session, tenant: Tenant, agent_id: uuid.UUID) -> Agent:
+    agent = db.scalar(select(Agent).where(Agent.id == agent_id, Agent.user_id == tenant.owner_id))
+    if agent is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Agent not found")
+    return agent
+
+
+@router.patch("/{agent_id}", response_model=AgentOut)
+def rename_agent(
+    agent_id: uuid.UUID,
+    body: AgentPatch,
+    request: Request,
+    tenant: Tenant = Depends(require_writer),
+    db: Session = Depends(get_db),
+) -> AgentOut:
+    agent = _own_agent(db, tenant, agent_id)
+    old_name, agent.name = agent.name, body.name
+    audit.record(
+        db, tenant.owner_id, tenant.user.id, "device_renamed", body.name, request, old=old_name
+    )
+    db.commit()
+    row = _baseline_rows(db, tenant.owner_id, agent.id).get(agent.id)
+    return agent_out(
+        agent, baseline=BaselineOut(**baseline_view(row, get_settings().baseline_min_flows))
+    )
+
+
 @router.delete("/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)
 def revoke_agent(
     agent_id: uuid.UUID,
-    user: User = Depends(get_current_user),
+    request: Request,
+    tenant: Tenant = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> Response:
-    agent = db.scalar(select(Agent).where(Agent.id == agent_id, Agent.user_id == user.id))
-    if agent is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Agent not found")
+    agent = _own_agent(db, tenant, agent_id)
     if agent.revoked_at is None:
         agent.revoked_at = datetime.now(UTC)
+        audit.record(db, tenant.owner_id, tenant.user.id, "device_removed", agent.name, request)
         db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

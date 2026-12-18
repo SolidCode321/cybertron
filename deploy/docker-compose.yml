@@ -16,6 +16,15 @@ x-console-env: &console-env
   SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set in deploy/.env (run deploy/gen-env.sh)}
   PUBLIC_URL: ${PUBLIC_URL:-http://localhost}
   ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+  ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+  # Email: default = the local Mailpit fake inbox (http://localhost:8025). Prod: set real SMTP_*
+  # in deploy/.env, or SMTP_HOST= (empty) to only log emails.
+  SMTP_HOST: ${SMTP_HOST-mailpit}
+  SMTP_PORT: ${SMTP_PORT:-1025}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_FROM: ${SMTP_FROM:-CyberTron <no-reply@cybertron.local>}
+  SMTP_STARTTLS: ${SMTP_STARTTLS:-false}
   JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:-720}
   ENROLL_TOKEN_TTL_MINUTES: ${ENROLL_TOKEN_TTL_MINUTES:-60}
   FLOW_RETENTION_DAYS: ${FLOW_RETENTION_DAYS:-30}
@@ -123,6 +132,14 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    logging: *default-logging
+
+  mailpit:
+    # Local fake inbox: catches every email the console sends. UI on 127.0.0.1:8025 only.
+    image: axllent/mailpit:v1.27
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
     logging: *default-logging
 
   api:

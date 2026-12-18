@@ -3,7 +3,7 @@ import { api } from '../api.js';
 import { useData } from '../data.jsx';
 import AlertItem from '../components/AlertItem.jsx';
 import PromoteDialog from '../components/PromoteDialog.jsx';
-import { Empty, ErrorMessage, PageHeader, Skeleton } from '../components/Status.jsx';
+import { Empty, ErrorMessage, PageHeader, Skeleton, ReadOnlyNote } from '../components/Status.jsx';
 import { describeAlert, lastSeen } from '../alerts.js';
 import { copy } from '../copy.js';
 
@@ -18,7 +18,7 @@ function dayGroup(iso, now = new Date()) {
 }
 
 export default function Warnings() {
-  const { alerts, directory } = useData();
+  const { alerts, directory, canWrite } = useData();
   const [tab, setTab] = useState(() => (window.location.hash.includes('all') ? 'all' : 'new'));
   const [pending, setPending] = useState(null);
   const [actionError, setActionError] = useState('');
@@ -68,6 +68,7 @@ export default function Warnings() {
           </button>
         </div>
       </PageHeader>
+      {!canWrite && <ReadOnlyNote />}
 
       <ErrorMessage message={actionError || (alerts.error && !alerts.data ? alerts.error : '')} onRetry={alerts.error ? alerts.reload : undefined} />
 
@@ -87,7 +88,7 @@ export default function Warnings() {
                   key={a.id}
                   alert={a}
                   info={describeAlert(a, directory)}
-                  busy={pending === a.id}
+                  busy={pending === a.id || !canWrite}
                   onStatus={setStatus}
                   onPromote={(alert, action) => setPromote({ alert, action })}
                 />

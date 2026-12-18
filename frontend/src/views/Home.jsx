@@ -4,6 +4,7 @@ import { useData } from '../data.jsx';
 import { usePoll } from '../usePoll.js';
 import { DeviceTile, AddDeviceTile } from '../components/DeviceCard.jsx';
 import EnrollDialog from '../components/EnrollDialog.jsx';
+import Onboarding from '../components/Onboarding.jsx';
 import { ErrorMessage, Skeleton } from '../components/Status.jsx';
 import Icon from '../icons.jsx';
 import { isUrgent } from '../alerts.js';
@@ -17,14 +18,21 @@ function homeStatus(agents, alerts) {
   if (active.length === 0) return { tone: 'neutral', icon: 'shield', title: H.noDevicesTitle, lead: H.noDevicesLead, active };
   const open = alerts.filter((a) => a.status === 'open');
   const lastSeen = active.reduce((m, a) => (a.last_seen_at && (!m || a.last_seen_at > m) ? a.last_seen_at : m), null);
-  const lead = lastSeen ? H.subtitle(active.length, relativeTime(lastSeen)) : H.subtitleNever(active.length);
+  const offline = active.filter((a) => a.last_seen_at && !a.online).length;
+  const lead = !lastSeen
+    ? H.subtitleNever(active.length)
+    : offline
+      ? H.subtitleOffline(offline, active.length, relativeTime(lastSeen))
+      : H.subtitle(active.length, relativeTime(lastSeen));
   if (open.some((a) => isUrgent(a))) return { tone: 'danger', icon: 'shield-alert', title: H.dangerTitle, lead, active, open };
   if (open.length > 0) return { tone: 'warn', icon: 'shield-alert', title: H.attentionTitle(open.length), lead, active, open };
+  // Never "looks safe" when nothing is reporting: silence is not evidence of safety.
+  if (!lastSeen || offline === active.length) return { tone: 'neutral', icon: 'shield', title: H.quietTitle, lead, active, open };
   return { tone: 'ok', icon: 'shield-check', title: H.safeTitle, lead, active, open };
 }
 
 export default function Home() {
-  const { agents, alerts } = useData();
+  const { agents, alerts, me, canWrite } = useData();
   const [adding, setAdding] = useState(false);
   const [numbers, setNumbers] = useState(false);
   const ready = agents.data && alerts.data;
@@ -54,10 +62,12 @@ export default function Home() {
             <p className="hero-lead">{status.lead}</p>
             <div className="hero-actions">
               {status.tone === 'neutral' ? (
+                !canWrite ? null : (
                 <button type="button" className="btn btn-primary btn-lg" onClick={() => setAdding(true)}>
                   <Icon name="plus" />
                   {H.addDevice}
                 </button>
+                )
               ) : status.tone !== 'ok' ? (
                 <a href="#/warnings" className={`btn btn-lg ${status.tone === 'danger' ? 'btn-danger' : 'btn-primary'}`}>
                   {H.reviewWarnings}
@@ -79,6 +89,8 @@ export default function Home() {
         </div>
       )}
 
+      <Onboarding me={me.data} active={active} onAddDevice={() => setAdding(true)} />
+
       {numbers && <Numbers />}
 
       <div className="section">
@@ -98,7 +110,7 @@ export default function Home() {
             {active.map((a) => (
               <DeviceTile key={a.id} agent={a} />
             ))}
-            <AddDeviceTile onClick={() => setAdding(true)} />
+            {canWrite && <AddDeviceTile onClick={() => setAdding(true)} />}
           </div>
         )}
       </div>

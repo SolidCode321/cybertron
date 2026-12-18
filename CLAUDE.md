@@ -77,6 +77,12 @@ docs/  .github/workflows/  Makefile  README.md
 - Defaults locked: React dashboard · no MLflow in Phase 1 · Postgres+Redis · nfstream (not Zeek).
 
 ## Current status
+**Phase 2 SaaS (2026-12-18):** households (owner/admin/viewer; tenant = owner's user id), self-serve
+sign-up + email verification + reset + TOTP 2FA, plans Free/Home/Family (showcase, no payments;
+admin sets plan), email/webhook alerts + digests (worker notifier thread), audit log, GDPR export,
+operator admin, public site (#/ landing, pricing, docs, security, terms, privacy, status), Mailpit in
+compose. Spec: docs/CONTRACT.md "Phase 2 — SaaS". Raspberry Pi not offered for now.
+
 **Phase 1b done (2026-12-10).** Repo: github.com/SolidCode321/cybertron (public). CI green.
 - Live console: https://3-106-46-241.sslip.io (EC2 t3.medium, **ap-southeast-2**), model
   `2026.12.10-1` loaded; agent device `aws-agent-1` (EC2 t3.small, agent 0.2.0, systemd).

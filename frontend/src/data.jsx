@@ -13,15 +13,19 @@ export function DataProvider({ children }) {
   const agents = usePoll(api.agents, 30000);
   const consoleInfo = usePoll(api.consoleInfo, 300000);
   const alerts = usePoll(loadAlerts, 15000);
+  const me = usePoll(api.me, 120000);
 
   const value = useMemo(
     () => ({
       agents,
       alerts,
+      me,
+      // viewers are read-only; until /auth/me answers we assume a writer (the API still enforces it)
+      canWrite: me.data?.role !== 'viewer',
       consoleInfo: consoleInfo.data,
       directory: buildDirectory(agents.data || [], consoleInfo.data),
     }),
-    [agents, alerts, consoleInfo.data],
+    [agents, alerts, me, consoleInfo.data],
   );
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }

@@ -162,11 +162,11 @@ try {
     if (($n -like "*download*") -and -not $Console) { Write-Host "skip $n (needs -Console)"; continue }
     if (-not $first) { Start-Sleep $Gap }
     $first = $false
-    $s = $S[$n]
+    $sc = $S[$n]  # not $s: PowerShell names are case-insensitive
     Write-Host "[ctlab] $n"
     $start = Ms
-    try { & $s.body } finally { try { & $s.undo } catch { Write-Warning "cleanup of ${n}: $_" } }
-    "$n,$($s.label),$($s.expected),$start,$(Ms),1,$($s.family),default" | Add-Content -Encoding ASCII $Log
+    try { & $sc.body } finally { try { & $sc.undo } catch { Write-Warning "cleanup of ${n}: $_" } }
+    "$n,$($sc.label),$($sc.expected),$start,$(Ms),1,$($sc.family),default" | Add-Content -Encoding ASCII $Log
   }
 } finally {
   Remove-Item -Recurse -Force $T -ErrorAction SilentlyContinue

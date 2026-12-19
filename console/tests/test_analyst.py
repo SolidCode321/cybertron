@@ -55,7 +55,7 @@ PERSIST = fil(by_pid=100)
 
 # ------------------------------------------------------------------ ATT&CK
 def all_kinds() -> set[str]:
-    src = Path(engine.__file__).with_name("host.py").read_text()
+    src = "".join(Path(engine.__file__).with_name(f).read_text() for f in ("host.py", "host_os.py"))
     host = {f"host_{r}" for r in re.findall(r'_hit\(\s*"(\w+)"', src)}
     flow = set(engine.ML_FAMILY_KIND.values()) | {engine.KIND_RULE_DENY, engine.KIND_ANOMALY}
     flow |= set(engine.KIND_SCAN.values())

@@ -7,6 +7,9 @@ Run in PowerShell opened with "Run as administrator":
 Options: -Name NAME, -Interface DEV (Npcap device; default auto), -Insecure (self-signed test
 consoles only), -Uninstall. Re-run without -Token to upgrade and keep the enrollment.
 
+Also turns on process-creation auditing (Security event 4688 + command line) so the agent sees
+every program start; the previous setting is saved and -Uninstall restores it.
+
 Layout: uv + uv-managed Python 3.12 + venv in "%ProgramFiles%\CyberTron"; config, buffer,
 quarantine and log in "%ProgramData%\CyberTron" (ACL: SYSTEM + Administrators only).
 Service: scheduled task "CyberTronAgent" running as SYSTEM at startup, re-launched every
@@ -32,6 +35,10 @@ $Venv = Join-Path $Prefix "venv"
 $Exe = Join-Path $Venv "Scripts\cybertron-agent.exe"
 $Uv = Join-Path $Prefix "bin\uv.exe"
 $Task = "CyberTronAgent"
+$AuditPrev = Join-Path $State "audit-prev.json"
+$ProcGuid = "{0CCE922B-69AE-11D9-BED3-505054503030}"  # audit subcategory "Process Creation"
+$CmdKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit"
+$CmdVal = "ProcessCreationIncludeCmdLine_Enabled"
 
 function Say([string]$m) { Write-Host "[cybertron] $m" -ForegroundColor Cyan }
 function Fail([string]$m) { Write-Host "[cybertron] ERROR: $m" -ForegroundColor Red; throw "cybertron: $m" }
@@ -43,6 +50,47 @@ function Stop-Agent {
   Get-Process -ErrorAction SilentlyContinue |
     Where-Object { $_.Path -and $_.Path.StartsWith($Prefix, [StringComparison]::OrdinalIgnoreCase) } |
     Stop-Process -Force -ErrorAction SilentlyContinue
+}
+
+# Process-creation auditing (event 4688 with the command line) lets the agent see every program
+# start, even ones that live a few milliseconds. The previous settings are saved once and put
+# back by -Uninstall. auditpol /backup has a numeric "Setting Value" column (0 none, 1 success,
+# 2 failure, 3 both), so this works on every Windows language.
+function Get-ProcAudit {
+  $f = Join-Path ([IO.Path]::GetTempPath()) ("ct-audit-" + [Guid]::NewGuid() + ".csv")
+  try {
+    auditpol /backup /file:"$f" | Out-Null
+    $row = Import-Csv $f | Where-Object { $_."Subcategory GUID" -eq $ProcGuid } | Select-Object -First 1
+    if ($row) { return [int]$row."Setting Value" } else { return 0 }
+  } finally { Remove-Item $f -ErrorAction SilentlyContinue }
+}
+
+function Enable-ProcAudit {
+  if (-not (Test-Path $AuditPrev)) {
+    $prev = @{ audit = (Get-ProcAudit); cmdline = $null }
+    $cur = Get-ItemProperty -Path $CmdKey -Name $CmdVal -ErrorAction SilentlyContinue
+    if ($cur) { $prev.cmdline = [int]$cur.$CmdVal }
+    $prev | ConvertTo-Json | Set-Content -Encoding ASCII $AuditPrev
+  }
+  auditpol /set /subcategory:"$ProcGuid" /success:enable | Out-Null
+  if ($LASTEXITCODE -ne 0) {
+    Write-Host "[cybertron] WARNING: could not enable process auditing; using 250 ms process polling" -ForegroundColor Yellow
+    return
+  }
+  New-Item -Path $CmdKey -Force | Out-Null
+  New-ItemProperty -Path $CmdKey -Name $CmdVal -PropertyType DWord -Value 1 -Force | Out-Null
+  Say "process-creation auditing on (event 4688 with command line)"
+}
+
+function Restore-ProcAudit {
+  if (-not (Test-Path $AuditPrev)) { return }
+  $prev = Get-Content -Raw $AuditPrev | ConvertFrom-Json
+  $ok = if ($prev.audit -band 1) { "enable" } else { "disable" }
+  $bad = if ($prev.audit -band 2) { "enable" } else { "disable" }
+  auditpol /set /subcategory:"$ProcGuid" "/success:$ok" "/failure:$bad" | Out-Null
+  if ($null -eq $prev.cmdline) { Remove-ItemProperty -Path $CmdKey -Name $CmdVal -ErrorAction SilentlyContinue }
+  else { New-ItemProperty -Path $CmdKey -Name $CmdVal -PropertyType DWord -Value $prev.cmdline -Force | Out-Null }
+  Say "process-creation auditing restored to its previous setting"
 }
 
 function Get-File([string]$url, [string]$out) {
@@ -65,6 +113,7 @@ if ($Uninstall) {
   Stop-Agent
   Unregister-ScheduledTask -TaskName $Task -Confirm:$false -ErrorAction SilentlyContinue
   Get-NetFirewallRule -DisplayName "CyberTron-block-*" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+  Restore-ProcAudit
   Remove-Item -Recurse -Force $Prefix, $State -ErrorAction SilentlyContinue
   Say "removed. (Revoke the agent in the console to invalidate its key.)"
   return
@@ -140,6 +189,8 @@ if ($Mode -eq "enroll") {
   & $Exe @enroll
   Check "enrollment"
 }
+
+Enable-ProcAudit
 
 Say "registering the startup task $Task (runs as SYSTEM)"
 $action = New-ScheduledTaskAction -Execute $Exe -Argument "--log-file `"$Log`" run --config `"$Config`""

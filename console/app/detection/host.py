@@ -443,6 +443,11 @@ def _stealth_rules(e: dict[str, Any], name: str, exe: str, cmd: str) -> HostVerd
 
 
 def process_rules(e: dict[str, Any]) -> HostVerdict | None:
+    from app.detection.host_os import os_process_rules  # noqa: PLC0415 - imports this module
+
+    v = os_process_rules(e)
+    if v:
+        return v
     name, parent = _base(e.get("name")), _base(e.get("parent_name"))
     exe, cmd = e.get("exe") or "", e.get("cmdline") or ""
     label = e.get("name") or "a program"
@@ -658,6 +663,11 @@ def process_rules(e: dict[str, Any]) -> HostVerdict | None:
 
 
 def file_rules(e: dict[str, Any]) -> HostVerdict | None:
+    from app.detection.host_os import os_file_rules  # noqa: PLC0415 - imports this module
+
+    handled, v = os_file_rules(e)
+    if handled:
+        return v
     path, cat, change = e.get("path") or "", e.get("category"), e.get("change")
     d = {"path": path, "category": cat, "change": change}
     verb = {"created": "was added", "modified": "was changed", "deleted": "was removed"}.get(
@@ -835,6 +845,8 @@ class HostDetector:
 
     def _context(self, agent_id: Any, e: dict[str, Any]) -> HostVerdict | None:
         """Rules that need the last minute of this device's process starts."""
+        from app.detection.host_os import recon_key  # noqa: PLC0415 - imports this module
+
         ts = int(e.get("ts_ms") or 0)
         name, cmd, ppid = _base(e.get("name")), e.get("cmdline") or "", e.get("ppid")
         recent = self._recent[agent_id]
@@ -855,7 +867,7 @@ class HostDetector:
             "dl": name in DOWNLOADERS and bool(URL.search(cmd)),
             "stdin_sh": _reads_stdin(name, cmd), "dec": _is_decoder(name, cmd),
             "arch": name in ARCHIVERS, "up": _is_uploader(name, cmd) and name not in DOWNLOADERS,
-            "ssh": name == "ssh", "recon": _recon_key(name, cmd),
+            "ssh": name == "ssh", "recon": _recon_key(name, cmd) or recon_key(name, cmd),
         }  # fmt: skip
         recent.append(me)
         subject = f"{ppid}"

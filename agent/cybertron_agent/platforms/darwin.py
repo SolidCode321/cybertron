@@ -45,7 +45,10 @@ FILE_WATCH = {
         "/Library/StartupItems",
         "/etc/crontab",
         "/usr/lib/cron/tabs",
+        "/private/var/at/tabs",
         "/etc/periodic",
+        "/private/var/db/com.apple.backgroundtaskmanagement",  # login items (macOS 13+)
+        "/Users/*/Library/Application Support/com.apple.backgroundtaskmanagementagent",
         "/etc/profile",
         "/etc/zshrc",
         "/etc/bashrc",
@@ -60,6 +63,7 @@ FILE_WATCH = {
         "/etc/group",
         "/etc/sudoers",
         "/etc/sudoers.d",
+        "/etc/hosts",
         "/var/root/.ssh/authorized_keys",
         "/Users/*/.ssh/authorized_keys",
     ),

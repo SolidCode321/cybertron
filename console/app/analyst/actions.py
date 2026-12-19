@@ -18,6 +18,19 @@ ROOTS = ("/tmp/", "/var/tmp/", "/dev/shm/", "/home/", "/root/", "/opt/", "/usr/l
 # /etc/crontab itself is read-only for the agent, so only the directories qualify.
 ETC_ROOTS = ("/etc/cron.", "/etc/systemd/system/")
 AGENT_ROOT = "/opt/cybertron/"  # CT4-03: never offer to quarantine the agent itself
+# macOS (same agent-side lists: agent/cybertron_agent/platforms/darwin.py). /etc and /var are
+# symlinks into /private there; the agent resolves them before its own check.
+MAC_ROOTS = ("/Users/", "/private/tmp/", "/private/var/folders/", "/var/folders/",
+             "/private/var/tmp/", "/Library/LaunchAgents/", "/Library/LaunchDaemons/")  # fmt: skip
+MAC_DENY = ("/Library/LaunchDaemons/com.cybertron.agent.plist",)
+# Windows (agent/cybertron_agent/platforms/windows.py): user folders, temp, ProgramData and task
+# files; never Program Files or the rest of the Windows folder. Compared case-insensitively.
+WIN_ROOTS = ("users\\", "programdata\\", "windows\\temp\\", "windows\\system32\\tasks\\")
+WIN_DENY = ("programdata\\cybertron\\", "program files\\cybertron\\")
+# Drive-absolute only: no UNC/device paths (\\server, \\?\), no alternate data streams (a ':'
+# after the drive), no component ending in '.' or ' ' (Windows strips those).
+_WSEG = r'[^\\/:*?"<>|\x00]*[^\\/:*?"<>|\x00. ]'
+WIN_PATH = re.compile(rf"[A-Za-z]:\\{_WSEG}(?:\\{_WSEG})*")
 RESOLVERS = {  # well-known public DNS servers: blocking one would break the internet
     "1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112",
     "208.67.222.222", "208.67.220.220", "2606:4700:4700::1111", "2001:4860:4860::8888",
@@ -56,11 +69,25 @@ def check_ip(ip: object) -> str:
 
 
 def check_path(path: object) -> str:
+    """Linux/macOS absolute paths or Windows drive paths under the quarantine roots. The OS is
+    told apart by the path's form (a drive letter vs a leading '/'), which is unambiguous; the
+    agent re-checks against its own OS's list before touching anything."""
     p = str(path or "")
-    if not p.startswith("/") or "\x00" in p or len(p) > 512 or ".." in p.split("/"):
+    if len(p) > 512 or "\x00" in p:
+        raise Unsafe("That file location is not allowed.")
+    if re.match(r"[A-Za-z]:", p):
+        parts = p[3:].split("\\")
+        if not WIN_PATH.fullmatch(p) or ".." in parts or "." in parts:
+            raise Unsafe("That file location is not allowed.")
+        rest = p[3:].lower()
+        if not rest.startswith(WIN_ROOTS) or rest.startswith(WIN_DENY):
+            raise Unsafe("Files in that location are never moved automatically.")
+        return p
+    if not p.startswith("/") or ".." in p.split("/"):
         raise Unsafe("That file location is not allowed.")
     p = posixpath.normpath(p)
-    if not p.startswith(ROOTS + ETC_ROOTS) or (p + "/").startswith(AGENT_ROOT):
+    mac = p.startswith(MAC_ROOTS) and p.lower() not in (x.lower() for x in MAC_DENY)
+    if not (p.startswith(ROOTS + ETC_ROOTS) or mac) or (p + "/").lower().startswith(AGENT_ROOT):
         raise Unsafe("Files in that location are never moved automatically.")
     return p
 

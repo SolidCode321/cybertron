@@ -75,10 +75,9 @@ class ExecWatch:
 
 
 class PidWatch:
-    """macOS/Windows: no kernel exec feed without a signed system extension / ETW consumer,
-    so the pid list is polled every ``interval`` s (psutil.pids() is one cheap syscall).
-    Processes that live shorter than the interval can be missed; the 5 s poll is the backstop.
-    """
+    """Fallback on macOS/Windows when the OS event feed (eslogger / Security log 4688) is not
+    available: the pid list is polled every ``interval`` s (psutil.pids() is one cheap
+    syscall). Processes that live shorter than the interval can be missed."""
 
     def __init__(self, on_exec, interval: float = 0.25) -> None:
         self.on_exec = on_exec
@@ -109,3 +108,100 @@ class PidWatch:
 
     def stop(self) -> None:
         self._stop.set()
+
+
+def _iso_ms(stamp: str) -> int:
+    """'2026-12-20T01:02:03.123456789Z' -> epoch ms."""
+    from datetime import datetime
+
+    head, _, frac = stamp.rstrip("Z").partition(".")
+    return int(datetime.fromisoformat(head + "+00:00").timestamp() * 1000) + int((frac + "000")[:3])
+
+
+def parse_eslogger(line: str) -> dict | None:
+    """One `eslogger exec --format json` line -> the record ProcMon.observe_record takes."""
+    import json
+    import pwd
+
+    try:
+        m = json.loads(line)
+        ex = m["event"]["exec"]
+        tgt = ex["target"]
+        path = tgt["executable"]["path"]
+        tok = tgt.get("audit_token") or {}
+        pid = int(tok["pid"])
+    except (ValueError, KeyError, TypeError):
+        return None
+    args = ex.get("args") or [path]
+    try:
+        user = pwd.getpwuid(int(tok.get("euid", -1))).pw_name
+    except (KeyError, ValueError, OverflowError):
+        user = ""
+    try:
+        ts = _iso_ms(m.get("time", ""))
+    except ValueError:
+        import time
+
+        ts = int(time.time() * 1000)
+    parent = ((m.get("process") or {}).get("executable") or {}).get("path", "")
+    return {
+        "pid": pid,
+        "ppid": int(tgt.get("ppid") or 0),
+        "exe": path,
+        "name": os.path.basename(path),
+        "cmdline": " ".join(str(a) for a in args),
+        "user": user,
+        "ts_ms": ts,
+        # the image doing the exec is the forked copy of the parent (fork + exec), so its path
+        # is the parent's program in the usual case
+        "parent_exe": parent,
+    }
+
+
+class EsloggerWatch:
+    """macOS: Apple's `eslogger exec` (Endpoint Security, macOS 13+). It needs Full Disk Access
+    for the agent's process, which only the user (or an MDM profile) can grant; without it
+    eslogger exits at once and start() returns False, so the pid poller stays in charge."""
+
+    def __init__(self, on_record, binary: str = "/usr/bin/eslogger") -> None:
+        self.on_record = on_record
+        self.binary = binary
+        self._proc = None
+
+    def start(self) -> bool:
+        import subprocess
+        import time
+
+        if not os.path.exists(self.binary) or os.geteuid() != 0:
+            return False
+        try:
+            p = subprocess.Popen(
+                [self.binary, "exec", "--format", "json"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1,
+            )  # fmt: skip
+        except OSError as exc:
+            log.warning("eslogger unavailable (%s); process polling only", exc)
+            return False
+        time.sleep(2)
+        if p.poll() is not None:
+            err = (p.stderr.read() if p.stderr else "")[:200].strip()
+            log.warning("eslogger refused (%s); grant Full Disk Access for faster exec "
+                        "capture. Process polling only", err or p.returncode)  # fmt: skip
+            return False
+        self._proc = p
+        log.info("exec capture: eslogger (Endpoint Security)")
+        threading.Thread(target=self._run, name="cybertron-eslogger", daemon=True).start()
+        return True
+
+    def _run(self) -> None:
+        for line in self._proc.stdout:
+            rec = parse_eslogger(line)
+            if rec:
+                try:
+                    self.on_record(rec)
+                except Exception:
+                    log.debug("eslogger handler failed", exc_info=True)
+
+    def stop(self) -> None:
+        if self._proc and self._proc.poll() is None:
+            self._proc.terminate()

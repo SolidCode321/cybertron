@@ -182,7 +182,7 @@ files back, which also needs `CAP_CHOWN` if the owner differs from the agent). `
 allowed quarantine roots are listed in `ReadWritePaths` (rename/unlink needs write on the source
 directory). `/etc/crontab` itself is not covered (its directory `/etc` stays read-only).
 
-## macOS and Windows (v0.6.0)
+## macOS and Windows (v0.6.0, exec feeds and registry watch v0.7.0)
 
 Same package, same features, same record schema and the same safety rules. OS specifics live in
 `cybertron_agent/platforms/{linux,darwin,windows}.py` (paths, allowed/denied roots, watch lists,
@@ -207,11 +207,12 @@ service, remove the firewall entries, the code, the config/buffer/quarantine and
 | Paths | `/opt/cybertron`, `/etc/cybertron`, `/var/lib/cybertron` | same | `%ProgramFiles%\CyberTron`, `%ProgramData%\CyberTron` (ACL: SYSTEM + Administrators) |
 | Logs | journald | `/var/log/cybertron-agent.log` | `%ProgramData%\CyberTron\agent.log` |
 | Flows | nfstream (libpcap) | nfstream (built-in libpcap) | nfstream if Npcap is installed, else connection-table flows (below) |
-| New processes (`source="exec"`) | kernel proc connector | 250 ms pid watcher | 250 ms pid watcher |
+| New processes (`source="exec"`) | kernel proc connector | `eslogger exec` (Endpoint Security) if the agent has Full Disk Access, else 100 ms pid watcher | Security log event 4688 with command line (install.ps1 turns auditing on, `-Uninstall` restores it), else 250 ms pid watcher |
+| Persistence watch | cron, systemd, rc, profiles, ld.so.preload | LaunchAgents/Daemons (system + users), /etc/periodic, crontabs, login items (.btm), shell profiles; sudoers, /etc/hosts | Startup folders, `System32\Tasks`, GP scripts, PowerShell profiles; registry Run/RunOnce (HKLM + every user), Winlogon Shell/Userinit, IFEO Debugger, new services |
 | Process poll, file watch, heartbeat, buffer/retry | yes | yes | yes |
 | `block_ip` | nftables set with timeout | pf table in anchor `com.apple/cybertron`, TTL enforced by the agent | Windows Firewall rules `CyberTron-block-<ip>` (in + out), TTL enforced by the agent |
 | `kill_process` | psutil; never pid 1/2, kernel threads, sshd listener, the agent | + never `/System/...`, launchd | + never pid 4 and critical processes (csrss, lsass, svchost, ...) |
-| `quarantine_file` roots | `/tmp /var/tmp /dev/shm /home /root /opt /usr/local`, cron/systemd dirs | `/private/tmp`, `/private/var/folders`, `/Users`, `/opt`, `/usr/local`, LaunchAgents/Daemons, crontabs | `C:\Users`, `%ProgramData%`, `%SystemRoot%\Temp`, Program Files |
+| `quarantine_file` roots | `/tmp /var/tmp /dev/shm /home /root /opt /usr/local`, cron/systemd dirs | `/private/tmp`, `/private/var/folders`, `/Users`, `/opt`, `/usr/local`, LaunchAgents/Daemons, crontabs | `C:\Users`, `%ProgramData%`, `%SystemRoot%\Temp`, `%SystemRoot%\System32\Tasks` (never Program Files or the rest of `%SystemRoot%`; same list as the console's `check_path`) |
 
 **Approximations, honestly:**
 * *Windows without Npcap* (Npcap's free licence forbids silent installs, so the installer does not
@@ -222,10 +223,23 @@ service, remove the firewall entries, the code, the config/buffer/quarantine and
   UDP without a connected peer, and loopback are not seen. Records carry `"capture": "conntable"`
   and an exact `process` owner. Install Npcap yourself to get full nfstream flows.
 * *macOS*: if libpcap cannot open the interface the same fallback is used, with 0 byte counts.
-* *Exec events* off Linux come from a 250 ms pid watcher (no Endpoint Security / ETW without a
-  signed system extension or extra binaries): processes living less than ~250 ms can be missed.
+* *Exec events on Windows* come from the Security log (event 4688, read with `wevtapi.dll` through
+  ctypes every 0.5 s with a record-id bookmark: no extra dependency, no child processes). The event
+  outlives the process, so a 20 ms `whoami` is seen with its full command line and user (checked on
+  Windows Server 2022: 11/11 short commands). install.ps1 enables the "Process Creation" audit
+  subcategory and `ProcessCreationIncludeCmdLine_Enabled`, saving the previous values to
+  `%ProgramData%\CyberTron\audit-prev.json`; `-Uninstall` puts them back. The 250 ms pid watcher runs
+  until the first 4688 record arrives, and stays on if auditing cannot be enabled (e.g. a Group
+  Policy overrides it). If someone turns auditing off later, exec capture stops (the console's
+  `auditpol` rule alerts on that command). If the Security log is cleared the bookmark resets.
+* *Exec events on macOS*: `eslogger` needs Full Disk Access for the agent, which only the user (or
+  an MDM profile) can grant (System Settings > Privacy & Security > Full Disk Access, add
+  `/opt/cybertron/venv/bin/python3`'s real binary). Without it the agent polls the pid list every
+  100 ms: processes living less than ~0.1 s (`id`, `sw_vers`) can be missed. OpenBSM
+  `/dev/auditpipe` was not used: Apple deprecated the audit subsystem and it is off by default.
 * `mnt_ns_host` and `exe_deleted` are Linux-only (omitted / false). Windows `num_fds` = handles,
-  `uid` = -1, file `mode` reflects only the read-only bit. Registry Run keys are not watched.
+  `uid` = -1, file `mode` reflects only the read-only bit. Registry values are reported as file
+  events (`path` = registry path, `sha256` = hash of the value data; see docs/CONTRACT.md).
 * macOS pf: the anchor sits under `com.apple/` so the stock `/etc/pf.conf` evaluates it without
   editing the main ruleset; if pf was off the agent enables it with a reference token and releases
   it when the last block is removed. pf state does not survive a reboot (like nftables).

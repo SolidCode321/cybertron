@@ -287,3 +287,19 @@ def test_pidwatch_sees_new_process():
         p.kill()
         p.wait()
     assert psutil.pid_exists(os.getpid())
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows path semantics")
+def test_windows_quarantine_roots_match_console(monkeypatch):
+    """Same list as console check_path: users, ProgramData, Temp, task files; not Program Files."""
+    monkeypatch.setattr(respond, "P", windows)
+    for name in ("ALLOWED_ROOTS", "ALLOWED_PREFIXES", "DENIED_ROOTS"):
+        monkeypatch.setattr(respond, name, getattr(windows, name))
+    root = windows.SYSTEMROOT
+    for ok in (rf"{root}\Temp\x.exe", rf"{root}\System32\Tasks\Updater",
+               rf"{windows.PROGRAMDATA}\evil\x.exe"):  # fmt: skip
+        assert respond._checked_path(ok)
+    for bad in (rf"{windows.PROGRAMFILES}\App\app.exe", rf"{root}\System32\cmd.exe",
+                rf"{windows.STATE_DIR}\agent.json", rf"{root}\explorer.exe"):  # fmt: skip
+        with pytest.raises(respond.Refused):
+            respond._checked_path(bad)

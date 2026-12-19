@@ -329,6 +329,7 @@ class OOMRedis:
         )
 
     pipeline = xadd  # the CT4-01 ingest budget counter is a write too (and fails open)
+    info = xadd  # CT4-10 backpressure probe fails open the same way
 
 
 def test_ingest_maps_redis_oom_to_503(client, agent_creds, caplog):

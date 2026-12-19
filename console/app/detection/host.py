@@ -249,6 +249,199 @@ def _is_uploader(name: str, cmd: str) -> bool:
     return bool(PY_UPLOAD.search(cmd))
 
 
+# --- stealth / hands-on-keyboard techniques (behavioural, not tied to any lab name) ---
+BROAD_ROOT = r"(?:/|/home|/etc|/var|/root|/opt|/srv|~|/home/[^/\s]+)/?"
+CRED_WORDS = re.compile(
+    r"passw|secret|token|api[_-]?key|id_rsa|id_ed25519|credentials?|\.aws\b|"
+    r"\.ssh\b|private[_ ]key|\.pem\b|\.kdbx|\.netrc|git-credentials",
+    re.I,
+)
+GREPS = {"grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack"}
+CRED_FILES = re.compile(
+    r"/\.aws/credentials|/\.ssh/id_[\w.*-]*(?<!\.pub)(?=\s|$)|\.git-credentials|/\.netrc(?=\s|$)|"
+    r"/\.config/gcloud/(?:credentials|application_default)|/\.docker/config\.json|/\.kube/config"
+)
+FILE_READERS = {
+    "cat", "less", "more", "head", "tail", "cp", "base64", "xxd", "strings", "tar", "zip", "7z",
+    "scp", "rsync", "nl", "od", "tac", "bat",
+}  # fmt: skip
+MONITORS = re.compile(
+    r"cybertron|auditd|falco|osquery|rsyslog|syslog-ng|journald|fail2ban|ufw|apparmor|"
+    r"clamav|clamd|freshclam|wazuh|ossec|sysmon",
+    re.I,
+)
+STOP_VERBS = {"stop", "disable", "mask", "kill"}
+SERVICE_CTL = {"systemctl", "service", "invoke-rc.d", "rc-service"}
+DISGUISE = re.compile(
+    r"^(kworker|ksoftirqd|kthreadd|kswapd|migration|rcu_\w+|systemd(-\w+)?|sshd|cron|crond|"
+    r"rsyslogd|auditd|dbus-daemon|udevd|agetty|cybertron-agent|falco|osqueryd|fail2ban)\b"
+)
+TIMER_DIRS = re.compile(r"/etc/systemd/system/|/\.config/systemd/user/|/usr/lib/systemd/system/")
+CRON_DROP = re.compile(r"/etc/cron\.(hourly|daily|weekly|monthly)/")
+WRITERS = {"cp", "tee", "install", "mv", "cat", "ln", "dd", "printf", "echo", "sed", "rsync"}
+STOMP_PATHS = (
+    *TMP_PREFIXES,
+    "/etc/",
+    "/usr/",
+    "/bin/",
+    "/sbin/",
+    "/lib/",
+    "/opt/",
+    "/root/",
+    "/var/",
+    "/home/",
+)
+
+
+def _argv0(cmd: str) -> str:
+    first = cmd.split(None, 1)[0] if cmd.strip() else ""
+    return first.rstrip(":").rsplit("/", 1)[-1] if not first.startswith("[") else first
+
+
+def _old_stamp(tok: str) -> bool:
+    """True when a touch -d/-t value names a past year or a relative 'ago'."""
+    now_year = datetime.now(UTC).year
+    if re.search(r"\bago\b|yesterday", tok, re.I):
+        return True
+    m = re.match(r"(\d{4})-\d\d-\d\d", tok)
+    if m:
+        return int(m.group(1)) < now_year
+    m = re.match(r"(\d{4})\d{8}(?:\.\d\d)?$", tok)  # touch -t CCYYMMDDhhmm
+    if m:
+        return int(m.group(1)) < now_year
+    m = re.match(r"(\d\d)\d{8}(?:\.\d\d)?$", tok)  # touch -t YYMMDDhhmm
+    if m:
+        yy = int(m.group(1))
+        return (1900 + yy if yy >= 69 else 2000 + yy) < now_year
+    return False
+
+
+def _stealth_rules(e: dict[str, Any], name: str, exe: str, cmd: str) -> HostVerdict | None:
+    """Timer/cron/LD_PRELOAD persistence, masquerading, credential hunting, timestomping,
+    and stopping security tools. Shell built-ins (>, kill, env prefixes) never show up as
+    their own process, so only commands that start a program are visible here."""
+    label = e.get("name") or "a program"
+    subject = exe or name
+    d = {"name": e.get("name"), "exe": exe or None, "cmdline": _short(cmd, 200) or None}
+    t = cmd.split()[1:]
+    chain = set(e.get("parent_chain") or [])
+    pkg = bool(PKG_CHAIN & chain) or "logrotate" in chain
+    # 1. timers and cron drop directories
+    if name == "systemd-run" and any(
+        x.startswith(("--on-calendar", "--on-active", "--on-boot", "--on-startup", "--on-unit"))
+        for x in t
+    ):
+        return _hit(
+            "timer_persist", "medium",
+            f"Something was set to run on a timer ({_short(cmd, 60)}).", subject, d,
+        )  # fmt: skip
+    if (
+        name == "systemctl"
+        and {"enable", "start", "reenable", "link", "restart"} & set(t)
+        and any(x.endswith(".timer") for x in t)
+        and not pkg
+    ):
+        return _hit(
+            "timer_persist", "medium",
+            f"Something was set to run on a timer ({_short(cmd, 60)}).", subject, d,
+        )  # fmt: skip
+    if (
+        name in WRITERS
+        and TIMER_DIRS.search(cmd)
+        and re.search(r"\.(timer|service)\b", cmd)
+        and not pkg
+    ):
+        return _hit(
+            "timer_persist", "medium",
+            f"Something was set to run on a timer ({_short(cmd, 60)}).", subject, d,
+        )  # fmt: skip
+    if name in WRITERS and CRON_DROP.search(cmd) and not pkg:
+        return _hit(
+            "cron_drop", "medium",
+            f"A script was dropped into a folder that runs automatically on a schedule "
+            f"({_short(cmd, 60)}).", subject, d,
+        )  # fmt: skip
+    # 2. LD_PRELOAD abuse
+    if ("ld.so.preload" in cmd and name not in ("cat", "ls", "stat", "grep")) or re.search(
+        r"(?:^|\s)LD_PRELOAD=", cmd
+    ):
+        return _hit(
+            "ld_preload", "high",
+            "A program was told to load extra code into other programs, a trick used to "
+            f"hide or take over ({_short(cmd, 60)}).", subject, d,
+        )  # fmt: skip
+    # 3. process-name masquerading
+    argv0, eb = _argv0(cmd), exe.rsplit("/", 1)[-1].lower()
+    if e.get("mnt_ns_host") is not False and exe and not exe.startswith(("/snap/", "/var/lib/")):
+        a = argv0.lower()
+        bracket = a.startswith("[") and a.endswith("]") and name != "[kthreadd]"
+        shown = a.strip("[]") if bracket else a
+        odd_place = exe.startswith(("/home/", "/root/", "/srv/", "/mnt/")) and (
+            DISGUISE.match(name) or DISGUISE.match(shown)
+        )
+        faked = (
+            DISGUISE.match(shown)
+            and eb != shown
+            and not eb.startswith(shown)
+            and not shown.startswith(eb)
+        )
+        if bracket or odd_place or faked or (name in SHELLS and re.search(r"\bexec\s+-a\b", cmd)):
+            return _hit(
+                "masquerade", "high" if odd_place else "medium",
+                f"A program is pretending to be a system program ({_short(argv0, 40)} is "
+                f"really {eb or label}).", f"{eb}>{shown}", d,
+            )  # fmt: skip
+    # 4. credential hunting
+    if name in GREPS or name == "find":
+        broad = re.search(rf"(?:^|\s){BROAD_ROOT}(?=\s|$)", cmd)
+        recursive = name in ("rg", "ag", "ack", "find") or any(
+            re.fullmatch(r"-[A-Za-z]*[rR][A-Za-z]*|--recursive|--include=\S*", x) for x in t
+        )
+        names_only = name != "find" or any(x in ("-name", "-iname", "-regex", "-path") for x in t)
+        if broad and recursive and names_only and CRED_WORDS.search(" ".join(t)):
+            return _hit(
+                "cred_hunt", "medium",
+                f"Someone searched the computer for passwords or keys ({_short(cmd, 60)}).",
+                subject, d,
+            )  # fmt: skip
+    if name in FILE_READERS and CRED_FILES.search(cmd):
+        return _hit(
+            "cred_hunt", "medium",
+            f"Someone read or copied a file of saved passwords or keys ({_short(cmd, 60)}).",
+            subject, d,
+        )  # fmt: skip
+    # 5. timestomping
+    if name == "touch":
+        ref = any(x in ("-r", "--reference") or x.startswith("--reference=") for x in t)
+        old = any(_old_stamp(x) for x in t if not x.startswith("-"))
+        stamp = any(x in ("-d", "-t", "--date") or x.startswith(("--date=", "-d", "-t")) for x in t)
+        targets = [x for x in t if x.startswith(STOMP_PATHS)]
+        if targets and (ref or (stamp and old)) and not pkg:
+            return _hit(
+                "timestomp", "medium",
+                f"A program changed a file's date to hide it ({_short(cmd, 60)}).", subject, d,
+            )  # fmt: skip
+    # 6. stopping security or monitoring tools
+    if not pkg:
+        words = [x for x in t if not x.startswith("-")]
+        hit = None
+        if name in ("pkill", "killall"):
+            hit = next((w for w in words if MONITORS.search(w)), None)
+        elif name in SERVICE_CTL or "/etc/init.d/" in cmd:
+            if STOP_VERBS & set(words):
+                hit = next((w for w in words if MONITORS.search(w)), None)
+        elif name == "ufw" and "disable" in words:
+            hit = "ufw"
+        elif name in ("aa-teardown", "aa-disable") or (name == "auditctl" and t[:2] == ["-e", "0"]):
+            hit = name
+        if hit:
+            return _hit(
+                "kill_security", "medium",
+                f"A security or monitoring program was stopped ({_short(cmd, 60)}).", subject, d,
+            )  # fmt: skip
+    return None
+
+
 def process_rules(e: dict[str, Any]) -> HostVerdict | None:
     name, parent = _base(e.get("name")), _base(e.get("parent_name"))
     exe, cmd = e.get("exe") or "", e.get("cmdline") or ""
@@ -382,6 +575,7 @@ def process_rules(e: dict[str, Any]) -> HostVerdict | None:
     if (
         name == "systemctl"
         and "enable" in toks
+        and not any(x.endswith(".timer") for x in toks)  # reported as timer_persist below
         and not PKG_CHAIN & set(e.get("parent_chain") or [])
     ):
         return _hit(
@@ -460,7 +654,7 @@ def process_rules(e: dict[str, Any]) -> HostVerdict | None:
             subject,
             d,
         )
-    return None
+    return _stealth_rules(e, name, exe, cmd)
 
 
 def file_rules(e: dict[str, Any]) -> HostVerdict | None:
@@ -504,6 +698,23 @@ def file_rules(e: dict[str, Any]) -> HostVerdict | None:
             path,
             d,
         )
+    if path == "/etc/ld.so.preload" and change != "deleted":
+        return _hit(
+            "ld_preload", "high",
+            f"The list of code injected into every program {verb}.", path, d,
+        )  # fmt: skip
+    if (e.get("by_name") or "") not in PKG_MANAGERS and change != "deleted":
+        if CRON_DROP.search(path):
+            return _hit(
+                "cron_drop", "medium",
+                f"A script was dropped into a folder that runs automatically on a schedule "
+                f"({_short(path)}).", path, d,
+            )  # fmt: skip
+        if TIMER_DIRS.search(path) and path.endswith(".timer"):
+            return _hit(
+                "timer_persist", "medium",
+                f"Something was set to run on a timer ({_short(path)}).", path, d,
+            )  # fmt: skip
     if cat == "persistence":
         return _hit(
             "persistence",

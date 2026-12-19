@@ -139,7 +139,7 @@ BAD = [
     ("scanner", proc(name="nc", cmdline="nc -z 10.0.0.1 1-600")),
     ("persistence", proc(name="crontab", cmdline="crontab -u bob -")),
     (
-        "persistence",
+        "timer_persist",
         proc(name="systemctl", cmdline="systemctl enable evil.timer", parent_chain=["bash"]),
     ),
 ]

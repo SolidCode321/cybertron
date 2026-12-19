@@ -363,11 +363,11 @@ class HostDetector:
                         out[i] = HostVerdict(
                             "suspicious",
                             min(0.99, p),
-                            f"{e.get('name')} behaves like known "
-                            f"malicious programs (AI model, score {p:.2f}).",
+                            f"{e.get('name')} looks a little like known malicious programs "
+                            f"(AI model, score {p:.2f}). Probably fine, but worth a look.",
                             "host_ml",
                             "host_ml",
-                            "medium",
+                            "low",  # AWS hold-out: 32 % recall at 2.5 % FPR, a hint only
                             f"ml:{e.get('exe') or e.get('name')}",
                             {"name": e.get("name"), "exe": e.get("exe")},
                             score=p,

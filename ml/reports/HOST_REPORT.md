@@ -1,44 +1,41 @@
 # Host (process) model report
 
-Feature version 1, model RandomForestClassifier(class_weight=balanced), trained 2026-12-19T10:00:20+00:00.
-Sources: BETH:beth.
+Feature version 2, model RandomForestClassifier(class_weight=balanced), trained 2026-12-19T10:25:43+00:00.
+Sources: BETH:beth, lab:lab_r1.jsonl.
 
-Data: 9356 processes (390 malicious) on 19 hosts;
-host-grouped split train/val/test = 3799/2284/3273
-(38 malicious in test). Threshold 0.946, chosen on validation
+Data: 10118 processes (444 malicious) on 20 hosts;
+host-grouped split train/val/test = 4561/2284/3273
+(38 malicious in test). Threshold 0.796, chosen on validation
 for FPR <= 1%.
 
 | split | precision | recall | F1 | FPR |
 |---|---|---|---|---|
-| validation | 0.111 | 0.222 | 0.148 | 0.0070 |
-| test | 0.700 | 0.553 | 0.618 | 0.0028 |
+| validation | 0.000 | 0.000 | 0.000 | 0.0057 |
+| test | 0.677 | 0.553 | 0.609 | 0.0031 |
 
-Test confusion matrix: TN 3226, FP 9, FN 17, TP 21.
+Test confusion matrix: TN 3225, FP 10, FN 17, TP 21.
 
 ## Feature importances
 | feature | importance |
 |---|---|
-| uid_system | 0.381 |
-| uid_root | 0.211 |
-| n_open_files | 0.127 |
-| name_entropy | 0.099 |
-| name_len | 0.055 |
-| parent_is_shell | 0.040 |
-| name_is_shell | 0.019 |
-| ppid_init | 0.018 |
-| argc | 0.017 |
-| parent_is_net_service | 0.015 |
-| children | 0.009 |
-| mnt_ns_host | 0.008 |
-| threads | 0.001 |
+| uid_root | 0.375 |
+| n_open_files | 0.188 |
+| parent_is_shell | 0.114 |
+| argc | 0.109 |
+| ppid_init | 0.048 |
+| name_is_shell | 0.048 |
+| parent_is_net_service | 0.038 |
+| mnt_ns_host | 0.034 |
+| children | 0.024 |
+| threads | 0.009 |
+| cmdline_has_devtcp | 0.007 |
+| cmdline_has_download_exec | 0.002 |
+| n_connections | 0.001 |
+| exe_in_tmp | 0.001 |
+| n_outbound_uncommon_port | 0.001 |
+| name_is_known_tool | 0.001 |
 | pid_low | 0.000 |
-| exe_in_tmp | 0.000 |
-| n_connections | 0.000 |
-| n_outbound_uncommon_port | 0.000 |
 | exe_deleted | 0.000 |
-| name_is_known_tool | 0.000 |
-| cmdline_has_devtcp | 0.000 |
-| cmdline_has_download_exec | 0.000 |
 
 ## Caveats
 - BETH is one honeypot campaign (a single attack family) on a small host set; high scores

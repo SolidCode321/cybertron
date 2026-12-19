@@ -107,6 +107,7 @@ class HostVerdict:
     score: float | None = None
 
 
+DOWNLOAD_EXEC = re.compile(r"(curl|wget)\b[^|;]*\|\s*(sudo\s+)?(ba|da|z)?sh\b")
 SYSTEM_PREFIXES = ("/usr/", "/bin/", "/sbin/", "/lib/", "/lib64/", "/opt/", "/snap/")
 
 
@@ -161,6 +162,14 @@ def process_rules(e: dict[str, Any]) -> HostVerdict | None:
             "reverse_shell",
             "high",
             f"A program is connecting a command shell to a remote computer ({_short(cmd, 60)}).",
+            subject,
+            d,
+        )
+    if DOWNLOAD_EXEC.search(cmd):
+        return _hit(
+            "download_exec",
+            "high",
+            f"A script was downloaded from the internet and run straight away ({_short(cmd, 60)}).",
             subject,
             d,
         )

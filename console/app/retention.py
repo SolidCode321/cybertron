@@ -1,7 +1,7 @@
 """Data retention (docs/CONTRACT.md "Data retention"). Run hourly by the worker.
 
-- flows older than ``FLOW_RETENTION_DAYS`` (by ``received_at``); alerts that pointed at them
-  keep working with ``flow_id = NULL``;
+- flows and host events older than ``FLOW_RETENTION_DAYS`` (by ``received_at``); alerts that
+  pointed at them keep working with ``flow_id = NULL``;
 - alerts older than ``ALERT_RETENTION_DAYS``;
 - flows and alerts of households whose plan keeps less history (app.core.plans), never
   longer than the global limits above;
@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.plans import PLANS
-from app.models import Alert, AuditEvent, EnrollmentToken, Flow, Invite, User, UserToken
+from app.models import Alert, AuditEvent, EnrollmentToken, Flow, HostEvent, Invite, User, UserToken
 
 log = logging.getLogger("cybertron.retention")
 
@@ -72,6 +72,12 @@ def run_cleanup(
             Flow.received_at < now - timedelta(days=s.flow_retention_days),
             batch_size,
         ),
+        "host_events": _delete_batched(
+            session,
+            HostEvent,
+            HostEvent.received_at < now - timedelta(days=s.flow_retention_days),
+            batch_size,
+        ),
         "alerts": _delete_batched(
             session,
             Alert,
@@ -114,6 +120,14 @@ def run_cleanup(
                 session,
                 Flow,
                 Flow.user_id.in_(owners) & (Flow.received_at < now - timedelta(days=days)),
+                batch_size,
+            )
+        if days < s.flow_retention_days:
+            counts["host_events"] += _delete_batched(
+                session,
+                HostEvent,
+                HostEvent.user_id.in_(owners)
+                & (HostEvent.received_at < now - timedelta(days=days)),
                 batch_size,
             )
         if days < s.alert_retention_days:

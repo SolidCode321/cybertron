@@ -2,12 +2,13 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 import redis
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_agent
 from app.core.db import get_db
-from app.ingest.stream import get_redis, publish_flows
+from app.host_schemas import HostBatch
+from app.ingest.stream import get_redis, publish_flows, publish_host
 from app.models import Agent
 from app.models.base import as_utc
 from app.schemas import FlowRecord, IngestAccepted, IngestBatch
@@ -20,10 +21,12 @@ router = APIRouter(prefix="/ingest", tags=["ingest"])
 LAST_SEEN_RESOLUTION = timedelta(seconds=10)
 
 
-def _accept(flows: list[FlowRecord], agent: Agent, db: Session, redis_client) -> IngestAccepted:
+def _accept(
+    flows: list[FlowRecord], agent: Agent, db: Session, redis_client, publish=publish_flows
+) -> IngestAccepted:
     payload = [f.model_dump(exclude_none=True) for f in flows]
     try:
-        publish_flows(redis_client, agent.user_id, agent.id, payload)
+        publish(redis_client, agent.user_id, agent.id, payload)
     except Exception as exc:  # redis.RedisError, connection errors, ...
         # CT3-03: Redis runs with --maxmemory + noeviction, so a full ingest buffer refuses
         # the write ("OOM command not allowed ...") instead of silently dropping flows. The
@@ -61,3 +64,27 @@ def ingest_batch(
     redis_client=Depends(get_redis),
 ) -> IngestAccepted:
     return _accept(batch.flows, agent, db, redis_client)
+
+
+MAX_HOST_BODY = 1024 * 1024
+
+
+def _host_size_limit(request: Request) -> None:
+    # shortcut: trusts Content-Length (the reverse proxy caps chunked bodies), fine for now.
+    if int(request.headers.get("content-length") or 0) > MAX_HOST_BODY:
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "Batch too large")
+
+
+@router.post(
+    "/host",
+    response_model=IngestAccepted,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(_host_size_limit)],
+)
+def ingest_host(
+    batch: HostBatch,
+    agent: Agent = Depends(get_current_agent),
+    db: Session = Depends(get_db),
+    redis_client=Depends(get_redis),
+) -> IngestAccepted:
+    return _accept(batch.events, agent, db, redis_client, publish=publish_host)

@@ -284,6 +284,30 @@ export const copy = {
     ml: 'AI model',
     anomaly: 'Unusual behaviour',
     none: 'Not checked',
+    host_rules: 'Program rules',
+    host_ml: 'AI model (programs)',
+    host_baseline: 'Unusual program',
+  },
+
+  // Warnings about programs and files on a device (not network traffic).
+  host: {
+    program: 'Program',
+    network: 'Network',
+    headline: (device) => `Something looks off on ${device}`,
+    explain:
+      'CyberTron watches which programs run on your devices and which important files change. This one looked unusual or risky.',
+    todo:
+      'If you started this yourself, it is fine. If you do not recognise it, close the program, update the device and change its passwords.',
+    newProgramExplain:
+      'This program has not run on this device before. New programs are normal after installing software, so this is only a gentle heads-up.',
+    newProgramTodo: 'If you installed or opened it, choose “Mark as normal” and CyberTron will stop mentioning it.',
+    markNormal: 'Mark as normal',
+    markNormalLong: 'This program is normal on this device',
+    programs: 'Programs',
+    programsLead: 'Programs recently running on this device.',
+    programsEmpty: 'No programs reported yet.',
+    programsLoadError: 'Could not load the programs.',
+    cols: { name: 'Program', user: 'User', started: 'Started', connections: 'Connections' },
   },
 
   // Per-kind wording. `headline(src, dst)` gets resolved plain-language names.

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import Tenant, get_tenant, require_writer
 from app.core import audit, plans
 from app.core.db import get_db
+from app.detection.host import mark_normal
 from app.models import Alert
 from app.schemas import AlertOut, AlertPatch, AlertStatus
 
@@ -58,6 +59,29 @@ def update_alert(
         request,
         status=body.status,
     )
+    db.commit()
+    db.refresh(alert)
+    return alert
+
+
+@router.post("/{alert_id}/mark-normal", response_model=AlertOut)
+def mark_alert_normal(
+    alert_id: uuid.UUID,
+    request: Request,
+    tenant: Tenant = Depends(require_writer),
+    db: Session = Depends(get_db),
+) -> Alert:
+    """host_baseline alerts: teach the device's baseline that this program is normal."""
+    alert = db.scalar(select(Alert).where(Alert.id == alert_id, Alert.user_id == tenant.owner_id))
+    if alert is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Alert not found")
+    if alert.tier != "host_baseline" or not alert.detail:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Not a new-program alert")
+    now = datetime.now(UTC)
+    mark_normal(db, alert.agent_id, alert.detail, now)
+    alert.status = "false_positive"
+    alert.updated_at = now
+    audit.record(db, tenant.owner_id, tenant.user.id, "alert_marked_normal", str(alert.id), request)
     db.commit()
     db.refresh(alert)
     return alert

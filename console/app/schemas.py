@@ -483,6 +483,16 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
+class FlowProcess(BaseModel):
+    """Process owning the flow's local socket (agent-side attribution)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    pid: int | None = Field(default=None, ge=0, le=2**31)
+    name: CleanStr | None = Field(default=None, max_length=64)
+    exe: CleanStr | None = Field(default=None, max_length=512)
+
+
 class FlowRecord(BaseModel):
     """Agent → console flow record (the stable contract). Unknown fields are ignored."""
 
@@ -508,6 +518,7 @@ class FlowRecord(BaseModel):
     application_name: CleanStr | None = Field(default=None, max_length=128)
     requested_server_name: CleanStr | None = Field(default=None, max_length=255)
     features: dict[FeatureKey, FiniteFloat] | None = Field(default=None, max_length=MAX_FEATURES)
+    process: FlowProcess | None = None
 
     @field_validator("src_ip", "dst_ip", "src_mac")
     @classmethod
@@ -583,6 +594,7 @@ class AlertOut(BaseModel):
     # Alert aggregation v2: how many times this activity was seen, and when last.
     occurrences: int = 1
     last_seen_at: UTCDateTime | None = None
+    detail: dict | None = None
 
 
 class AlertPatch(BaseModel):

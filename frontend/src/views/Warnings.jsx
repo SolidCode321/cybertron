@@ -55,6 +55,19 @@ export default function Warnings() {
     }
   }
 
+  async function markNormal(alert) {
+    setActionError('');
+    setPending(alert.id);
+    try {
+      await api.markAlertNormal(alert.id);
+      await alerts.reload();
+    } catch (e) {
+      setActionError(e.message);
+    } finally {
+      setPending(null);
+    }
+  }
+
   return (
     <section className="page">
       <PageHeader title={W.title} lead={W.lead}>
@@ -90,6 +103,7 @@ export default function Warnings() {
                   info={describeAlert(a, directory)}
                   busy={pending === a.id || !canWrite}
                   onStatus={setStatus}
+                  onMarkNormal={markNormal}
                   onPromote={(alert, action) => setPromote({ alert, action })}
                 />
               ))}

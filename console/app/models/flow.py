@@ -59,6 +59,8 @@ class Flow(Base):
     application: Mapped[str | None] = mapped_column(String(128), nullable=True)
     server_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     features: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    # Owning process reported by the agent: {pid, name, exe}.
+    process: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     verdict: Mapped[str] = mapped_column(String(16), nullable=False, default="unknown")
     confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     reason: Mapped[str | None] = mapped_column(String(512), nullable=True)

@@ -107,6 +107,9 @@ class HostVerdict:
     score: float | None = None
 
 
+SYSTEM_PREFIXES = ("/usr/", "/bin/", "/sbin/", "/lib/", "/lib64/", "/opt/", "/snap/")
+
+
 def _hit(rule: str, sev: str, reason: str, subject: str, detail: dict, **extra) -> HostVerdict:
     return HostVerdict(
         SEVERITY_VERDICT[sev],
@@ -193,7 +196,8 @@ def process_rules(e: dict[str, Any]) -> HostVerdict | None:
             subject,
             d,
         )
-    if e.get("exe_deleted"):
+    # A package upgrade replaces binaries under system folders while old processes keep running.
+    if e.get("exe_deleted") and not (exe or "").startswith(SYSTEM_PREFIXES):
         return _hit(
             "exe_deleted",
             "high",

@@ -91,7 +91,7 @@ BAD = [
     ("miner", proc(name="xmrig", exe="/usr/bin/xmrig")),
     ("miner", proc(name="python3", cmdline="python3 m.py --url stratum+tcp://pool:3333")),
     ("tmp_exec", proc(name="x", exe="/tmp/x")),
-    ("exe_deleted", proc(name="agent", exe="/usr/bin/agent", exe_deleted=True)),
+    ("exe_deleted", proc(name="agent", exe="/home/u/.cache/agent", exe_deleted=True)),
     ("scanner", proc(name="nmap")),
     ("persistence", fil(path="/etc/cron.d/evil")),
     ("credentials", fil(category="credentials", path="/etc/passwd", change="modified")),
@@ -100,6 +100,7 @@ BAD = [
     ("new_suid", fil(category="system_bin", path="/usr/bin/x", change="mode", mode="4755")),
 ]
 BENIGN = [
+    proc(name="dbus-daemon", exe="/usr/bin/dbus-daemon", exe_deleted=True),  # package upgrade
     proc(name="bash", parent_name="sshd"),  # interactive login
     proc(name="bash", parent_name="sshd", connections=[]),
     proc(name="-bash", parent_name="login"),

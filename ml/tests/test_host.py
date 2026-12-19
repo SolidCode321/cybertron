@@ -32,7 +32,6 @@ def test_flags():
     assert f["cmdline_has_devtcp"] == f["cmdline_has_download_exec"] == 1
     assert f["n_connections"] == 2 and f["n_outbound_uncommon_port"] == 1
     assert feat({"name": "bash", "uid": 1000})["name_is_shell"] == 1
-    assert feat({"uid": 1000})["uid_system"] == 0
 
 
 COLS = ["timestamp", "processId", "threadId", "parentProcessId", "userId", "mountNamespace",

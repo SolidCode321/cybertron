@@ -8,14 +8,14 @@ from __future__ import annotations
 
 import math
 import re
-from collections import Counter
 from typing import Any
 
-HOST_FEATURE_VERSION = "1"
+# v2: dropped uid_system/name_len/name_entropy (they encoded "a person is logged in" and
+# memorised BETH program names, not behaviour); open files capped at 20 like the agent sends.
+HOST_FEATURE_VERSION = "2"
 
 HOST_FEATURES: list[str] = [
     "uid_root",
-    "uid_system",
     "pid_low",
     "ppid_init",
     "mnt_ns_host",
@@ -33,8 +33,6 @@ HOST_FEATURES: list[str] = [
     "name_is_known_tool",
     "cmdline_has_devtcp",
     "cmdline_has_download_exec",
-    "name_len",
-    "name_entropy",
 ]
 
 SHELLS = {"sh", "bash", "dash", "zsh", "ksh", "csh", "tcsh", "fish", "ash"}
@@ -70,13 +68,6 @@ def _base(name: str) -> str:
     return name.rsplit("/", 1)[-1].lower()
 
 
-def _entropy(s: str) -> float:
-    if not s:
-        return 0.0
-    n = len(s)
-    return -sum(c / n * math.log2(c / n) for c in Counter(s).values())
-
-
 def host_vector(event: dict) -> list[float]:
     """Feature vector (order = HOST_FEATURES) for one process HostEvent."""
     e = event if isinstance(event, dict) else {}
@@ -101,12 +92,11 @@ def host_vector(event: dict) -> list[float]:
         argc = len(cmd.split())
     f = [
         uid == 0,
-        0 <= uid < 1000,
         0 <= pid < 3,
         0 <= ppid <= 2,
         e.get("mnt_ns_host") is True,
         _num(argc),
-        _num(e.get("n_open_files"), len(_lst(e.get("open_files")))),
+        min(_num(e.get("n_open_files"), len(_lst(e.get("open_files")))), 20),
         len(conns),
         uncommon,
         _num(e.get("children")),
@@ -119,7 +109,5 @@ def host_vector(event: dict) -> list[float]:
         nb in KNOWN_TOOLS,
         "/dev/tcp/" in cmd or "/dev/udp/" in cmd,
         bool(_DL_EXEC.search(cmd)),
-        len(name),
-        _entropy(name),
     ]
     return [float(x) for x in f]

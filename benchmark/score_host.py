@@ -48,7 +48,10 @@ def score(runs: list[dict], alerts: list[dict], horizon_ms: int) -> list[dict]:
     return rows
 
 
-def label_events(events: list[dict]) -> list[dict]:
+def label_events(events: list[dict], runs: list[dict] | None = None) -> list[dict]:
+    """atk-* chain -> 1, ben-* chain -> 0; with runs, unmarked events outside every attack window
+    (+-60 s) are the device's own background activity -> 0."""
+    attack = [(int(r["start_ms"]) - 60000, int(r["end_ms"]) + 60000) for r in runs or [] if r["label"] == "1"]
     out = []
     for e in events:
         if e.get("kind") != "process":
@@ -58,6 +61,8 @@ def label_events(events: list[dict]) -> list[dict]:
             out.append({**e, "label": 1})
         elif any(n.startswith("ben-") for n in names):
             out.append({**e, "label": 0})
+        elif runs is not None and not any(lo <= int(e.get("ts_ms", 0)) <= hi for lo, hi in attack):
+            out.append({**e, "label": 0, "background": True})
     return out
 
 
@@ -88,7 +93,7 @@ def main() -> None:
     (out / "host_score.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines[-1:]))
     if a.events and a.lab_out:
-        lab = label_events(_jsonl(a.events))
+        lab = label_events(_jsonl(a.events), runs)
         Path(a.lab_out).write_text("".join(json.dumps(e) + "\n" for e in lab))
         print(f"lab events: {len(lab)} ({sum(e['label'] for e in lab)} attack)")
 

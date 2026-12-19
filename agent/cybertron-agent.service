@@ -1,5 +1,5 @@
 [Unit]
-Description=CyberTron endpoint agent (flow + host telemetry, detection-only)
+Description=CyberTron endpoint agent (flow + host telemetry, detection + one-click response)
 Documentation=https://github.com/SolidCode321/cybertron
 After=network-online.target
 Wants=network-online.target
@@ -12,9 +12,10 @@ ExecStart=/opt/cybertron/venv/bin/cybertron-agent run --config /etc/cybertron/ag
 Restart=always
 RestartSec=5
 # Packet capture needs raw sockets; promiscuous mode needs NET_ADMIN.
+# Response: KILL = signal other users' processes, DAC_OVERRIDE/FOWNER = move/chmod other users' files.
 # Host telemetry: NET_ADMIN = exec notifications, SYS_PTRACE = other users' /proc, DAC_READ_SEARCH = watched files.
-AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
-CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_KILL CAP_DAC_OVERRIDE CAP_FOWNER CAP_CHOWN
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_KILL CAP_DAC_OVERRIDE CAP_FOWNER CAP_CHOWN
 NoNewPrivileges=yes
 ProtectSystem=strict
 # Host telemetry must see the real /tmp and home dirs (read-only).
@@ -25,7 +26,9 @@ ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 ReadOnlyPaths=/etc/cybertron
-ReadWritePaths=/var/lib/cybertron
+# Response writes: quarantine state + the dirs that quarantine/restore may unlink from or write to
+# (ProtectSystem=strict makes everything else read-only). /home overrides ProtectHome=read-only.
+ReadWritePaths=/var/lib/cybertron /tmp /var/tmp /dev/shm /home /root /opt /usr/local /etc/cron.d /etc/cron.hourly /etc/cron.daily /etc/cron.weekly /etc/cron.monthly /etc/systemd/system
 Environment=PYTHONUNBUFFERED=1
 # Give the agent time to flush its buffer on stop.
 TimeoutStopSec=30

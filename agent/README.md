@@ -163,3 +163,20 @@ or blocked). Events go to `POST /api/v1/ingest/host` with their own local buffer
   `ProtectHome=read-only` and no `PrivateTmp` so the real `/tmp` and home dirs are visible.
   Docker mode needs `--pid host` plus the same caps (install.sh sets them). Without them the
   agent still works with reduced visibility.
+
+## One-click response (v0.5.0)
+
+The agent polls `GET /api/v1/agent/actions` every 10 s and runs `kill_process`, `quarantine_file`,
+`restore_file`, `block_ip`, `unblock_ip`, reporting `done|failed|refused`. The console is treated
+as untrusted: every action is re-validated locally (pid/start_ms match, protected pids, allowed
+path roots with symlink/`..` resolution, no private/console/gateway/DNS IPs, TTL <= 7 d).
+Quarantined files go to `/var/lib/cybertron/quarantine/<sha256>` (mode 000) with a JSON sidecar.
+Blocks use `nft` table `inet cybertron` (sets `block4`/`block6` with timeouts).
+Disable with `cybertron-agent run --no-response` or `"response_actions": false` (reports `refused`).
+
+Extra capabilities in the systemd unit, and why: `CAP_KILL` (signal other users' processes),
+`CAP_DAC_OVERRIDE` + `CAP_FOWNER` (read, unlink and chmod other users' files; restore chowns
+files back, which also needs `CAP_CHOWN` if the owner differs from the agent). `CAP_NET_ADMIN`
+(already granted) drives nftables. `ProtectSystem=strict` makes the filesystem read-only, so the
+allowed quarantine roots are listed in `ReadWritePaths` (rename/unlink needs write on the source
+directory). `/etc/crontab` itself is not covered (its directory `/etc` stays read-only).

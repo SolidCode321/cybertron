@@ -14,6 +14,7 @@ RUN set -eux; \
     find agent -name '*.pyc' -delete; \
     tar --owner=0 --group=0 --numeric-owner -czf /srv/agent-dist/cybertron-agent.tar.gz agent; \
     cp agent/install.sh /srv/agent-dist/install.sh; \
+    cp agent/install.ps1 /srv/agent-dist/install.ps1; \
     chmod 0644 /srv/agent-dist/*
 
 # ---- stage 2: runtime ----------------------------------------------------------------

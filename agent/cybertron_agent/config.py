@@ -1,4 +1,5 @@
-"""Agent configuration: a small JSON file, by default /etc/cybertron/agent.json."""
+"""Agent configuration: a small JSON file, by default /etc/cybertron/agent.json
+(Windows: %ProgramData%\\CyberTron\\agent.json)."""
 
 from __future__ import annotations
 
@@ -9,7 +10,9 @@ import tempfile
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
-DEFAULT_CONFIG_PATH = "/etc/cybertron/agent.json"
+from cybertron_agent.platforms import current as _plat
+
+DEFAULT_CONFIG_PATH = _plat.CONFIG_PATH
 CONFIG_ENV_VAR = "CYBERTRON_CONFIG"
 CONFIG_FILE_MODE = 0o640
 
@@ -27,7 +30,7 @@ class AgentConfig:
     # (idle) or after this total duration (active). Lower = faster alerts, more split flows.
     idle_timeout_s: int = 15
     active_timeout_s: int = 120
-    buffer_path: str = "/var/lib/cybertron/buffer.db"
+    buffer_path: str = os.path.join(_plat.STATE_DIR, "buffer.db")
     max_buffer_rows: int = 200_000
     host_monitoring: bool = True  # process + file telemetry (see README)
     response_actions: bool = True  # execute one-click response actions from the console
@@ -69,7 +72,8 @@ def save_config(cfg: AgentConfig, path: str | os.PathLike) -> Path:
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".agent.", suffix=".json.tmp", dir=str(p.parent))
     try:
-        os.fchmod(fd, CONFIG_FILE_MODE)
+        if hasattr(os, "fchmod"):  # Windows: the installer's ACL on the directory protects it
+            os.fchmod(fd, CONFIG_FILE_MODE)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(cfg.to_dict(), fh, indent=2, sort_keys=True)
             fh.write("\n")

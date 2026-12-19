@@ -24,6 +24,17 @@ def roots(tmp_path, monkeypatch):
     return allowed
 
 
+@pytest.fixture
+def linux(monkeypatch):
+    """Run the Linux code paths (nftables, resolv.conf, contract roots) on any OS."""
+    from cybertron_agent.platforms import linux as lx
+
+    monkeypatch.setattr(respond, "IS_LINUX", True)
+    monkeypatch.setattr(respond, "P", lx)
+    for name in ("ALLOWED_ROOTS", "ALLOWED_PREFIXES", "DENIED_ROOTS"):
+        monkeypatch.setattr(respond, name, getattr(lx, name))
+
+
 # ---- files
 def test_quarantine_restore_roundtrip(roots):
     f = roots / "evil.sh"
@@ -33,15 +44,16 @@ def test_quarantine_restore_roundtrip(roots):
     assert not f.exists()
     sha = msg.split()[-1]
     blob = respond.QUARANTINE_DIR / sha
-    assert oct(blob.stat().st_mode & 0o777) == "0o0"
+    assert os.name != "posix" or oct(blob.stat().st_mode & 0o777) == "0o0"
     meta = json.loads((respond.QUARANTINE_DIR / f"{sha}.json").read_text())
     assert (
         meta["orig_path"] == str(f)
-        and meta["mode"] == 0o754
+        and (os.name != "posix" or meta["mode"] == 0o754)
         and {"uid", "gid", "mtime", "ts"} <= set(meta)
     )
     respond.restore_file({"sha256": sha})
-    assert f.read_text() == "payload" and f.stat().st_mode & 0o777 == 0o754
+    assert f.read_text() == "payload"
+    assert os.name != "posix" or f.stat().st_mode & 0o777 == 0o754
     assert not blob.exists()
 
 
@@ -151,7 +163,7 @@ def test_block_bad_ttl(net, ttl):
         respond.block_ip({"ip": "1.2.3.4", "ttl_s": ttl}, "https://c.example")
 
 
-def test_block_unblock_nft_commands(net):
+def test_block_unblock_nft_commands(linux, net):
     respond.block_ip({"ip": "1.2.3.4", "ttl_s": 3600}, "https://c.example")
     (c1, script), (c2, _) = net
     assert c1 == ["nft", "-f", "-"] and "table inet cybertron" in script and "@block4" in script
@@ -266,7 +278,7 @@ def test_ct4_06_cgnat_never_blocked(net, ip):
     assert net == []
 
 
-def test_ct4_06_upstream_dns_behind_resolved_is_protected(tmp_path, monkeypatch):
+def test_ct4_06_upstream_dns_behind_resolved_is_protected(linux, tmp_path, monkeypatch):
     stub, up = tmp_path / "stub", tmp_path / "up"
     stub.write_text("nameserver 127.0.0.53\n")
     up.write_text("# resolved\nnameserver 9.9.9.10\n")
@@ -274,10 +286,11 @@ def test_ct4_06_upstream_dns_behind_resolved_is_protected(tmp_path, monkeypatch)
     assert respond._nameservers() == {"127.0.0.53", "9.9.9.10"}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX path syntax")
 @pytest.mark.parametrize(
     "path", ["/etc/crontab", "/etc/cronjunk", "/etc/systemd/system.conf", "/etc/systemd/systemd-x"]
 )
-def test_ct4_07_etc_prefixes_need_a_separator(monkeypatch, path):
+def test_ct4_07_etc_prefixes_need_a_separator(linux, monkeypatch, path):
     monkeypatch.setattr(respond.os.path, "realpath", lambda p: p)  # macOS: /etc -> /private/etc
     with pytest.raises(Refused):
         respond._checked_path(path)

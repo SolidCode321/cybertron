@@ -40,6 +40,17 @@ def install_command(public_base: str, token: str) -> str:
     )
 
 
+def install_commands(public_base: str, token: str) -> dict[str, str]:
+    """One-liners per OS for the "Add a device" dialog (macOS uses the same install.sh)."""
+    unix = install_command(public_base, token)
+    windows = (
+        "[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; "
+        f"& ([scriptblock]::Create((irm {public_base}/install.ps1))) "
+        f"-Console {public_base} -Token {token}"
+    )
+    return {"linux": unix, "macos": unix, "windows": windows}
+
+
 def agent_out(
     agent: Agent, now: datetime | None = None, baseline: BaselineOut | None = None
 ) -> AgentOut:
@@ -97,6 +108,7 @@ def create_enrollment_token(
         token=token,
         expires_at=expires_at,
         install_command=install_command(settings.public_base, token),
+        install_commands=install_commands(settings.public_base, token),
     )
 
 

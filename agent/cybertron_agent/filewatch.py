@@ -1,4 +1,7 @@
-"""File integrity watch: stat/hash poll of persistence, credential, tmp and system-bin paths."""
+"""File integrity watch: stat/hash poll of persistence, credential, tmp and system-bin paths.
+
+The path lists are per OS (cybertron_agent/platforms/*.FILE_WATCH); the categories are the
+contract's four on every OS."""
 
 from __future__ import annotations
 
@@ -11,42 +14,15 @@ import time
 
 import psutil
 
+from cybertron_agent.platforms import current as _plat
+
 log = logging.getLogger(__name__)
 
 MAX_HASH_BYTES = 50 * 1024 * 1024
 MAX_FILES = 50_000  # tracked paths overall
 MAX_HASHES = 300  # hashes per cycle
-_TMP = ("/tmp", "/var/tmp", "/dev/shm")
-_BIN = ("/usr/bin", "/usr/sbin", "/bin", "/sbin")
-_PERSIST = (
-    "/etc/crontab",
-    "/etc/cron.d",
-    "/etc/cron.daily",
-    "/etc/cron.hourly",
-    "/etc/cron.weekly",
-    "/etc/cron.monthly",
-    "/var/spool/cron",
-    "/etc/systemd/system",
-    "/etc/rc.local",
-    "/etc/init.d",
-    "/etc/profile",
-    "/etc/profile.d",
-    "/etc/bash.bashrc",
-    "/etc/ld.so.preload",
-    "/root/.bashrc",
-    "/root/.profile",
-    "/home/*/.bashrc",
-    "/home/*/.profile",
-)
-_CRED = (
-    "/etc/passwd",
-    "/etc/shadow",
-    "/etc/group",
-    "/etc/sudoers",
-    "/etc/sudoers.d",
-    "/root/.ssh/authorized_keys",
-    "/home/*/.ssh/authorized_keys",
-)
+_W = _plat.FILE_WATCH  # per-OS watch lists, see cybertron_agent/platforms
+_PERSIST, _CRED, _TMP, _BIN = _W["persistence"], _W["credentials"], _W["tmp_exec"], _W["system_bin"]
 
 
 def _files(root: str, depth: int):
@@ -69,7 +45,7 @@ def _files(root: str, depth: int):
 def _is_elf(path: str) -> bool:
     try:
         with open(path, "rb") as f:
-            return f.read(4) == b"\x7fELF"
+            return f.read(4).startswith(_plat.EXEC_MAGIC)
     except OSError:
         return False
 

@@ -41,7 +41,7 @@ Optional console: `MODEL_DIR` (default `/srv/models`, Tier 2/3 artifacts), `LOG_
 | `GET /auth/me` | user | → `{id,email,created_at}` |
 | `POST /auth/logout` | optional | → 204; revokes the presented token, clears the cookie (see "Session revocation") |
 | `POST /auth/logout-all` | user | → 204; invalidates every token of the user, clears the cookie |
-| `POST /agents/enrollment-tokens` | user | `{}` → 201 `{token,expires_at,install_command}` where install_command = `curl -fsSL {PUBLIC_URL}/install.sh \| sudo bash -s -- --console {PUBLIC_URL} --token {token}` |
+| `POST /agents/enrollment-tokens` | user | `{}` → 201 `{token,expires_at,install_command,install_commands}` where install_command = `curl -fsSL {PUBLIC_URL}/install.sh \| sudo bash -s -- --console {PUBLIC_URL} --token {token}` and install_commands = `{linux, macos, windows}` (macOS = install_command; windows = `[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; & ([scriptblock]::Create((irm {PUBLIC_URL}/install.ps1))) -Console {PUBLIC_URL} -Token {token}`) |
 | `POST /agents/enroll` | none (token in body) | `{token,name,hostname?,os?,agent_version?}` → 201 `{agent_id,api_key,ingest_url}`; 401 invalid/used/expired token |
 | `GET /agents` | user | → `[{id,name,hostname,os,agent_version,key_prefix,created_at,last_seen_at,revoked_at,online}]` (`online` = last_seen within 120 s) |
 | `DELETE /agents/{id}` | user | → 204, sets revoked_at (key stops working). 404 if not owner |
@@ -51,7 +51,8 @@ Optional console: `MODEL_DIR` (default `/srv/models`, Tier 2/3 artifacts), `LOG_
 | `GET /alerts?status=&limit=100` | user | → `[{id,agent_id,flow_id,created_at,severity,verdict,confidence,tier,reason,src_ip,dst_ip,dst_port,status}]` newest first |
 | `PATCH /alerts/{id}` | user | `{status: open\|acknowledged\|resolved\|false_positive}` → alert |
 | `GET /stats` | user | → `{agents,agents_online,flows_24h,alerts_open}` |
-| `GET /install.sh` (no `/api/v1` prefix) | none | agent installer, `text/x-shellscript` |
+| `GET /install.sh` (no `/api/v1` prefix) | none | agent installer (Linux + macOS), `text/x-shellscript` |
+| `GET /install.ps1` (no `/api/v1` prefix) | none | Windows agent installer, `text/plain` |
 | `GET /downloads/cybertron-agent.tar.gz` | none | agent source tarball; top-level dir `agent/` |
 
 Tenant isolation: every user-auth endpoint filters by the caller's `user_id`; other tenants' ids → 404.
@@ -976,3 +977,12 @@ Safety (console): block_ip only public addresses (no IPv6 form embedding IPv4: N
 well-known public DNS resolvers, ttl <= 7 d; quarantine only under /tmp,/var/tmp,/dev/shm,/home,/root,
 /opt,/usr/local,/etc/cron.*,/etc/systemd/system/ (not /etc/crontab, not /opt/cybertron/); kill needs pid > 1 and start_ms.
 Audit actions: `incident_status`, `response_action`, `response_undo`.
+
+# Agents on macOS and Windows (agent 0.6.0)
+Same FlowRecord / HostEvent / action contract on every OS; see agent/README.md "macOS and
+Windows". Differences visible to the console: `source="exec"` off Linux comes from a 250 ms pid
+watcher; Windows agents without Npcap send connection-table flows (no `features`, extra field
+`"capture": "conntable"`, ignored by the console); macOS blocks use pf anchor
+`com.apple/cybertron` table `cybertron_block`, Windows uses firewall rules `CyberTron-block-<ip>`;
+on both the agent removes expired blocks itself. Quarantine lives in the OS state dir
+(`/var/lib/cybertron/quarantine`, `%ProgramData%\CyberTron\quarantine`).

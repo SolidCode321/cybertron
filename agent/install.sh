@@ -6,6 +6,9 @@
 #
 # Native mode (default): uv-managed Python 3.12 venv in /opt/cybertron, systemd service
 # "cybertron-agent" running as the unprivileged user "cybertron" with CAP_NET_RAW/CAP_NET_ADMIN/CAP_SYS_PTRACE/CAP_DAC_READ_SEARCH.
+# macOS: same paths, launchd daemon "com.cybertron.agent" running as root (macOS has no
+# capabilities: packet capture, pf and other users' processes need root). Windows: install.ps1.
+# Bash 3.2 compatible (macOS /bin/bash): no mapfile.
 # Docker mode (--docker): builds the agent image locally and runs it with --network host.
 # Re-running without --token upgrades the agent in place and keeps the existing enrollment.
 set -euo pipefail
@@ -19,6 +22,9 @@ SRC_DIR="$PREFIX/src"
 SERVICE=cybertron-agent
 UNIT_PATH="/etc/systemd/system/$SERVICE.service"
 SVC_USER=cybertron
+PLIST=/Library/LaunchDaemons/com.cybertron.agent.plist
+LABEL=com.cybertron.agent
+MAC_LOG=/var/log/cybertron-agent.log
 IMAGE=cybertron-agent:latest
 CONTAINER=cybertron-agent
 
@@ -30,6 +36,7 @@ INSECURE=0
 DOCKER=0
 UNINSTALL=0
 PKG_MGR=""
+OS_NAME="$(uname -s)"
 
 log() { printf '\033[1;36m[cybertron]\033[0m %s\n' "$*" >&2; }
 warn() { printf '\033[1;33m[cybertron] WARNING:\033[0m %s\n' "$*" >&2; }
@@ -84,7 +91,12 @@ config_value() {
 }
 
 detect_os() {
-  [[ "$(uname -s)" == "Linux" ]] || die "this installer supports Linux only (see README for macOS dev setup)"
+  if [[ $OS_NAME == Darwin ]]; then
+    PKG_MGR=none
+    log "detected macOS $(sw_vers -productVersion 2>/dev/null || echo '?') ($(uname -m))"
+    return
+  fi
+  [[ $OS_NAME == Linux ]] || die "unsupported OS $OS_NAME (on Windows use install.ps1)"
   [[ -r /etc/os-release ]] || die "cannot read /etc/os-release; unsupported distribution"
   # Read only the fields we need, in a subshell: sourcing os-release directly would clobber
   # our own variables (it defines NAME=, which overrode --name).
@@ -190,17 +202,21 @@ create_user_and_dirs() {
 }
 
 enroll_args() {
-  # Prints enroll arguments one per line (consumed with mapfile).
-  printf '%s\n' enroll --console "$CONSOLE" --token "$TOKEN" --config "$CONFIG"
-  [[ -n $NAME ]] && printf '%s\n' --name "$NAME"
-  [[ -n $IFACE ]] && printf '%s\n' --interface "$IFACE"
-  [[ $INSECURE -eq 1 ]] && printf '%s\n' --insecure
-  return 0
+  # Fills the global array ENROLL (no mapfile: macOS ships bash 3.2).
+  ENROLL=(enroll --console "$CONSOLE" --token "$TOKEN" --config "$CONFIG")
+  if [[ -n $NAME ]]; then ENROLL+=(--name "$NAME"); fi
+  if [[ -n $IFACE ]]; then ENROLL+=(--interface "$IFACE"); fi
+  if [[ $INSECURE -eq 1 ]]; then ENROLL+=(--insecure); fi
 }
 
 secure_config() {
-  chown root:"$SVC_USER" "$CONFIG"
-  chmod 0640 "$CONFIG"
+  if [[ $OS_NAME == Darwin ]]; then
+    chown root:wheel "$CONFIG"
+    chmod 0600 "$CONFIG"
+  else
+    chown root:"$SVC_USER" "$CONFIG"
+    chmod 0640 "$CONFIG"
+  fi
 }
 
 resolve_mode() {
@@ -231,9 +247,8 @@ install_native() {
   create_user_and_dirs
   if [[ $MODE == enroll ]]; then
     log "enrolling with $CONSOLE"
-    local args
-    mapfile -t args < <(enroll_args)
-    "$VENV/bin/cybertron-agent" "${args[@]}" || die "enrollment failed"
+    enroll_args
+    "$VENV/bin/cybertron-agent" "${ENROLL[@]}" || die "enrollment failed"
   fi
   secure_config
   log "installing systemd unit"
@@ -251,6 +266,60 @@ install_native() {
   log "done. Follow logs with: journalctl -u $SERVICE -f"
 }
 
+write_plist() {
+  cat >"$PLIST" <<PLIST_EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$VENV/bin/cybertron-agent</string>
+    <string>--log-file</string><string>$MAC_LOG</string>
+    <string>run</string>
+    <string>--config</string><string>$CONFIG</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>ExitTimeOut</key><integer>30</integer>
+  <key>EnvironmentVariables</key>
+  <dict><key>PYTHONUNBUFFERED</key><string>1</string></dict>
+</dict>
+</plist>
+PLIST_EOF
+  chown root:wheel "$PLIST"
+  chmod 0644 "$PLIST"
+}
+
+install_macos() {
+  command -v launchctl >/dev/null 2>&1 || die "launchctl not found"
+  fetch_source
+  install_uv
+  install_venv
+  install -d -o root -g wheel -m 0700 "$ETC_DIR" "$STATE_DIR"
+  if [[ $MODE == enroll ]]; then
+    log "enrolling with $CONSOLE"
+    enroll_args
+    "$VENV/bin/cybertron-agent" "${ENROLL[@]}" || die "enrollment failed"
+  fi
+  secure_config
+  log "installing launchd daemon $LABEL"
+  launchctl bootout "system/$LABEL" >/dev/null 2>&1 || true
+  write_plist
+  launchctl bootstrap system "$PLIST" || die "launchctl bootstrap failed"
+  launchctl enable "system/$LABEL" || true
+  sleep 3
+  if [[ "$(launchctl print "system/$LABEL" 2>/dev/null)" == *"state = running"* ]]; then
+    log "daemon $LABEL is running"
+  else
+    warn "daemon $LABEL is not running yet; see $MAC_LOG"
+  fi
+  "$VENV/bin/cybertron-agent" status --config "$CONFIG" || true
+  log "done. Follow logs with: sudo tail -f $MAC_LOG"
+}
+
 install_docker() {
   command -v docker >/dev/null 2>&1 || die "docker is not installed (https://docs.docker.com/engine/install/)"
   command -v curl >/dev/null 2>&1 || die "curl is required"
@@ -262,9 +331,8 @@ install_docker() {
   chmod 0750 "$ETC_DIR" "$STATE_DIR"
   if [[ $MODE == enroll ]]; then
     log "enrolling with $CONSOLE"
-    local args
-    mapfile -t args < <(enroll_args)
-    docker run --rm --network host -v "$ETC_DIR:$ETC_DIR" "$IMAGE" "${args[@]}" ||
+    enroll_args
+    docker run --rm --network host -v "$ETC_DIR:$ETC_DIR" "$IMAGE" "${ENROLL[@]}" ||
       die "enrollment failed"
   fi
   chmod 0640 "$CONFIG"
@@ -281,6 +349,18 @@ install_docker() {
 
 uninstall() {
   log "uninstalling CyberTron agent"
+  if [[ $OS_NAME == Darwin ]]; then
+    launchctl bootout "system/$LABEL" >/dev/null 2>&1 || true
+    rm -f "$PLIST" "$MAC_LOG"*
+    pfctl -a com.apple/cybertron -F all >/dev/null 2>&1 || true
+    if [[ -f "$STATE_DIR/pf.token" ]]; then
+      pfctl -X "$(cat "$STATE_DIR/pf.token")" >/dev/null 2>&1 || true
+    fi
+    rm -rf "$PREFIX" "$ETC_DIR" "$STATE_DIR"
+    log "removed. (Revoke the agent in the console to invalidate its key.)"
+    return
+  fi
+  if command -v nft >/dev/null 2>&1; then nft delete table inet cybertron >/dev/null 2>&1 || true; fi
   if command -v systemctl >/dev/null 2>&1; then
     systemctl disable --now "$SERVICE" >/dev/null 2>&1 || true
     rm -f "$UNIT_PATH"
@@ -309,7 +389,11 @@ main() {
   MODE=""
   resolve_mode
   if [[ $DOCKER -eq 1 ]]; then
+    [[ $OS_NAME == Linux ]] || die "--docker is supported on Linux only"
     install_docker
+  elif [[ $OS_NAME == Darwin ]]; then
+    detect_os
+    install_macos
   else
     detect_os
     install_native

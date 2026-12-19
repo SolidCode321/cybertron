@@ -46,7 +46,7 @@ def test_enroll_saves_key_and_does_not_print_it(tmp_path, session, capsys):
     assert data["api_key"] == "ctk_SECRET" and data["agent_id"] == "agt-123"
     assert data["console_url"] == "https://c.example" and data["interface"] == "eth0"
     assert data["verify_tls"] is True
-    assert stat.S_IMODE(os.stat(cfg_path).st_mode) == 0o640
+    assert os.name != "posix" or stat.S_IMODE(os.stat(cfg_path).st_mode) == 0o640
     call = session.calls[0]
     assert call["url"] == "https://c.example/api/v1/agents/enroll"
     body = call["json"]

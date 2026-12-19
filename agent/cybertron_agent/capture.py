@@ -1,10 +1,14 @@
-"""Live flow capture via nfstream (imported lazily so the rest of the agent works without it)."""
+"""Live flow capture via nfstream (imported lazily so the rest of the agent works without it).
+
+Off Linux, if nfstream cannot capture (Windows without Npcap, macOS libpcap errors) the agent
+falls back to connection-table flows (connflows.py) instead of stopping."""
 
 from __future__ import annotations
 
 import logging
 import platform
 import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -59,6 +63,10 @@ def default_interface() -> str | None:
         return _linux_default_interface()
     if system == "Darwin":
         return _macos_default_interface()
+    if system == "Windows":
+        from cybertron_agent.platforms.windows import default_interface as win
+
+        return win()
     return None
 
 
@@ -78,6 +86,24 @@ def capture_flows(
     interface: str | None, idle_timeout: int = 15, active_timeout: int = 120
 ) -> Iterator[dict]:
     """Yield FlowRecord dicts from live traffic on ``interface`` (auto-detected if None)."""
+    if sys.platform.startswith("linux"):
+        yield from _nfstream_flows(interface, idle_timeout, active_timeout)
+        return
+    try:
+        yield from _nfstream_flows(interface, idle_timeout, active_timeout)
+        return
+    except Exception as exc:
+        log.warning(
+            "packet capture unavailable (%s); using connection-table flows instead "
+            "(approximate, see README)",
+            exc,
+        )
+    from cybertron_agent.connflows import conntable_flows
+
+    yield from conntable_flows(active_timeout)
+
+
+def _nfstream_flows(interface: str | None, idle_timeout: int, active_timeout: int):
     iface = interface or default_interface()
     if not iface:
         raise CaptureUnavailable(

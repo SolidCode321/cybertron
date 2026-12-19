@@ -367,6 +367,7 @@ class EnrollmentTokenOut(BaseModel):
     token: str
     expires_at: UTCDateTime
     install_command: str
+    install_commands: dict[str, str]  # linux / macos / windows
 
 
 class EnrollRequest(BaseModel):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 from pathlib import Path
 
@@ -70,11 +71,12 @@ class HostPipeline:
 
             self._every(10, lambda: self.emit(host_events(self.seed)))
             return
-        from cybertron_agent.execwatch import ExecWatch
+        from cybertron_agent.execwatch import ExecWatch, PidWatch
         from cybertron_agent.filewatch import FileWatch
 
         fw = FileWatch(self.emit)
-        self._execwatch = ExecWatch(self.procmon.observe_exec)
+        watch = ExecWatch if sys.platform.startswith("linux") else PidWatch
+        self._execwatch = watch(self.procmon.observe_exec)
         self._execwatch.start()
         self._every(PROC_POLL_S, self.procmon.poll)
         self._every(FILE_POLL_S, fw.scan)

@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, String, Uuid, text
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Index, Integer, String, Uuid, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -45,3 +45,5 @@ class Alert(Base):
         Integer, nullable=False, default=1, server_default=text("1")
     )
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Host alerts: {"key": aggregation key, "exe"/"pair"/"name"/"path": what it is about}.
+    detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)

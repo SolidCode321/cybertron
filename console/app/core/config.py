@@ -127,6 +127,11 @@ class Settings(BaseSettings):
     flow_dead_letter_stream: str = "cybertron:flows:dead"
     flow_max_deliveries: int = 5
 
+    # Host (process + file) events: separate stream, same worker (docs/CONTRACT.md, Phase 3).
+    host_stream: str = "ct:host"
+    host_dead_letter_stream: str = "ct:host:dead"
+    host_learning_hours: int = 24
+
     # Reverse proxies whose X-Forwarded-For is honoured (CT-03). Comma-separated IPs/CIDRs.
     # Default: loopback + Docker's default bridge address pools (the compose network Caddy
     # lives on). The api port is never published, so only containers can be direct peers.

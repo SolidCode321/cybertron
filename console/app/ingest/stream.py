@@ -41,3 +41,19 @@ def publish_flows(
         maxlen=settings.flow_stream_maxlen,
         approximate=True,
     )
+
+
+def publish_host(
+    client: redis.Redis, user_id: uuid.UUID, agent_id: uuid.UUID, events: Sequence[dict]
+) -> str:
+    settings = get_settings()
+    return client.xadd(
+        settings.host_stream,
+        {
+            "user_id": str(user_id),
+            "agent_id": str(agent_id),
+            "events": json.dumps(list(events), separators=(",", ":"), allow_nan=False),
+        },
+        maxlen=settings.flow_stream_maxlen,
+        approximate=True,
+    )

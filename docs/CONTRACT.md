@@ -853,3 +853,27 @@ Tiers, first final verdict wins — output `{verdict, confidence, reason, tier}`
    After a 24 h learning window, a never-seen pair/exe is a low "new program" anomaly
    (1 alert per agent+exe per 24 h). "Mark as normal" on such an alert adds it to the baseline.
 Alerts reuse `alerts` with `kind` prefixed `host_` and `tier` one of the three names above.
+
+### Implementation notes (console, Phase 3)
+- Endpoint `POST /api/v1/ingest/host` → Redis stream `ct:host` (dead letters `ct:host:dead`,
+  settings `HOST_STREAM` / `HOST_DEAD_LETTER_STREAM` / `HOST_LEARNING_HOURS`). Pydantic models in
+  `console/app/host_schemas.py` (unknown fields ignored, bounded strings/lists, NUL refused);
+  413 above 1 MiB (Content-Length), 422 above 1000 events or on a malformed event. Revoked
+  agents get 401 as for flows. The worker runs a second `Worker` thread (same ack / retry /
+  dead-letter code) on that stream with `process_host_message`.
+- Migration `0012_host_events`: `host_events` (JSONB `data`, indexes `(user_id, ts)` and
+  `(agent_id, ts)`), `host_baseline` (unique `(agent_id, key_type, key)`), `flows.process`
+  (JSON), `alerts.detail` (JSON; host alerts keep `{key, exe, pair, …}` there).
+- Detection: `console/app/detection/host.py`. Rule ids (alert `kind` = `host_<id>`): `service_shell`,
+  `reverse_shell`, `shell_outbound`, `miner`, `tmp_exec`, `exe_deleted`, `scanner` (process);
+  `persistence` (medium), `credentials`, `tmp_exec_file`, `system_bin`, `new_suid` (file; package
+  managers are ignored for `system_bin`). Tier 2 loads `host_classifier.joblib` + `host_card.json`
+  from `MODEL_DIR`, only if `cybertron_ml.host_features` imports and the card's `feature_version` /
+  `features` match; otherwise skipped. Tier 3: learning window of 24 h from the agent's first
+  baseline row, then a never-seen pair or exe is a low `host_new_program` alert (one per agent+exe
+  per 24 h; repeats count as occurrences). Other host alerts aggregate per `rule:subject` for 1 h.
+- API: `GET /api/v1/agents/{id}/processes?limit&offset` (latest observation per process, last 24 h,
+  tenant-scoped); `POST /api/v1/alerts/{id}/mark-normal` (owner/admin only, `host_baseline` alerts,
+  adds pair+exe to the baseline, alert → `false_positive`). `AlertOut.detail` is exposed.
+- Flows: `process` is stored on the flow and ` (program: <name>)` is appended to flow alert reasons.
+- Retention: `host_events` follow the same global and per-plan history days as flows.

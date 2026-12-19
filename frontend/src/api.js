@@ -116,6 +116,8 @@ export const api = {
   flows: (limit = 100) => request('GET', `/flows?limit=${limit}`).then((list) => (list || []).map(cleanFlow)),
   alerts: (limit = 100) => request('GET', `/alerts?limit=${limit}`),
   setAlertStatus: (id, status) => request('PATCH', `/alerts/${encodeURIComponent(id)}`, { status }),
+  markAlertNormal: (id) => request('POST', `/alerts/${encodeURIComponent(id)}/mark-normal`),
+  processes: (agentId, limit = 50) => request('GET', `/agents/${encodeURIComponent(agentId)}/processes?limit=${limit}`),
   // Feedback loop (Phase 1b + 1c-a): {action: deny|allow, field?, scope?: device|all}
   promoteAlert: (id, body) => request('POST', `/alerts/${encodeURIComponent(id)}/promote`, body),
   rules: () => request('GET', '/rules'),

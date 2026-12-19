@@ -6,6 +6,7 @@ from app.models.alert import ALERT_STATUSES, Alert
 from app.models.audit import AuditEvent
 from app.models.baseline import BASELINE_STATUSES, DeviceBaseline
 from app.models.flow import Flow
+from app.models.host import HostBaseline, HostEvent
 from app.models.notification import DIGESTS, NotificationPrefs, Webhook
 from app.models.rule import RULE_ACTIONS, RULE_FIELDS, RULE_SOURCES, Rule
 from app.models.user import (
@@ -32,6 +33,8 @@ __all__ = [
     "DeviceBaseline",
     "EnrollmentToken",
     "Flow",
+    "HostBaseline",
+    "HostEvent",
     "HouseholdMember",
     "Invite",
     "NotificationPrefs",

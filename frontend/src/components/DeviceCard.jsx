@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { api } from '../api.js';
+import { usePoll } from '../usePoll.js';
 import Icon from '../icons.jsx';
 import { copy } from '../copy.js';
 import { deviceIcon } from '../people.js';
@@ -77,6 +79,41 @@ function BaselineDetail({ agent }) {
           D.baseline.learningDetail(n(Math.min(b.eligible_flows, b.min_flows)), n(b.min_flows))
         )}
       </dd>
+    </div>
+  );
+}
+
+/** Programs recently running on a device (host detection, docs/CONTRACT.md Phase 3). */
+function Programs({ agent }) {
+  const H = copy.host;
+  const { data, error, loading } = usePoll(() => api.processes(agent.id, 25), 60000);
+  return (
+    <div className="programs">
+      <h3 className="small">{H.programs}</h3>
+      {error && <p className="small muted">{H.programsLoadError}</p>}
+      {!error && !loading && (data || []).length === 0 && <p className="small muted">{H.programsEmpty}</p>}
+      {(data || []).length > 0 && (
+        <table className="table small">
+          <thead>
+            <tr>
+              <th scope="col">{H.cols.name}</th>
+              <th scope="col">{H.cols.user}</th>
+              <th scope="col">{H.cols.started}</th>
+              <th scope="col">{H.cols.connections}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.map((p) => (
+              <tr key={p.id}>
+                <td className="mono untrusted">{p.name}</td>
+                <td className="untrusted">{p.user || '—'}</td>
+                <td>{relativeTime(new Date(p.start_ms || p.ts).toISOString())}</td>
+                <td>{p.connections}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   );
 }
@@ -179,6 +216,7 @@ export function DeviceCard({ agent, onRemove, onRename }) {
               </div>
             )}
           </dl>
+          {!revoked && agent.online && <Programs agent={agent} />}
           {!revoked && onRemove && (
             <button type="button" className="btn btn-danger-quiet btn-sm" onClick={() => onRemove(agent)}>
               <Icon name="x" size={16} />

@@ -9,7 +9,25 @@ function sides(alert, directory) {
   return { src, dst };
 }
 
+export const isHost = (alert) => String(alert?.tier || '').startsWith('host_');
+
+function describeHost(alert, directory) {
+  const H = copy.host;
+  const device = directory.agentName(alert.agent_id);
+  const fresh = alert.tier === 'host_baseline';
+  return {
+    kind: alert.kind || 'host',
+    headline: cap(alert.reason || H.headline(device)),
+    explain: fresh ? H.newProgramExplain : H.explain,
+    todo: fresh ? H.newProgramTodo : H.todo,
+    src: { kind: 'own', name: device },
+    dst: { kind: 'unknown', name: '' },
+    device,
+  };
+}
+
 export function describeAlert(alert, directory) {
+  if (isHost(alert)) return describeHost(alert, directory);
   const kind = kindOf(alert);
   const K = copy.kinds[kind] || copy.kinds.unknown;
   const { src, dst } = sides(alert, directory);

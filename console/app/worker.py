@@ -37,11 +37,11 @@ import socket
 import threading
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import redis
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError, DisconnectionError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -50,8 +50,11 @@ from app.core.config import get_settings
 from app.core.db import get_sessionmaker
 from app.detection.baselines import BaselineCache
 from app.detection.engine import DetectionEngine
+from app.detection.host import HostDetector
+from app.host_schemas import HostEvent as HostEventIn
 from app.ingest.stream import get_redis
-from app.models import Agent, Alert, Flow
+from app.models import Agent, Alert, Flow, HostEvent
+from app.models.base import as_utc
 from app.notifier import enqueue_alerts, heartbeat, is_serious, notifier_loop
 from app.retention import run_cleanup
 from app.schemas import FlowRecord
@@ -94,6 +97,7 @@ def _flow_row(user_id: uuid.UUID, agent_id: uuid.UUID, rec: dict[str, Any]) -> F
         application=rec.get("application_name"),
         server_name=rec.get("requested_server_name"),
         features=rec.get("features"),
+        process=rec.get("process"),
     )
 
 
@@ -198,6 +202,9 @@ def process_message(
             # The alert row is gone (deleted, or its transaction was rolled back and retried):
             # fall through and raise a fresh alert for this occurrence.
         session.flush()  # assign flow.id
+        proc = (_rec.get("process") or {}).get("name")
+        if proc:
+            verdict.reason = f"{verdict.reason} (program: {proc})"
         alert = Alert(
             user_id=user_id,
             agent_id=agent_id,
@@ -228,13 +235,113 @@ def process_message(
     return out
 
 
+def process_host_message(
+    session: Session,
+    detector: HostDetector,
+    fields: dict[str, Any],
+    notify: list[str] | None = None,
+) -> dict:
+    """Store and score one ``ct:host`` message; repeats update the alert already raised."""
+    try:
+        user_id = uuid.UUID(str(fields["user_id"]))
+        agent_id = uuid.UUID(str(fields["agent_id"]))
+        records = json.loads(fields["events"])
+        if not isinstance(records, list):
+            raise ValueError("events is not a list")
+    except (KeyError, ValueError, TypeError, RecursionError) as exc:
+        log.warning("dropping malformed host message: %s", exc)
+        return {"events": 0, "alerts": 0}
+    agent_ok = session.scalar(
+        select(Agent.id).where(
+            Agent.id == agent_id, Agent.user_id == user_id, Agent.revoked_at.is_(None)
+        )
+    )
+    if agent_ok is None:
+        log.warning("dropping host message for unknown/removed agent %s", agent_id)
+        return {"events": 0, "alerts": 0}
+
+    events: list[dict[str, Any]] = []
+    for raw in records:
+        try:
+            events.append(HostEventIn.model_validate(raw).model_dump(exclude_none=True))
+        except Exception as exc:  # noqa: BLE001 - one bad event must not fail the message
+            log.warning("skipping invalid host event: %s", str(exc).splitlines()[0][:300])
+    now = datetime.now(UTC)
+    verdicts = detector.score_batch(session, user_id, agent_id, events, now)
+    recent = {
+        (a.detail or {}).get("key"): a
+        for a in session.scalars(
+            select(Alert).where(
+                Alert.agent_id == agent_id,
+                Alert.user_id == user_id,
+                Alert.tier.like("host\\_%", escape="\\"),
+                func.coalesce(Alert.last_seen_at, Alert.created_at) >= now - timedelta(days=1),
+            )
+        )
+    }
+    n_alerts = 0
+    for e, v in zip(events, verdicts, strict=True):
+        ev = e.copy()
+        session.add(
+            HostEvent(
+                user_id=user_id,
+                agent_id=agent_id,
+                ts=_ms_to_dt(ev.pop("ts_ms")),
+                kind=ev.pop("kind"),
+                data=ev,
+                verdict=v.verdict if v else "unknown",
+                tier=v.tier if v else None,
+                score=v.score if v else None,
+            )
+        )
+        if v is None:
+            continue
+        old = recent.get(v.key)
+        last = old and as_utc(old.last_seen_at or old.created_at)
+        if old is not None and (now - last).total_seconds() <= v.window_s:
+            _count_occurrence(old, v, v.severity, now)
+            continue
+        alert = Alert(
+            user_id=user_id,
+            agent_id=agent_id,
+            severity=v.severity,
+            verdict=v.verdict,
+            confidence=v.confidence,
+            tier=v.tier,
+            kind=v.kind,
+            reason=v.reason[:512],
+            status="open",
+            occurrences=1,
+            last_seen_at=now,
+            detail={**v.detail, "key": v.key},
+        )
+        session.add(alert)
+        session.flush()
+        recent[v.key] = alert
+        n_alerts += 1
+        if notify is not None and is_serious(alert):
+            notify.append(str(alert.id))
+    session.commit()
+    return {"flows": 0, "events": len(events), "alerts": n_alerts}
+
+
 class Worker:
-    def __init__(self, client: redis.Redis, engine: DetectionEngine, consumer: str) -> None:
+    def __init__(
+        self,
+        client: redis.Redis,
+        engine: Any,
+        consumer: str,
+        *,
+        host: bool = False,
+    ) -> None:
         settings = get_settings()
         self.client = client
         self.engine = engine
-        self.stream = settings.flow_stream
-        self.dead_stream = settings.flow_dead_letter_stream
+        self.processor = process_host_message if host else process_message
+        self.stream = settings.host_stream if host else settings.flow_stream
+        self.dead_stream = (
+            settings.host_dead_letter_stream if host else settings.flow_dead_letter_stream
+        )
         self.max_deliveries = max(1, settings.flow_max_deliveries)
         self.group = settings.consumer_group
         self.consumer = consumer
@@ -334,7 +441,7 @@ class Worker:
                 "error": error,
                 "attempts": str(attempts),
                 "failed_at": datetime.now(UTC).isoformat(),
-                "flows": str(fields.get("flows", ""))[:5_000_000],
+                "flows": str(fields.get("flows") or fields.get("events") or "")[:5_000_000],
             },
             maxlen=DEAD_LETTER_MAXLEN,
             approximate=True,
@@ -358,7 +465,7 @@ class Worker:
                 notify: list[str] = []
                 with self.sessions() as session:
                     try:
-                        result = process_message(session, self.engine, fields, notify)
+                        result = self.processor(session, self.engine, fields, notify)
                     except Exception:
                         session.rollback()
                         raise
@@ -375,7 +482,7 @@ class Worker:
             self._done(entry_id)
             self.failures.pop(entry_id, None)
             enqueue_alerts(self.client, notify)
-            if result["flows"] or result.get("skipped"):
+            if result["flows"] or result.get("events") or result.get("skipped"):
                 log.info(
                     "entry %s: %d flows, %d alerts, %d skipped",
                     entry_id,
@@ -503,6 +610,16 @@ def baseline_loop(stop: threading.Event, interval_s: float) -> None:
         stop.wait(interval_s)
 
 
+def host_loop(worker: Worker) -> None:
+    """Run the ``ct:host`` consumer in its own thread (same reliability as the flow loop)."""
+    while not worker.stopping:
+        try:
+            worker.run()
+        except redis.ConnectionError:
+            log.warning("redis unavailable (host worker); retrying in 3s")
+            time.sleep(3)
+
+
 def main() -> None:
     logging.basicConfig(
         level=os.environ.get("LOG_LEVEL", "INFO"),
@@ -520,9 +637,16 @@ def main() -> None:
         log.warning("no ML models loaded from %s: running rules-only", settings.model_dir)
     worker = Worker(get_redis(), engine, consumer)
 
+    host_worker = Worker(
+        get_redis(),
+        HostDetector(settings.model_dir, settings.host_learning_hours),
+        f"{consumer}-host",
+        host=True,
+    )
+
     def _stop(signum, _frame) -> None:
         log.info("signal %s received, finishing current batch", signum)
-        worker.stopping = True
+        worker.stopping = host_worker.stopping = True
 
     stop_cleanup = threading.Event()
     threading.Thread(
@@ -544,6 +668,8 @@ def main() -> None:
         name="notifier",
         daemon=True,
     ).start()
+
+    threading.Thread(target=host_loop, args=(host_worker,), name="host", daemon=True).start()
 
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)

@@ -29,6 +29,7 @@ class AgentConfig:
     active_timeout_s: int = 120
     buffer_path: str = "/var/lib/cybertron/buffer.db"
     max_buffer_rows: int = 200_000
+    host_monitoring: bool = True  # process + file telemetry (see README)
 
     def __post_init__(self) -> None:
         self.console_url = self.console_url.rstrip("/")

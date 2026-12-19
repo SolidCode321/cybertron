@@ -2,7 +2,7 @@ import { useState } from 'react';
 import Icon from '../icons.jsx';
 import { SeverityTag, StatusChip, severityInfo } from './Chips.jsx';
 import { copy } from '../copy.js';
-import { lastSeen, repeatLine } from '../alerts.js';
+import { isHost, lastSeen, repeatLine } from '../alerts.js';
 import { endpoint, formatTime, pct, relativeTime, tierOf } from '../format.js';
 
 const W = copy.warnings;
@@ -26,7 +26,7 @@ function StatusActions({ alert, onStatus, busy }) {
 }
 
 /** One warning: one-line headline + actions; explanation and technical details on expand. */
-export default function AlertItem({ alert, info, onPromote, onStatus, busy }) {
+export default function AlertItem({ alert, info, onPromote, onStatus, onMarkNormal, busy }) {
   const [open, setOpen] = useState(false);
   const [tech, setTech] = useState(false);
   const sev = severityInfo(alert.severity);
@@ -34,6 +34,7 @@ export default function AlertItem({ alert, info, onPromote, onStatus, busy }) {
   const tier = tierOf(alert);
   const isNew = alert.status === 'open';
   const repeats = repeatLine(alert);
+  const host = isHost(alert);
 
   return (
     <article className={`alert-item card sev-${sev.tone}${isNew ? ' is-new' : ''}`}>
@@ -45,6 +46,8 @@ export default function AlertItem({ alert, info, onPromote, onStatus, busy }) {
           <h3 className="alert-headline">{info.headline}</h3>
           <p className="alert-meta">
             <SeverityTag severity={alert.severity} />
+            <span className="dot-sep" aria-hidden="true" />
+            <span className="small">{host ? copy.host.program : copy.host.network}</span>
             <span className="dot-sep" aria-hidden="true" />
             <span>{W.onDevice(info.device)}</span>
             <span className="dot-sep" aria-hidden="true" />
@@ -63,6 +66,22 @@ export default function AlertItem({ alert, info, onPromote, onStatus, busy }) {
         </div>
       </div>
       <div className="alert-actions">
+        {host ? (
+          alert.tier === 'host_baseline' &&
+          alert.status === 'open' && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={busy}
+              onClick={() => onMarkNormal(alert)}
+              title={copy.host.markNormalLong}
+            >
+              <Icon name="check" size={16} />
+              {copy.host.markNormal}
+            </button>
+          )
+        ) : (
+          <>
         <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => onPromote(alert, 'deny')}>
           <Icon name="bell" size={16} />
           {W.alwaysWarn}
@@ -77,6 +96,8 @@ export default function AlertItem({ alert, info, onPromote, onStatus, busy }) {
           <Icon name="check" size={16} />
           {W.thisIsFine}
         </button>
+          </>
+        )}
         <button
           type="button"
           className="btn btn-quiet btn-sm alert-toggle"

@@ -24,6 +24,7 @@ from cybertron_agent.config import (
     save_config,
 )
 from cybertron_agent.heartbeat import Heartbeat, send_heartbeat
+from cybertron_agent.host import HostPipeline
 from cybertron_agent.netinfo import local_ips
 from cybertron_agent.shipper import USER_AGENT, Shipper, make_session
 
@@ -191,6 +192,15 @@ def cmd_run(args: argparse.Namespace) -> int:
         cfg.console_url, cfg.api_key, verify_tls=cfg.verify_tls, session=shipper.session
     )
 
+    host = None
+    if cfg.host_monitoring and not args.no_host:
+        try:
+            host = HostPipeline(
+                cfg, session=shipper.session, synthetic=args.synthetic, seed=args.seed
+            )
+        except Exception as exc:
+            log.error("host monitoring disabled: %s", exc)
+
     stopping = threading.Event()
     main_pid = os.getpid()
 
@@ -217,6 +227,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     )
     shipper.start()
     heartbeat.start()
+    if host:
+        host.start()
     produced = 0
     skipped_self = 0
     rc = 0
@@ -228,6 +240,8 @@ def cmd_run(args: argparse.Namespace) -> int:
                 # Our own uploads to the console: shipping them would create a feedback loop.
                 skipped_self += 1
                 continue
+            if host and not args.synthetic:
+                host.annotate(rec)
             buffer.put(rec)
             produced += 1
             if produced % 50 == 0:
@@ -253,6 +267,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             with contextlib.suppress(Exception):
                 close()
         heartbeat.stop()
+        if host:
+            host.stop()
         shipper.stop(final_flush=True)
         log.info(
             "stopped: produced=%d skipped_self=%d shipped=%d dropped=%d buffered=%d",
@@ -369,6 +385,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--rate", type=float, default=20.0, help="synthetic flows per second (default 20)"
     )
     r.add_argument("--seed", type=int, default=None, help="synthetic RNG seed")
+    r.add_argument("--no-host", action="store_true", help="disable process/file telemetry")
     r.set_defaults(func=cmd_run)
 
     s = sub.add_parser("status", help="show config, buffer size and console health")

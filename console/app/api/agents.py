@@ -2,7 +2,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import redis
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
@@ -12,8 +12,9 @@ from app.core import audit, plans, ratelimit
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.security import AGENT_KEY_PREFIX, ENROLL_PREFIX, hash_secret, new_secret
+from app.host_schemas import ProcessOut
 from app.ingest.stream import get_redis
-from app.models import Agent, DeviceBaseline, EnrollmentToken, User
+from app.models import Agent, DeviceBaseline, EnrollmentToken, HostEvent, User
 from app.models.base import as_utc
 from app.schemas import (
     AgentOut,
@@ -248,3 +249,48 @@ def revoke_agent(
         audit.record(db, tenant.owner_id, tenant.user.id, "device_removed", agent.name, request)
         db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/{agent_id}/processes", response_model=list[ProcessOut])
+def list_processes(
+    agent_id: uuid.UUID,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0, le=10_000),
+    tenant: Tenant = Depends(get_tenant),
+    db: Session = Depends(get_db),
+) -> list[ProcessOut]:
+    """Latest observation of each process seen in the last 24 h, newest first."""
+    _own_agent(db, tenant, agent_id)
+    rows = db.scalars(
+        select(HostEvent)
+        .where(
+            HostEvent.user_id == tenant.owner_id,
+            HostEvent.agent_id == agent_id,
+            HostEvent.kind == "process",
+            HostEvent.ts >= datetime.now(UTC) - timedelta(hours=24),
+        )
+        .order_by(HostEvent.ts.desc())
+        .limit(5000)  # shortcut: dedupe in Python over the latest 5000 rows
+    )
+    seen: set[tuple] = set()
+    out: list[ProcessOut] = []
+    for r in rows:
+        d = r.data
+        ident = (d.get("pid"), d.get("start_ms"))
+        if ident in seen:
+            continue
+        seen.add(ident)
+        out.append(
+            ProcessOut(
+                id=r.id,
+                ts=int(as_utc(r.ts).timestamp() * 1000),
+                connections=len(d.get("connections") or []),
+                verdict=r.verdict,
+                **{
+                    k: d.get(k)
+                    for k in ProcessOut.model_fields
+                    if k in d and k not in ("id", "ts", "connections", "verdict")
+                },
+            )
+        )
+    return out[offset : offset + limit]

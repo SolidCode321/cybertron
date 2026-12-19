@@ -20,7 +20,15 @@ Academic project — ECE Paris MSc Cybersecurity Management, proposal P2027-4, g
 - **Trust**: activity (audit) log, download all your data (GDPR), account deletion, rate limits.
 - **Operator admin**: households, plans, usage, disable accounts (`python -m app.admin promote <email>`).
 
-API and behaviour: `docs/CONTRACT.md` ("Phase 2 — SaaS").
+- **Program and file watch (agent 0.4+)**: besides network flows, each device reports the programs
+  it runs (parent, user, threads, open files, connections, with secrets in command lines masked) and
+  changes to sensitive files (cron, systemd, SSH keys, passwd/sudoers, new executables in /tmp, new
+  SUID files). The console flags reverse shells, miners, programs run from temporary folders,
+  download-and-run, scanners, web servers starting shells and persistence. A model trained on
+  the BETH honeypot dataset plus AWS lab runs backs this up, and each device learns which
+  programs are normal for it. Turn it off per device with `--no-host`.
+
+API and behaviour: `docs/CONTRACT.md` ("Phase 2 — SaaS", "Phase 3 — Host detection").
 
 ## Architecture
 
@@ -144,8 +152,11 @@ docs/      CONTRACT.md (component interface), AWS.md
   F1 / false-positive rate / latency report.
 - **Phase 1c — Dashboard + scenarios**: richer dashboard, `benchmark/run_scenarios.sh`
   (nmap, hydra, hping3, beaconing, exfil, benign runs) auto-scored against alerts.
-- **Phase 2 — SaaS** *(current)*: households and roles, self-serve accounts with 2FA, plans and
+- **Phase 2 — SaaS**: households and roles, self-serve accounts with 2FA, plans and
   limits, email/webhook notifications, audit log, data export, admin view, public site and status.
+- **Phase 3 — Host detection** *(current)*: process, thread and file monitoring on the agent
+  (polling + real-time exec feed), host rules, host ML (BETH + lab), per-device program baseline,
+  `benchmark/host_scenarios.sh` scored on AWS (`ml/reports/HOST_REPORT.md`).
 - **Later**: active response (quarantine, DNS/SNI blocking — graduated and reversible),
   Raspberry Pi / OVA appliance, optional ESP32 Wi-Fi sensor.
 

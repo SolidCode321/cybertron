@@ -1,0 +1,88 @@
+# Host (process) model report
+
+Feature version 2, model RandomForestClassifier(class_weight=balanced), trained 2026-12-19T10:43:05+00:00.
+Sources: BETH:beth, lab:lab_r1.jsonl.
+
+Data: 10118 processes (444 malicious) on 20 hosts;
+host-grouped split train/val/test = 4561/2284/3273
+(38 malicious in test). Threshold 0.796, chosen on validation
+for FPR <= 1%.
+
+| split | precision | recall | F1 | FPR |
+|---|---|---|---|---|
+| validation | 0.000 | 0.000 | 0.000 | 0.0057 |
+| test | 0.677 | 0.553 | 0.609 | 0.0031 |
+| lab hold-out (AWS, unseen run) | 0.577 | 0.319 | 0.411 | 0.0248 |
+Test confusion matrix: TN 3225, FP 10, FN 17, TP 21.
+
+## Feature importances
+| feature | importance |
+|---|---|
+| uid_root | 0.375 |
+| n_open_files | 0.188 |
+| parent_is_shell | 0.114 |
+| argc | 0.109 |
+| ppid_init | 0.048 |
+| name_is_shell | 0.048 |
+| parent_is_net_service | 0.038 |
+| mnt_ns_host | 0.034 |
+| children | 0.024 |
+| threads | 0.009 |
+| cmdline_has_devtcp | 0.007 |
+| cmdline_has_download_exec | 0.002 |
+| n_connections | 0.001 |
+| exe_in_tmp | 0.001 |
+| n_outbound_uncommon_port | 0.001 |
+| name_is_known_tool | 0.001 |
+| pid_low | 0.000 |
+| exe_deleted | 0.000 |
+
+## Caveats
+- BETH is one honeypot campaign (a single attack family) on a small host set; high scores
+  mostly show that this attack is separable, not that unseen attacks are caught.
+- BETH records kernel syscalls; our agent polls psutil/proc events, so connection, open-file
+  and thread counts differ in distribution (domain shift). Lab data is small.
+- Host-grouped split prevents leakage across hosts but the test set is still few hosts.
+- BETH per-host 2021may files lack threadId/mountNamespace (neutral defaults used), and only
+  2 of its 6 hosts carry evil labels; validation holds very few malicious processes, so the
+  threshold and validation numbers are noisy.
+- Rules tier (`host_rules`) remains the primary defence for known-bad patterns.
+
+## Live AWS validation (2026-12-19)
+
+Agent 0.4.0 on an EC2 t3.small (Ubuntu 24.04), console on EC2 in ap-southeast-2, scenarios from
+`benchmark/host_scenarios.sh`, scored with `benchmark/score_host.py` against the alerts the live
+console raised. Round 1 trained the lab part of this model; round 2 is a held-out run it never saw,
+after adding the download-and-run rule and fixing the web-shell scenario.
+
+| round | attacks detected | with expected kind | benign runs with a warning |
+|---|---|---|---|
+| 1 (before fixes) | 8/10 | 7 | 0/6 |
+| 2 (held-out) | 10/10 | 9 | 1/6 (AI-model tier only; 25 s window) |
+
+Round 2 per scenario:
+
+| scenario | repeat | attack | alerted | named | alert kinds |
+|---|---|---|---|---|---|
+| reverse_shell | 1 | True | True | True | host_ml, host_reverse_shell |
+| tmp_exec | 1 | True | True | True | host_tmp_exec, host_tmp_exec_file |
+| deleted_exe | 1 | True | True | False | host_tmp_exec |
+| miner | 1 | True | True | True | host_miner |
+| cron_persist | 1 | True | True | True | host_persistence |
+| ssh_key_added | 1 | True | True | True | host_credentials |
+| suid_drop | 1 | True | True | True | host_new_suid |
+| web_shell | 1 | True | True | True | host_service_shell |
+| scanner | 1 | True | True | True | host_scanner |
+| download_exec | 1 | True | True | True | host_download_exec |
+| benign_admin | 1 | False | False | False |  |
+| benign_python_web | 1 | False | False | False |  |
+| benign_backup | 1 | False | False | False |  |
+| benign_download | 1 | False | False | False |  |
+| benign_build | 1 | False | False | False |  |
+| benign_user_shell | 1 | False | True | False | host_ml |
+
+The rules tier made every detection. The AI tier fired on the reverse shell (already caught by a
+rule) and on normal programs (`lesspipe` during a login, a Python build job): on the held-out lab
+run it has 32 % recall at 2.5 % FPR per process. Its alerts are therefore **low** severity on
+the console ("worth a look", no instant email). The per-device "new program" baseline needs 24 h
+of learning per device and is covered by unit tests, not by these runs.

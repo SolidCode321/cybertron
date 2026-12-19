@@ -88,7 +88,7 @@ macOS/Windows cannot see the host LAN, so use a Linux host.
 
 ```
 cybertron-agent enroll --console URL --token cte_... [--name N] [--interface I] [--config PATH] [--insecure]
-cybertron-agent run    [--config PATH] [--synthetic [--rate N] [--seed S]] [--interface I]
+cybertron-agent run    [--config PATH] [--synthetic [--rate N] [--seed S]] [--interface I] [--no-host]
 cybertron-agent status [--config PATH]
 cybertron-agent --version          # -v/--verbose for debug logs
 ```
@@ -138,3 +138,28 @@ Live capture on macOS needs root (`sudo .venv/bin/cybertron-agent run --interfac
 | `ingest failed (connection error ...)` | Check that the console is reachable: `cybertron-agent status --config /etc/cybertron/agent.json`. Flows stay buffered until it is. |
 | Self-signed console certificate | Install with `--insecure` (testing only), or give the console a real certificate (Caddy does this automatically). |
 | Only seeing your own traffic | This is expected on a switched LAN. Run the agent on the gateway, or use a mirror/SPAN port, to see other devices. |
+
+## Host telemetry (process + file)
+
+Besides flows, the agent reports what runs on the device (detection-only, nothing is ever killed
+or blocked). Events go to `POST /api/v1/ingest/host` with their own local buffer
+(`buffer-host.db`); an old console answering 404 turns host shipping off and flows continue.
+
+- **Processes** (`kind="process"`): psutil poll every 5 s plus Linux kernel exec notifications
+  (proc connector). One event when a process is first seen, then only on a material change (new
+  connection or listening port, threads doubled, CPU >= 80 % for 30 s, exe deleted). Fields:
+  name, exe, cmdline, cwd, user, parent chain, mount namespace, threads, CPU/RAM, up to 20 open
+  files and 20 sockets. The agent's own process tree is excluded.
+- **Files** (`kind="file"`): every 30 s, hash/stat watch of persistence (cron, systemd, rc,
+  profiles), credentials (passwd, shadow, sudoers, authorized_keys), new executables in
+  `/tmp`, `/var/tmp`, `/dev/shm`, and system binaries. The first scan is a silent baseline.
+- **Flows** carry `process: {pid, name, exe}` when the local socket's owner is known.
+- **Masking**: command lines have values after password/passwd/pwd/token/secret/key/auth,
+  `Bearer ...` and `user:pass@` replaced by `***` before leaving the device; file contents are
+  never sent, only hashes.
+- **Opt out**: `cybertron-agent run --no-host` or `"host_monitoring": false` in the config.
+- **Capabilities**: `CAP_NET_ADMIN` (exec notifications), `CAP_SYS_PTRACE` (read other users'
+  `/proc`), `CAP_DAC_READ_SEARCH` (read watched files). The systemd unit grants them and uses
+  `ProtectHome=read-only` and no `PrivateTmp` so the real `/tmp` and home dirs are visible.
+  Docker mode needs `--pid host` plus the same caps (install.sh sets them). Without them the
+  agent still works with reduced visibility.

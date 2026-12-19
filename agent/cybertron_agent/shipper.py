@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import random
 import threading
@@ -49,16 +50,22 @@ class Shipper:
         batch_size: int = 500,
         flush_interval_s: float = 5,
         verify_tls: bool = True,
+        path: str = INGEST_PATH,
+        key: str = "flows",
+        max_bytes: int | None = None,
+        disable_on_404: bool = False,
         session: requests.Session | None = None,
         clock: Callable[[], float] = time.monotonic,
         rand: Callable[[], float] = random.random,
     ) -> None:
         self.buffer = buffer
-        self.url = console_url.rstrip("/") + INGEST_PATH
+        self.url = console_url.rstrip("/") + path
         self.api_key = api_key
         self.batch_size = max(1, min(batch_size, MAX_BATCH))
         self.flush_interval_s = flush_interval_s
         self.verify_tls = verify_tls
+        self.key, self.max_bytes, self.disable_on_404 = key, max_bytes, disable_on_404
+        self.disabled = False
         self.session = session or make_session()
         self.session.headers["User-Agent"] = USER_AGENT
         self._clock = clock
@@ -76,8 +83,16 @@ class Shipper:
         batch = self.buffer.peek(self.batch_size)
         if not batch:
             return Outcome.EMPTY
+        if self.max_bytes:
+            total = keep = 0
+            for _, rec in batch:
+                total += len(json.dumps(rec, separators=(",", ":"))) + 1
+                if total > self.max_bytes and keep:
+                    break
+                keep += 1
+            batch = batch[:keep]
         ids = [rid for rid, _ in batch]
-        payload = {"flows": [rec for _, rec in batch]}
+        payload = {self.key: [rec for _, rec in batch]}
         try:
             resp = self.session.post(
                 self.url,
@@ -101,6 +116,13 @@ class Shipper:
             self.backoff_until = 0.0
             log.debug("shipped %d flow(s) (HTTP %d)", len(ids), code)
             return Outcome.OK
+        if code == 404 and self.disable_on_404:
+            self.disabled = True
+            self.buffer.delete(ids)
+            log.warning(
+                "console has no %s endpoint (old console?); disabled, flows continue", self.url
+            )
+            return Outcome.DROPPED
         if code == 422:
             self.buffer.delete(ids)
             self.dropped_total += len(ids)
@@ -138,7 +160,9 @@ class Shipper:
         """Send batches until the buffer is empty, a failure occurs, or max_batches reached."""
         outcome = Outcome.EMPTY
         n = 0
-        while not self.in_backoff() and (max_batches is None or n < max_batches):
+        while (
+            not self.in_backoff() and not self.disabled and (max_batches is None or n < max_batches)
+        ):
             outcome = self.send_batch()
             n += 1
             if outcome not in (Outcome.OK, Outcome.DROPPED):
@@ -158,7 +182,7 @@ class Shipper:
         self._thread.start()
 
     def _run(self) -> None:
-        while not self._stop.is_set():
+        while not self._stop.is_set() and not self.disabled:
             timeout = self.flush_interval_s
             if self.in_backoff():
                 timeout = max(0.05, self.backoff_until - self._clock())

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -129,6 +130,30 @@ class SockTable:
                 return
 
 
+_SHA_CACHE: dict[tuple, str] = {}
+MAX_HASH_BYTES = 50 * 1024 * 1024
+
+
+def exe_sha256(path: str) -> str | None:
+    """sha256 of an executable <= 50 MB, cached by (path, mtime, size). Best effort."""
+    try:
+        st = os.stat(path)
+        key = (path, st.st_mtime_ns, st.st_size)
+        if key in _SHA_CACHE:
+            return _SHA_CACHE[key]
+        if not path or st.st_size > MAX_HASH_BYTES or not os.path.isfile(path):
+            return None
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+    except OSError:
+        return None
+    if len(_SHA_CACHE) > 2048:
+        _SHA_CACHE.clear()
+    return _SHA_CACHE.setdefault(key, h.hexdigest())
+
+
 def build_event(
     proc: psutil.Process, source: str, conns: list[dict], cpu: float = 0.0, children: int = 0
 ) -> dict:
@@ -162,6 +187,8 @@ def build_event(
             "connections": conns[:20],
             "children": children,
         }
+        if ev["exe"] and not ev["exe_deleted"] and (sha := exe_sha256(ev["exe"])):
+            ev["exe_sha256"] = sha
         if chain:
             ev["parent_name"] = chain[0]
             ev["parent_exe"] = _g(parents[0].exe, "")

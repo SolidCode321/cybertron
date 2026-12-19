@@ -201,6 +201,16 @@ def cmd_run(args: argparse.Namespace) -> int:
         except Exception as exc:
             log.error("host monitoring disabled: %s", exc)
 
+    from cybertron_agent.respond import Responder
+
+    responder = Responder(
+        cfg.console_url,
+        cfg.api_key,
+        enabled=cfg.response_actions and not args.no_response,
+        verify_tls=cfg.verify_tls,
+        session=shipper.session,
+    )
+
     stopping = threading.Event()
     main_pid = os.getpid()
 
@@ -226,6 +236,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         buffer.count(),
     )
     shipper.start()
+    responder.start()
     heartbeat.start()
     if host:
         host.start()
@@ -267,6 +278,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             with contextlib.suppress(Exception):
                 close()
         heartbeat.stop()
+        responder.stop()
         if host:
             host.stop()
         shipper.stop(final_flush=True)
@@ -386,6 +398,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     r.add_argument("--seed", type=int, default=None, help="synthetic RNG seed")
     r.add_argument("--no-host", action="store_true", help="disable process/file telemetry")
+    r.add_argument("--no-response", action="store_true", help="refuse one-click response actions")
     r.set_defaults(func=cmd_run)
 
     s = sub.add_parser("status", help="show config, buffer size and console health")

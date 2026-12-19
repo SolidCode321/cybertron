@@ -44,6 +44,7 @@ def alert_keys(session: Session, a: Alert) -> set[str]:
         keys.add(f"exe:{ag}:{exe}")
     if d.get("path"):
         keys.add(f"file:{ag}:{d['path']}")
+        keys.add(f"exe:{ag}:{d['path']}")  # dropped file + program run from it: one story
     return keys
 
 

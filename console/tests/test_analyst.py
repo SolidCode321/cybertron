@@ -90,6 +90,14 @@ def test_correlation_joins_shared_entity_and_separates_others(db, home):
     assert {i.id for i in mine}.isdisjoint({i.id for i in theirs})
 
 
+def test_dropped_file_and_its_program_are_one_incident(db, home):
+    user, a1, *_ = home
+    dropped = {"ts_ms": 1, "kind": "file", "path": "/tmp/.x", "change": "created",
+               "category": "tmp_exec", "executable": True}  # fmt: skip
+    feed(db, user, a1, [dropped, proc(pid=9, ppid=1, name=".x", exe="/tmp/.x")])
+    assert len(db.scalars(select(Incident).where(Incident.user_id == user.id)).all()) == 1
+
+
 def test_alert_after_window_opens_new_incident(db, home):
     from datetime import UTC, datetime, timedelta
 

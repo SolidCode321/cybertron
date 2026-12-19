@@ -77,6 +77,14 @@ docs/  .github/workflows/  Makefile  README.md
 - Defaults locked: React dashboard · no MLflow in Phase 1 · Postgres+Redis · nfstream (not Zeek).
 
 ## Current status
+**Phase 3 host detection (2026-12-19):** agent 0.4.0 adds psutil process polling (5 s) + Linux
+proc-connector exec feed + file-integrity watch + flow→process attribution (`--no-host` to disable;
+unit has CAP_SYS_PTRACE/CAP_DAC_READ_SEARCH). Console: `POST /ingest/host` → `ct:host` → host tiers
+(rules → host_ml → per-agent baseline), migration 0012, Programs list, mark-as-normal. ML:
+`ml/cybertron_ml/host_features.py` (v2, shared), BETH adapter (Kaggle, data in ~/dev/data/beth, not
+in git), `train_host` with lab JSONL; scenarios `benchmark/host_scenarios.sh` + `score_host.py`.
+Spec: docs/CONTRACT.md "Phase 3". Domain is cybertron-home.duckdns.org (sslip still works).
+
 **Phase 2 SaaS (2026-12-18):** households (owner/admin/viewer; tenant = owner's user id), self-serve
 sign-up + email verification + reset + TOTP 2FA, plans Free/Home/Family (showcase, no payments;
 admin sets plan), email/webhook alerts + digests (worker notifier thread), audit log, GDPR export,

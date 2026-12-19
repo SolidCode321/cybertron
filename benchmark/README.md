@@ -440,3 +440,27 @@ Shared shell helpers (scenario specs, lab start + enrolment, API calls) live in 
 - **Clock.** Windows use the Mac's UTC clock, and flow times come from the Docker VM's packet
   timestamps. Docker Desktop keeps them in sync to well under a second; the 2 s and 5 s
   margins absorb any drift.
+
+## Host scenarios (process + file detection)
+
+`host_scenarios.sh` runs ON a device with the agent (as root) and stays on that machine: a reverse
+shell to 127.0.0.1, a program run from /tmp, a binary deleted while running, a renamed `yes` posing
+as a miner, cron persistence, an added SSH key, a SUID drop, a fake web server starting a shell, an
+nmap scan of 127.0.0.1, `curl … | sh`, and six normal workloads. Everything it adds is removed again.
+
+```bash
+sudo bash benchmark/host_scenarios.sh --out /tmp/hostrun --repeat 1 --gap 30
+```
+
+Export the agent's host events and host alerts from the console DB as JSONL (`events.jsonl`:
+`data` + `ts_ms` + `kind`; `alerts.jsonl`: `created_ms`, `kind`, `tier`, `severity`, `reason`,
+one row for the first and one for the latest hit), then:
+
+```bash
+python3 benchmark/score_host.py --log host_attack_log.csv --alerts alerts.jsonl \
+  --events events.jsonl --lab-out lab.jsonl --out RESULTS
+```
+
+`lab.jsonl` (labelled by the `atk-*`/`ben-*` scenario executables in each process's parent chain,
+plus the device's own background activity as normal) feeds
+`python -m cybertron_ml.train_host --beth DIR --lab lab.jsonl [--holdout later_run.jsonl]`.

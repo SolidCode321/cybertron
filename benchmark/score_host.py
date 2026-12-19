@@ -42,7 +42,7 @@ def score(runs: list[dict], alerts: list[dict], horizon_ms: int) -> list[dict]:
             hit = [a for a in hit if SEV.get(a.get("severity", "low"), 0) >= 1]
         rows.append({
             "scenario": r["scenario"], "repeat": r["repeat"], "attack": attack,
-            "alerted": bool(hit), "named": any(a["kind"] == r["expected"] for a in hit),
+            "alerted": bool(hit), "named": bool(hit) if r["expected"] == "any" else any(a["kind"] == r["expected"] for a in hit),
             "kinds": sorted({a["kind"] for a in hit}),
         })
     return rows

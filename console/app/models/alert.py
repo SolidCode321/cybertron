@@ -47,3 +47,6 @@ class Alert(Base):
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Host alerts: {"key": aggregation key, "exe"/"pair"/"name"/"path": what it is about}.
     detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    incident_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("incidents.id", ondelete="SET NULL"), nullable=True, index=True
+    )

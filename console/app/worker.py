@@ -45,6 +45,8 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError, DisconnectionError, OperationalError
 from sqlalchemy.orm import Session
 
+from app.analyst import pipeline as analyst
+from app.analyst.intel import intel_loop
 from app.baseline import run_baseline_cycle
 from app.core.config import get_settings
 from app.core.db import get_sessionmaker
@@ -179,6 +181,7 @@ def process_message(
     # Tier 1 per flow, then one vectorised Tier 2/3 call for the whole message.
     verdicts = engine.score_batch(session, user_id, agent_id, [rec for _, rec in rows])
     n_flows = n_alerts = 0
+    new_ids: list[uuid.UUID] = []
     now = datetime.now(UTC)
     for (flow, _rec), verdict in zip(rows, verdicts, strict=True):
         flow.verdict = verdict.verdict
@@ -225,14 +228,24 @@ def process_message(
         session.add(alert)
         session.flush()  # assign alert.id
         engine.aggregator.bind(verdict.alert_key, alert.id)
+        new_ids.append(alert.id)
         n_alerts += 1
         if notify is not None and is_serious(alert):
             notify.append(str(alert.id))
     session.commit()
+    if new_ids:
+        analyst.after_alerts(session, new_ids, notify)
     out = {"flows": n_flows, "alerts": n_alerts}
     if skipped:
         out["skipped"] = skipped
     return out
+
+
+def _context(e: dict[str, Any]) -> dict[str, Any]:
+    """Event fields the analyst needs on the alert (process id, remote IPs, file writer)."""
+    ctx = {k: e[k] for k in ("pid", "ppid", "start_ms", "by_pid", "user") if e.get(k) is not None}
+    remote = [c.get("raddr") for c in e.get("connections") or [] if c.get("raddr")]
+    return {**ctx, **({"remote_ips": remote[:10]} if remote else {})}
 
 
 def process_host_message(
@@ -280,6 +293,7 @@ def process_host_message(
         )
     }
     n_alerts = 0
+    new_ids: list[uuid.UUID] = []
     for e, v in zip(events, verdicts, strict=True):
         ev = e.copy()
         session.add(
@@ -313,15 +327,18 @@ def process_host_message(
             status="open",
             occurrences=1,
             last_seen_at=now,
-            detail={**v.detail, "key": v.key},
+            detail={**v.detail, "key": v.key, **_context(e)},
         )
         session.add(alert)
         session.flush()
         recent[v.key] = alert
+        new_ids.append(alert.id)
         n_alerts += 1
         if notify is not None and is_serious(alert):
             notify.append(str(alert.id))
     session.commit()
+    if new_ids:
+        analyst.after_alerts(session, new_ids, notify)
     return {"flows": 0, "events": len(events), "alerts": n_alerts}
 
 
@@ -669,6 +686,10 @@ def main() -> None:
         daemon=True,
     ).start()
 
+    analyst.set_redis(get_redis())
+    threading.Thread(
+        target=intel_loop, args=(stop_cleanup, get_redis()), name="intel", daemon=True
+    ).start()
     threading.Thread(target=host_loop, args=(host_worker,), name="host", daemon=True).start()
 
     signal.signal(signal.SIGTERM, _stop)

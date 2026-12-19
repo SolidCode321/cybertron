@@ -7,6 +7,7 @@
   longer than the global limits above;
 - used or expired enrollment tokens, invites and emailed account tokens older than
   ``TOKEN_RETENTION_DAYS`` (7);
+- incidents and response actions with the alerts' limits;
 - audit events older than ``AUDIT_RETENTION_DAYS`` (365).
 
 Deletes are batched (at most ``batch_size`` rows per statement, one commit per batch) so a
@@ -24,7 +25,18 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.plans import PLANS
-from app.models import Alert, AuditEvent, EnrollmentToken, Flow, HostEvent, Invite, User, UserToken
+from app.models import (
+    Alert,
+    AuditEvent,
+    EnrollmentToken,
+    Flow,
+    HostEvent,
+    Incident,
+    Invite,
+    ResponseAction,
+    User,
+    UserToken,
+)
 
 log = logging.getLogger("cybertron.retention")
 
@@ -46,6 +58,14 @@ def _delete_batched(
                 .values(flow_id=None)
                 .execution_options(synchronize_session=False)
             )
+        if model is Incident:
+            for child in (Alert, ResponseAction):
+                session.execute(
+                    update(child)
+                    .where(child.incident_id.in_(ids))
+                    .values(incident_id=None)
+                    .execution_options(synchronize_session=False)
+                )
         n = session.execute(
             delete(model).where(model.id.in_(ids)).execution_options(synchronize_session=False)
         ).rowcount
@@ -82,6 +102,18 @@ def run_cleanup(
             session,
             Alert,
             Alert.created_at < now - timedelta(days=s.alert_retention_days),
+            batch_size,
+        ),
+        "incidents": _delete_batched(
+            session,
+            Incident,
+            Incident.last_seen < now - timedelta(days=s.alert_retention_days),
+            batch_size,
+        ),
+        "response_actions": _delete_batched(
+            session,
+            ResponseAction,
+            ResponseAction.created_at < now - timedelta(days=s.alert_retention_days),
             batch_size,
         ),
         "enrollment_tokens": _delete_batched(
@@ -131,6 +163,19 @@ def run_cleanup(
                 batch_size,
             )
         if days < s.alert_retention_days:
+            counts["incidents"] += _delete_batched(
+                session,
+                Incident,
+                Incident.user_id.in_(owners) & (Incident.last_seen < now - timedelta(days=days)),
+                batch_size,
+            )
+            counts["response_actions"] += _delete_batched(
+                session,
+                ResponseAction,
+                ResponseAction.user_id.in_(owners)
+                & (ResponseAction.created_at < now - timedelta(days=days)),
+                batch_size,
+            )
             counts["alerts"] += _delete_batched(
                 session,
                 Alert,

@@ -932,3 +932,43 @@ Agent flag `--no-response` disables execution (reports `refused`).
 `benchmark/triage_eval.py`: replays labelled scenario incidents (host + network benchmark
 logs) through correlation+triage and reports: attack incidents escalated (recall), benign
 auto-closed share, true attacks wrongly auto-closed (must be 0), with 95 % Wilson CIs.
+
+## Phase 4 implementation notes (console)
+**Migration** `0013_incidents`: `incidents`, `response_actions`, `entity_feedback` (false-positive
+entities), `alerts.incident_id`. Retention prunes incidents (by `last_seen`) and actions with the
+plan's history days. Host alerts now carry `detail.{pid,ppid,start_ms,by_pid,user,remote_ips}`.
+
+**Pipeline** (`app/analyst/pipeline.py`): after alerts commit, the worker calls `after_alerts`
+(never raises). Correlation keys: `ip:` (public only), `domain:`, `pid:<agent>:<pid>` (own pid, ppid,
+file writer), `exe:<agent>:<exe>` (not shells/interpreters), `file:<agent>:<path>`. Re-analysis is
+debounced to once per 60 s per incident (changed incidents are marked `dirty` and swept by the next
+worker batch). Policy: true_positive -> `escalated`; benign with confidence >= 0.9 -> `auto_closed`
+(never with high severity or intel hits; never if the user reopened it); else `open`. Notification:
+escalated incidents queue their top alert once (`incidents.notified`); alerts of auto-closed
+incidents are not sent; serious alerts still notify as before (no double email).
+Intel: Redis keys `intel:<feed>` / `intel:<feed>:cidrs`, refreshed every 6 h by a worker thread.
+
+**Triage input** (`triage_vector(incident: dict)`): `{alerts:[{kind,tier,severity,confidence,
+created_ms,agent_id,detail}], attack:[technique ids], tactics:[snake_case tactics in time order],
+intel_hits:int, entities:{ips,domains,processes,files}, novel_entities:int, feedback_fp:int,
+agent_count:int, duration_s:float}`. Model files `triage_model.joblib` + `triage_card.json`
+(`feature_version`, `features`, `thresholds{escalate,auto_close_benign}`); absent -> rules prior.
+
+**Wording (non-technical users):** responses carry `severity_label` (Info / Worth a look /
+Important / Urgent) and `status_label` (Needs your attention / Handled automatically / Resolved).
+`title`, `summary`, `report.narrative` and action labels are plain English; ATT&CK ids live only in
+`attack` and `report.technical`. Telemetry text is control-char stripped and length-capped, escape in UI.
+
+**Endpoints** (`/api/v1`): `GET /incidents?status&severity&limit&offset`; `GET /incidents/{id}`
+(+ `entities`, `report`, `alerts`, `actions`); `POST /incidents/{id}/status {open|resolved|false_positive}`
+(writer; false_positive records entity feedback and marks its alerts); `POST /incidents/{id}/actions
+{action_id}` (writer; id from `report.recommended_actions`, each has `kind, agent_id, target, params,
+label, what_it_does, is_it_safe, why, risk, technique`; `kind: review` = manual advice, not
+executable); `POST /actions/{id}/undo` (quarantine_file -> restore_file {sha256}, block_ip ->
+unblock_ip); agent: `GET /agent/actions` -> `{actions:[{id,kind,params}]}` (marks `sent`, re-offered
+after 5 min unanswered), `POST /agent/actions/{id}/result {status: done|failed|refused, detail}`
+(a 64-hex sha256 in `detail` is stored as `result.sha256` for the undo). Viewers get 403 `read_only`.
+Safety (console): block_ip only public addresses, never the console's own (resolved) addresses or
+well-known public DNS resolvers, ttl <= 7 d; quarantine only under /tmp,/var/tmp,/dev/shm,/home,/root,
+/opt,/usr/local,/etc/cron.*,/etc/systemd/system (not /etc/crontab); kill needs pid > 1 and start_ms.
+Audit actions: `incident_status`, `response_action`, `response_undo`.

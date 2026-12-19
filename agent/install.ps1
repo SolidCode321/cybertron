@@ -100,7 +100,8 @@ try {
   Say "downloading agent from $Console/downloads/cybertron-agent.tar.gz"
   try { Get-File "$Console/downloads/cybertron-agent.tar.gz" "$tmp\agent.tar.gz" }
   catch { Fail "download failed; is $Console reachable? ($($_.Exception.Message))" }
-  & tar.exe -xzf "$tmp\agent.tar.gz" -C $tmp
+  # Windows' own bsdtar: a GNU tar earlier in PATH (Git for Windows) misreads "C:" as a host.
+  & (Join-Path $env:SystemRoot "System32\tar.exe") -xzf "$tmp\agent.tar.gz" -C $tmp
   Check "extracting the agent"
   if (-not (Test-Path "$tmp\agent\pyproject.toml")) { Fail "unexpected tarball layout (expected agent/)" }
   Remove-Item -Recurse -Force (Join-Path $Prefix "src") -ErrorAction SilentlyContinue

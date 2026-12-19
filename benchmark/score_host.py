@@ -67,7 +67,7 @@ def main() -> None:
     ap.add_argument("--alerts", required=True)
     ap.add_argument("--events")
     ap.add_argument("--lab-out")
-    ap.add_argument("--horizon", type=int, default=120)
+    ap.add_argument("--horizon", type=int, default=45)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     runs = list(csv.DictReader(open(a.log)))

@@ -10,7 +10,7 @@
 # Each scenario runs as its own executable /opt/ctlab/atk-* or /opt/ctlab/ben-*, so every process
 # it starts carries that name in its parent chain: that is how lab events get labelled for training.
 set -euo pipefail
-OUT=./host-run-$(date +%Y%m%d-%H%M%S); REPEAT=1; ONLY=""; GAP=20
+OUT=./host-run-$(date +%Y%m%d-%H%M%S); REPEAT=1; ONLY=""; GAP=60
 while [[ $# -gt 0 ]]; do case "$1" in
   --out) OUT=$2; shift 2;; --repeat) REPEAT=$2; shift 2;; --only) ONLY=$2; shift 2;; --gap) GAP=$2; shift 2;;
   *) echo "unknown arg $1" >&2; exit 2;; esac; done

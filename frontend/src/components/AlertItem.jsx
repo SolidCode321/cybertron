@@ -98,6 +98,12 @@ export default function AlertItem({ alert, info, onPromote, onStatus, onMarkNorm
         </button>
           </>
         )}
+        {alert.incident_id && (
+          <a href={`#/incidents/${alert.incident_id}`} className="btn btn-secondary btn-sm">
+            <Icon name="shield-alert" size={16} />
+            {copy.incidents.seeIncident}
+          </a>
+        )}
         <button
           type="button"
           className="btn btn-quiet btn-sm alert-toggle"

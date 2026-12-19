@@ -6,6 +6,7 @@ import { DeviceTile, AddDeviceTile } from '../components/DeviceCard.jsx';
 import EnrollDialog from '../components/EnrollDialog.jsx';
 import Onboarding from '../components/Onboarding.jsx';
 import { ErrorMessage, Skeleton } from '../components/Status.jsx';
+import IncidentCard from '../components/IncidentCard.jsx';
 import Icon from '../icons.jsx';
 import { isUrgent } from '../alerts.js';
 import { copy } from '../copy.js';
@@ -13,7 +14,7 @@ import { formatTime, pct, relativeTime } from '../format.js';
 
 const H = copy.home;
 
-function homeStatus(agents, alerts) {
+function homeStatus(agents, alerts, incidents = [], names = {}) {
   const active = agents.filter((a) => !a.revoked_at);
   if (active.length === 0) return { tone: 'neutral', icon: 'shield', title: H.noDevicesTitle, lead: H.noDevicesLead, active };
   const open = alerts.filter((a) => a.status === 'open');
@@ -24,6 +25,14 @@ function homeStatus(agents, alerts) {
     : offline
       ? H.subtitleOffline(offline, active.length, relativeTime(lastSeen))
       : H.subtitle(active.length, relativeTime(lastSeen));
+  const hot = incidents.filter((i) => i.status === 'open' || i.status === 'escalated');
+  if (hot.length > 0) {
+    const top = hot.find((i) => i.severity === 'critical' || i.severity === 'high' || i.status === 'escalated');
+    const dev = names[(top || hot[0]).agent_ids?.[0]] || copy.incidents.unknownDevice;
+    return top
+      ? { tone: 'danger', icon: 'shield-alert', title: copy.incidents.homeAttack(dev), lead: copy.incidents.homeLead, active, open, incident: true }
+      : { tone: 'warn', icon: 'shield-alert', title: H.attentionTitle(hot.length), lead: copy.incidents.homeLead, active, open, incident: true };
+  }
   if (open.some((a) => isUrgent(a))) return { tone: 'danger', icon: 'shield-alert', title: H.dangerTitle, lead, active, open };
   if (open.length > 0) return { tone: 'warn', icon: 'shield-alert', title: H.attentionTitle(open.length), lead, active, open };
   // Never "looks safe" when nothing is reporting: silence is not evidence of safety.
@@ -32,11 +41,11 @@ function homeStatus(agents, alerts) {
 }
 
 export default function Home() {
-  const { agents, alerts, me, canWrite } = useData();
+  const { agents, alerts, incidents, me, canWrite } = useData();
   const [adding, setAdding] = useState(false);
   const [numbers, setNumbers] = useState(false);
   const ready = agents.data && alerts.data;
-  const status = ready ? homeStatus(agents.data, alerts.data) : null;
+  const status = ready ? homeStatus(agents.data, alerts.data, incidents.data || [], Object.fromEntries((agents.data || []).map((a) => [a.id, a.name]))) : null;
   const active = (agents.data || []).filter((a) => !a.revoked_at);
 
   return (
@@ -69,8 +78,8 @@ export default function Home() {
                 </button>
                 )
               ) : status.tone !== 'ok' ? (
-                <a href="#/warnings" className={`btn btn-lg ${status.tone === 'danger' ? 'btn-danger' : 'btn-primary'}`}>
-                  {H.reviewWarnings}
+                <a href={status.incident ? '#/incidents' : '#/warnings'} className={`btn btn-lg ${status.tone === 'danger' ? 'btn-danger' : 'btn-primary'}`}>
+                  {status.incident ? copy.incidents.homeAll : H.reviewWarnings}
                   <Icon name="arrow-right" />
                 </a>
               ) : null}
@@ -88,6 +97,8 @@ export default function Home() {
           </div>
         </div>
       )}
+
+      <OpenIncidents />
 
       <Onboarding me={me.data} active={active} onAddDevice={() => setAdding(true)} />
 
@@ -126,6 +137,29 @@ export default function Home() {
         />
       )}
     </section>
+  );
+}
+
+function OpenIncidents() {
+  const { incidents, agents } = useData();
+  const names = Object.fromEntries((agents.data || []).map((a) => [a.id, a.name]));
+  const hot = (incidents.data || []).filter((i) => i.status === 'open' || i.status === 'escalated').slice(0, 3);
+  if (hot.length === 0) return null;
+  return (
+    <div className="section">
+      <div className="section-head">
+        <h2>{copy.incidents.homeSection}</h2>
+        <a href="#/incidents" className="link-quiet">
+          {copy.incidents.homeAll}
+          <Icon name="chevron-right" size={16} />
+        </a>
+      </div>
+      <div className="stack">
+        {hot.map((i) => (
+          <IncidentCard key={i.id} incident={i} names={names} />
+        ))}
+      </div>
+    </div>
   );
 }
 

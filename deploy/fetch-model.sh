@@ -143,18 +143,20 @@ fi
 # Atomic-ish install: stage next to DEST, then rename each file into place (same filesystem).
 mkdir -p "$DEST"
 STAGE="$(mktemp -d "$DEST/.incoming.XXXXXX")"
-# Host (process) model: optional, installed only as a pair and only if its digests check out.
+# Optional models (host process model, L1 triage): each installed only as a pair, only if its digests check out.
 OPTIONAL=()
-if [[ -f $WORK/extract/host_classifier.joblib && -f $WORK/extract/host_card.json ]]; then
-  OPTIONAL=(host_classifier.joblib host_card.json)
-  for f in "${OPTIONAL[@]}"; do
+for pair in "host_classifier.joblib host_card.json" "triage_model.joblib triage_card.json"; do
+  read -r m c <<<"$pair"
+  [[ -f $WORK/extract/$m && -f $WORK/extract/$c ]] || continue
+  for f in "$m" "$c"; do
     want=""
     [[ -n "${SUMS:-}" ]] && want="$(sum_for "$SUMS" "$f")"
     if [[ -n "$want" && "$want" != "$(sha256_of "$WORK/extract/$f")" ]]; then
       die "sha256 mismatch for $f inside $ASSET - NOT installing"
     fi
   done
-fi
+  OPTIONAL+=("$m" "$c")
+done
 for f in "${REQUIRED[@]}" "${OPTIONAL[@]}"; do
   cp "$WORK/extract/$f" "$STAGE/$f"
   chmod 0644 "$STAGE/$f"

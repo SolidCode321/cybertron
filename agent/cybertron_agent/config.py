@@ -30,6 +30,7 @@ class AgentConfig:
     buffer_path: str = "/var/lib/cybertron/buffer.db"
     max_buffer_rows: int = 200_000
     host_monitoring: bool = True  # process + file telemetry (see README)
+    response_actions: bool = True  # execute one-click response actions from the console
 
     def __post_init__(self) -> None:
         self.console_url = self.console_url.rstrip("/")

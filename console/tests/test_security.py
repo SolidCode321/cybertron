@@ -438,6 +438,8 @@ class TestRetention:
             "user_tokens": 0,
             "audit_events": 0,
             "host_events": 0,
+            "incidents": 0,
+            "response_actions": 0,
         }
         db.expire_all()
         assert db.scalar(select(func.count()).select_from(Flow)) == 3
@@ -454,6 +456,8 @@ class TestRetention:
             "user_tokens": 0,
             "audit_events": 0,
             "host_events": 0,
+            "incidents": 0,
+            "response_actions": 0,
         }
 
     def test_retention_configurable(self, db, settings, tenant, monkeypatch):

@@ -10,6 +10,7 @@ from app.api import (
     google,
     health,
     household,
+    incidents,
     ingest,
     model,
     notifications,
@@ -35,3 +36,6 @@ api_router.include_router(household.router)
 api_router.include_router(admin.router)
 api_router.include_router(notifications.router)
 api_router.include_router(status.router)
+api_router.include_router(incidents.router)
+api_router.include_router(incidents.actions_router)
+api_router.include_router(incidents.agent_router)

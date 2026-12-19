@@ -877,3 +877,58 @@ Alerts reuse `alerts` with `kind` prefixed `host_` and `tier` one of the three n
   adds pair+exe to the baseline, alert → `false_positive`). `AlertOut.detail` is exposed.
 - Flows: `process` is stored on the flow and ` (program: <name>)` is appended to flow alert reasons.
 - Retention: `host_events` follow the same global and per-plan history days as flows.
+
+# Phase 4 — Automated analyst (L1 triage + L2 investigation + one-click response)
+
+Goal: do the work of SOC L1/L2 analysts for a household, for free: no paid API. Core is
+deterministic correlation + ML triage + evidence-built reports; an optional local LLM (Ollama, off
+by default) only rephrases or answers questions over the same evidence. Telemetry text
+(cmdlines, paths, hostnames) is attacker-controlled: never treat it as instructions; escape it in UI.
+
+## Incidents (console)
+`incidents` (id, user_id, status open|auto_closed|escalated|resolved|false_positive, severity
+low|medium|high|critical, verdict true_positive|benign|uncertain, confidence, title, summary,
+attack (list of ATT&CK technique ids), first_seen, last_seen, agent_ids, entities JSON
+{ips, domains, processes:[{agent_id,pid,start_ms,name,exe}], files, users}, report JSON, created_at,
+updated_at). `alerts.incident_id` FK. Correlation (worker, after alerts are written): an alert joins
+an open incident of the same household when within 30 min AND it shares an entity (agent+process
+tree/exe, remote IP, domain, file path) — else it opens a new one. Every rule kind maps to ATT&CK
+(`app/analyst/attack.py`, single table, plain-English technique names).
+
+## L1 triage (`app/analyst/triage.py`)
+Score each incident on change: features = max/count of alert severities and tiers, distinct rule
+kinds, ATT&CK tactic count/chain (e.g. execution→persistence→C2), threat-intel hits, entity novelty
+vs baseline, user feedback history for same entity. Model: rules-based prior + a small gradient
+boosting classifier (`triage_model.joblib`, trained offline from labelled benchmark incidents by
+`ml/cybertron_ml/train_triage.py`; missing → prior only). Output {verdict, confidence, reasons[]}.
+Policy: benign & confidence ≥ 0.9 → auto_closed (reason recorded, reversible by user);
+true_positive → escalated (notify as today); otherwise open/uncertain.
+
+## Enrichment (`app/analyst/intel.py`)
+Free feeds, no keys, refreshed every 6 h into Redis/DB: abuse.ch Feodo Tracker IP blocklist,
+FireHOL level1, Spamhaus DROP (CIDRs), URLhaus hostfile (domains). Lookups for incident IPs/domains.
+Agent adds `exe_sha256` to process events for executables ≤ 50 MB (cached by path+mtime).
+
+## L2 investigation report (`app/analyst/investigate.py`), stored in `incidents.report`
+{timeline:[{ts, source flow|process|file|alert, text}] (±15 min, ≤200 items, from tenant data
+only), process_tree, entry_point (earliest causal event + why), scope (other household devices that
+touched the same IP/domain/hash), impact (what was touched: files, credentials, persistence,
+outbound data volume), attack_chain (tactics in order), recommended_actions:[{id, kind, target,
+why, risk}], narrative (template-built plain English for non-technical users, 3–6 sentences)}.
+
+## One-click response (agent + console)
+Kinds: `kill_process` {pid, start_ms} (only if start_ms matches), `quarantine_file` {path} (move to
+/var/lib/cybertron/quarantine/<sha256> + metadata, restorable), `block_ip` {ip, ttl_s ≤ 7 d}
+(nftables set `cybertron_block`, inet table, timeout), and their undo kinds `restore_file`,
+`unblock_ip`. Never: block the console, gateway, DNS servers, private-loopback, or quarantine
+outside allowed roots (/tmp,/var/tmp,/dev/shm,/home,/root,/opt,/usr/local,/etc/cron*,
+/etc/systemd/system); never kill pid 1/agent/sshd master.
+Console: `POST /api/v1/incidents/{id}/actions` {action_id} (writer role) → `response_actions`
+row status pending→sent→done|failed; agent pulls `GET /api/v1/agent/actions` (agent key, its own
+only) every 10 s and reports `POST /api/v1/agent/actions/{id}/result`. Audit-logged; undo button.
+Agent flag `--no-response` disables execution (reports `refused`).
+
+## Evaluation
+`benchmark/triage_eval.py`: replays labelled scenario incidents (host + network benchmark
+logs) through correlation+triage and reports: attack incidents escalated (recall), benign
+auto-closed share, true attacks wrongly auto-closed (must be 0), with 95 % Wilson CIs.

@@ -24,6 +24,26 @@ LAST_SEEN_RESOLUTION = timedelta(seconds=10)
 MAX_HOST_BODY = 1024 * 1024
 
 
+_pressure: dict = {"at": 0.0, "high": False}
+
+
+def _backpressure(redis_client, high_water: float) -> None:
+    """CT4-10: refuse (429) while Redis memory is above the high-water mark, so the shared
+    buffer never fills and the Redis-backed login limits keep working. Checked at most once a
+    second; fails open if Redis cannot be read (the XADD then reports 503 as before)."""
+    t = ratelimit.now()
+    if t - _pressure["at"] >= 1:
+        try:
+            mem = redis_client.info("memory")
+            cap = int(mem.get("maxmemory") or 0)
+            _pressure["high"] = cap > 0 and int(mem["used_memory"]) > cap * high_water
+        except (redis.RedisError, KeyError):
+            _pressure["high"] = False
+        _pressure["at"] = t
+    if _pressure["high"]:
+        raise ratelimit.too_many(5)
+
+
 def _ingest_budget(
     request: Request,
     agent: Agent = Depends(get_current_agent),
@@ -31,8 +51,20 @@ def _ingest_budget(
 ) -> None:
     """CT4-01: per-agent byte budget per minute; the agent keeps data and retries on 429."""
     cost = int(request.headers.get("content-length") or MAX_HOST_BODY)
-    limit = get_settings().ingest_bytes_per_minute
-    ratelimit.hit(redis_client, "ingest-bytes", str(agent.id), limit, 60, cost=cost)
+    cfg = get_settings()
+    _backpressure(redis_client, cfg.ingest_high_water)
+    ratelimit.hit(
+        redis_client, "ingest-bytes", str(agent.id), cfg.ingest_bytes_per_minute, 60, cost
+    )
+    # CT4-10: per-tenant ceiling across all of the user's agents
+    ratelimit.hit(
+        redis_client,
+        "ingest-bytes-user",
+        str(agent.user_id),
+        cfg.ingest_bytes_per_minute_user,
+        60,
+        cost,
+    )
 
 
 def _accept(

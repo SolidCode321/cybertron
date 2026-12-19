@@ -33,6 +33,51 @@ def test_ct4_01_ingest_byte_budget_per_agent(client, settings, monkeypatch):
     )
 
 
+def test_ct4_10_per_tenant_ingest_budget(client, settings, monkeypatch):
+    monkeypatch.setattr(settings, "ingest_bytes_per_minute_user", 50_000)
+    h = register_and_login(client, "many@example.com")
+    keys = [
+        {"Authorization": f"Bearer {enroll_agent(client, h, n)['api_key']}"} for n in ("a", "b")
+    ]
+    body = json.dumps({"events": [proc(pid=i, cmdline="y" * 900) for i in range(20)]})
+    codes = [
+        client.post(
+            f"{API}/ingest/host",
+            content=body,
+            headers={**keys[i % 2], "Content-Type": "application/json"},
+        ).status_code
+        for i in range(4)
+    ]  # each agent stays under its own budget; together they pass the tenant's
+    assert codes[:2] == [202, 202] and codes[-1] == 429
+    r = client.post(f"{API}/ingest/batch", json={"flows": [make_flow()]}, headers=keys[0])
+    assert r.status_code == 429 and r.headers["Retry-After"]
+    other = register_and_login(client, "calm@example.com")
+    ok = {"Authorization": f"Bearer {enroll_agent(client, other, 'c')['api_key']}"}
+    assert (
+        client.post(f"{API}/ingest/batch", json={"flows": [make_flow()]}, headers=ok).status_code
+        == 202
+    )
+
+
+def test_ct4_10_global_backpressure_when_redis_nearly_full(client, redis_client, monkeypatch):
+    from app.api import ingest
+
+    monkeypatch.setitem(ingest._pressure, "at", 0.0)
+    h = register_and_login(client, "bp@example.com")
+    ag = {"Authorization": f"Bearer {enroll_agent(client, h, 'bp')['api_key']}"}
+    mem = {"maxmemory": 100, "used_memory": 90}
+    monkeypatch.setattr(redis_client, "info", lambda section=None: mem)
+    r = client.post(f"{API}/ingest/batch", json={"flows": [make_flow()]}, headers=ag)
+    assert r.status_code == 429 and r.headers["Retry-After"]
+    mem["used_memory"] = 10  # recovers once the (1 s cached) check re-runs
+    monkeypatch.setitem(ingest._pressure, "at", 0.0)
+    assert (
+        client.post(f"{API}/ingest/batch", json={"flows": [make_flow()]}, headers=ag).status_code
+        == 202
+    )
+    monkeypatch.setitem(ingest._pressure, "high", False)
+
+
 @pytest.mark.parametrize(
     "ip", ["64:ff9b::a00:1", "64:ff9b::808:808", "::ffff:45.33.32.156", "2001:0:4136:e378::1"]
 )

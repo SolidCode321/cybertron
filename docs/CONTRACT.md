@@ -301,6 +301,7 @@ flows with a "Marked as fine by you" chip (round 3).
 | `POST /auth/register` | 5 / hour per client IP | 429 |
 | `POST /agents/enroll` | 20 / hour per client IP | 429 |
 | `POST /ingest`, `/ingest/batch`, `/ingest/host` | 10 MiB of request body / min per agent (`INGEST_BYTES_PER_MINUTE`, all three together) | 429 + `Retry-After`; the agent keeps the batch and retries |
+| same three | 30 MiB of request body / min per tenant (`INGEST_BYTES_PER_MINUTE_USER`); and any ingest while Redis `used_memory` > `INGEST_HIGH_WATER` (0.8) of `maxmemory` | 429 + `Retry-After`; the agent keeps the batch and retries |
 Failed-login keys (CT-02): someone failing from their own address cannot lock the owner out from
 another address; the per-email ceiling (`RATE_LIMIT_LOGIN_FAILURES_PER_EMAIL`, default 50) still
 stops guessing spread over many addresses. A successful login clears only its own (email, IP)

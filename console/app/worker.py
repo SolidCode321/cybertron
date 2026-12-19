@@ -243,7 +243,11 @@ def process_message(
 
 def _context(e: dict[str, Any]) -> dict[str, Any]:
     """Event fields the analyst needs on the alert (process id, remote IPs, file writer)."""
-    ctx = {k: e[k] for k in ("pid", "ppid", "start_ms", "by_pid", "user") if e.get(k) is not None}
+    ctx = {
+        k: e[k]
+        for k in ("pid", "ppid", "start_ms", "by_pid", "user", "exe", "name")
+        if e.get(k) is not None
+    }
     remote = [c.get("raddr") for c in e.get("connections") or [] if c.get("raddr")]
     return {**ctx, **({"remote_ips": remote[:10]} if remote else {})}
 

@@ -175,6 +175,12 @@ function Detail({ id }) {
             return (
               <div key={rec.id} className="card incident-action">
                 <h3 className="untrusted">{rec.label}</h3>
+                {rec.target && (
+                  <p className="small muted">
+                    {rec.why && <span className="untrusted">{rec.why}: </span>}
+                    <code className="untrusted">{rec.target}</code>
+                  </p>
+                )}
                 <p className="small">
                   <b>{I.whatItDoes}.</b> <span className="untrusted">{rec.what_it_does}</span>
                 </p>

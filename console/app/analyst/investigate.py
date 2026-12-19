@@ -45,13 +45,13 @@ def _iso(dt: datetime) -> str:
     return as_utc(dt).isoformat()
 
 
-def _action(kind, agent_id, params, why, technique) -> dict | None:
+def _action(kind, agent_id, params, why, technique, name: str = "") -> dict | None:
     try:
         params = act.validate(kind, params)
     except act.Unsafe:
         return None
     label, what, safe = act.wording(kind, params)
-    target = params.get("path") or params.get("ip") or f"program {params.get('pid')}"
+    target = params.get("path") or params.get("ip") or name or f"program {params.get('pid')}"
     aid = hashlib.sha256(
         f"{kind}|{agent_id}|{json.dumps(params, sort_keys=True)}".encode()
     ).hexdigest()
@@ -74,7 +74,14 @@ def recommend(alerts: list[Alert], intel_ips: set[str], techniques: list[str]) -
         tech, why = attack.technique(k), attack.info(k)[2]
         if d.get("pid") and d.get("start_ms") and al.severity != "low":
             add(
-                _action("kill_process", ag, {"pid": d["pid"], "start_ms": d["start_ms"]}, why, tech)
+                _action(
+                    "kill_process",
+                    ag,
+                    {"pid": d["pid"], "start_ms": d["start_ms"]},
+                    why,
+                    tech,
+                    name=d.get("exe") or d.get("name") or "",
+                )
             )
         if k in FILE_KINDS and d.get("path"):
             add(_action("quarantine_file", ag, {"path": d["path"]}, why, tech))

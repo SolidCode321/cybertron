@@ -443,14 +443,32 @@ Shared shell helpers (scenario specs, lab start + enrolment, API calls) live in 
 
 ## Host scenarios (process + file detection)
 
-`host_scenarios.sh` runs ON a device with the agent (as root) and stays on that machine: a reverse
-shell to 127.0.0.1, a program run from /tmp, a binary deleted while running, a renamed `yes` posing
-as a miner, cron persistence, an added SSH key, a SUID drop, a fake web server starting a shell, an
-nmap scan of 127.0.0.1, `curl … | sh`, and six normal workloads. Everything it adds is removed again.
+`host_scenarios.sh` runs ON a device with the agent (as root) and stays on that machine
+(127.0.0.1 only; documentation IPs appear only in strings that never run). Each run picks one
+random variant per technique (`--seed S` makes it repeatable) and undoes everything it added.
+
+- **20 attack techniques:** reverse shell (bash, python pty, perl, mkfifo+nc, socat), program run
+  from /tmp, /var/tmp or /dev/shm, binary deleted while running, fake miner (renamed busy loop),
+  cron persistence (cron.d, user crontab, cron.hourly), systemd unit persistence, shell-rc
+  persistence, backdoor user + sudoers, SSH key added, /etc/shadow read, SUID copy, web server
+  spawning a shell (nginx/apache2/php-fpm/mysqld), download-and-run (curl|sh, wget|bash, python
+  exec, process substitution), download + chmod +x + run, port scan (nmap variants, /dev/tcp, nc),
+  ssh brute force, log tampering, base64/hex payload to a shell, discovery burst, exfil to a
+  loopback listener.
+- **16 benign activities:** apt/dpkg queries, pip venv, local git, compile, backups, python http +
+  curl, admin commands, a cron-style script, download without executing, config edits, user shell
+  activity, base64 round trip, nc health check, /proc monitoring loop, ssh client use, cron reads.
+- **Clean labels:** attack bodies use no helper processes (waiting is a bash builtin); listeners,
+  servers, backups and cleanup run in the harness, outside the `atk-*` executable.
 
 ```bash
-sudo bash benchmark/host_scenarios.sh --out /tmp/hostrun --repeat 1 --gap 30
+sudo bash benchmark/host_scenarios.sh --out /tmp/hostrun --repeat 3 --seed 7 --gap 20
+# --only NAME|FAMILY   --set train|blind   --scenarios FILE (extra definitions, same format)
 ```
+
+The log has `scenario,label,expected,start_ms,end_ms,repeat,family,variant`. `--set blind` ignores
+the built-in scenarios and runs only those in `--scenarios FILE` (format documented at the top of
+the script: `def`, `body_NAME`, optional `pre_NAME`/`post_NAME`). Each run takes up to about 27 s.
 
 Export the agent's host events and host alerts from the console DB as JSONL (`events.jsonl`:
 `data` + `ts_ms` + `kind`; `alerts.jsonl`: `created_ms`, `kind`, `tier`, `severity`, `reason`,

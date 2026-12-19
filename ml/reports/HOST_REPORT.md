@@ -120,3 +120,12 @@ and unblock/undo all executed and reported back. Restore-from-quarantine is cove
 **Dashboard pilot** (local stack, browser): Home shows "Possible attack on <device>"; incident detail shows the
 plain-language story, timeline, recommended actions with what-it-does / is-it-safe, confirm dialog, "Waiting for
 device…", Undo. Fixed during pilot: two identical "Stop this program" buttons now name their target.
+
+## Rules for the blind-test gaps (2026-12-19)
+
+Seven new rules: timer persistence, cron.daily/weekly/monthly drops, LD_PRELOAD, process masquerading,
+credential hunting, timestomping, stopping security tools. The earlier blind run was used to build them, so it
+is no longer blind (on it: 8/15 -> 11/15). Fresh validation on AWS with new lab variants (2 rounds):
+attack runs caught 10/14 (71%, 45-88%), normal runs flagged 0/10 (0-28%). Still missed: timestomping
+(`touch` exits before the agent sees it) and file drops written and removed within the 30 s file poll.
+Closing these needs agent changes (inotify on cron/systemd/ld.so.preload paths).

@@ -70,6 +70,7 @@ def test_darwin_block_unblock_pf(monkeypatch, tmp_path):
     monkeypatch.setattr(darwin, "run", fake)
     monkeypatch.setattr(darwin, "LEDGER", common.BlockLedger(str(tmp_path / "b.json")))
     monkeypatch.setattr(darwin, "TOKEN_FILE", str(tmp_path / "pf.token"))
+    monkeypatch.setattr(darwin, "STATE_DIR", str(tmp_path))
     darwin.block("1.2.3.4", 60)
     argv = [c for c, _ in fake.calls]
     assert ["pfctl", "-f", "/etc/pf.conf"] in argv
@@ -162,10 +163,10 @@ def test_windows_protected_process():
 def test_windows_netcfg(monkeypatch):
     fake = FakeRun({"powershell": (0, "192.168.1.1\n::\nfe80::1%12\n8.8.8.8\n\n", "")})
     monkeypatch.setattr(windows, "run", fake)
-    monkeypatch.setattr(windows, "_net_cache", (0.0, set()))
+    monkeypatch.setattr(windows, "_net_cache", (float("-inf"), set()))
     assert windows.gateways() == {"192.168.1.1", "::", "fe80::1", "8.8.8.8"}
     assert windows.nameservers() == windows.gateways() and len(fake.calls) == 1  # cached
-    monkeypatch.setattr(windows, "_net_cache", (0.0, set()))
+    monkeypatch.setattr(windows, "_net_cache", (float("-inf"), set()))
     monkeypatch.setattr(windows, "run", FakeRun({"powershell": (1, "", "no cmdlet")}))
     with pytest.raises(RuntimeError):  # fail closed: block_ip reports failed
         windows.gateways()

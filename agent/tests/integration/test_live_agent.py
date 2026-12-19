@@ -170,6 +170,7 @@ def test_flows_arrive_with_contract_schema(live):
     # Hold a real TCP connection open across several 1 s samples (conntable fallback) and long
     # enough for nfstream to export it after idle_timeout.
     s = socket.create_connection(("example.com", 80), timeout=10)
+    sport = s.getsockname()[1]
     try:
         time.sleep(3)
         s.sendall(b"GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n")
@@ -179,8 +180,9 @@ def test_flows_arrive_with_contract_schema(live):
     finally:
         s.close()
     flow = _wait(
-        lambda: next((f for f in live.state()["flows"] if f["dst_port"] == 80), None),
-        180, "a flow to port 80", every=3,
+        lambda: next((f for f in live.state()["flows"]
+                      if f["dst_port"] == 80 and f["src_port"] == sport), None),
+        180, "our flow to port 80", every=3,
     )  # fmt: skip
     assert flow["protocol"] == 6 and flow["flow_end_ms"] >= flow["flow_start_ms"]
     st = live.state()

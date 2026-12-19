@@ -126,6 +126,7 @@ def _ensure_pf() -> None:
     if "Status: Enabled" not in run(["pfctl", "-s", "info"]).stdout:
         m = re.search(r"Token\s*:\s*(\d+)", _pf(["-E"]))  # reference-counted enable
         if m:
+            os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
             with open(TOKEN_FILE, "w", encoding="utf-8") as f:
                 f.write(m.group(1))
 

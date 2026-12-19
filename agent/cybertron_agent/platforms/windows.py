@@ -94,7 +94,7 @@ def protected_process(proc) -> str | None:
     return None
 
 
-_net_cache: tuple[float, set[str]] = (0.0, set())
+_net_cache: tuple[float, set[str]] = (float("-inf"), set())  # (fetched at, addrs)
 
 
 def _netcfg() -> set[str]:

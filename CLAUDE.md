@@ -106,6 +106,13 @@ compose. Spec: docs/CONTRACT.md "Phase 2 — SaaS". Raspberry Pi not offered for
   (nmap/hydra/hping3/beaconing, attack_log.csv auto-scoring), dashboard design pass (use the
   installed UI/UX skills; ask the user design questions), optional Friday-PCAP nfstream model.
 
+
+**Phase 4 (2026-12-19): automated analyst.** Alerts are grouped into incidents (ATT&CK-mapped), L1 triage
+(rules + small model, auto-closes only high-confidence benign), plain-English L2 reports, free intel feeds
+(Feodo/FireHOL/Spamhaus), and one-click reversible response run by agent 0.5.0 (stop program, quarantine,
+block/unblock address). No paid AI APIs. Pilot numbers in `ml/reports/HOST_REPORT.md` (blind test 7/15 caught).
+Next: rules for the blind-test gaps (systemd timers, LD_PRELOAD, masquerading, credential hunting).
+
 ## Decisions made during 1a
 - **Agent OS:** Linux first — Ubuntu 24.04 LTS / Debian 12 / Raspberry Pi OS (x86_64+arm64);
   systemd, non-root user with CAP_NET_RAW+CAP_NET_ADMIN; uv-managed Python 3.12 in

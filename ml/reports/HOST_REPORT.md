@@ -86,3 +86,37 @@ rule) and on normal programs (`lesspipe` during a login, a Python build job): on
 run it has 32 % recall at 2.5 % FPR per process. Its alerts are therefore **low** severity on
 the console ("worth a look", no instant email). The per-device "new program" baseline needs 24 h
 of learning per device and is covered by unit tests, not by these runs.
+
+## Phase 4: automated analyst, pilot results (2026-12-19)
+
+All on the live AWS console and agent device (agent 0.5.0). 95% Wilson intervals.
+
+**Unit tests:** console 575, agent 107, ml 56 pass; frontend builds; CI green.
+
+**Detection rules, randomised lab (36 scenarios × 3 repeats = 108 runs, 20 techniques):**
+
+| | before | after |
+|---|---|---|
+| attack runs caught, repeats 1-2 (tuning set) | 18/40 | 38/40 |
+| attack runs caught, repeat 3 (validation) | 9/20 | 17/20 (85%, 64-95%) |
+| benign runs flagged (medium+) | 0/48 | 0/48 (0-7.4%) |
+| background events alerted outside attack windows | 0 | 0 of 6489 events |
+
+**Blind test** (23 scenarios written separately, never used for tuning, scored once):
+attacks caught 7/15 (47%, 25-70%); normal activity flagged 1/8 (13%, 2-47%; a user adding a cron job).
+Missed techniques were ones the lab never contained: systemd timers, cron.hourly, LD_PRELOAD, process-name
+masquerading, credential hunting, timestomping, killing monitors. Telemetry limits: shell builtins leave no
+process, short-lived files are missed by the 30 s file poll, cmdlines are cut at ~200 characters.
+
+**Host model v3** (BETH + lab; lab hold-out round): recall 26%, false-flag rate 0.9%, precision 75%
+(v2: 32% / 2.5% / 58%). Shown only as a low "worth a look" hint.
+
+**L1 triage** (held-out round): attacks wrongly auto-closed 0/10 (0-27.8%). Benign activity produced no
+incidents at all in the lab, so auto-close precision is not yet measurable.
+
+**One-click response, live on the device:** stop program, quarantine file, block address (nftables, auto-expiry)
+and unblock/undo all executed and reported back. Restore-from-quarantine is covered by unit tests only.
+
+**Dashboard pilot** (local stack, browser): Home shows "Possible attack on <device>"; incident detail shows the
+plain-language story, timeline, recommended actions with what-it-does / is-it-safe, confirm dialog, "Waiting for
+device…", Undo. Fixed during pilot: two identical "Stop this program" buttons now name their target.

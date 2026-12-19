@@ -143,12 +143,24 @@ fi
 # Atomic-ish install: stage next to DEST, then rename each file into place (same filesystem).
 mkdir -p "$DEST"
 STAGE="$(mktemp -d "$DEST/.incoming.XXXXXX")"
-for f in "${REQUIRED[@]}"; do
+# Host (process) model: optional, installed only as a pair and only if its digests check out.
+OPTIONAL=()
+if [[ -f $WORK/extract/host_classifier.joblib && -f $WORK/extract/host_card.json ]]; then
+  OPTIONAL=(host_classifier.joblib host_card.json)
+  for f in "${OPTIONAL[@]}"; do
+    want=""
+    [[ -n "${SUMS:-}" ]] && want="$(sum_for "$SUMS" "$f")"
+    if [[ -n "$want" && "$want" != "$(sha256_of "$WORK/extract/$f")" ]]; then
+      die "sha256 mismatch for $f inside $ASSET - NOT installing"
+    fi
+  done
+fi
+for f in "${REQUIRED[@]}" "${OPTIONAL[@]}"; do
   cp "$WORK/extract/$f" "$STAGE/$f"
   chmod 0644 "$STAGE/$f"
 done
 # model_card.json last: a reader that sees the new card also sees the new models.
-for f in classifier.joblib anomaly.joblib model_card.json; do
+for f in "${OPTIONAL[@]}" classifier.joblib anomaly.joblib model_card.json; do
   mv -f "$STAGE/$f" "$DEST/$f"
 done
 rmdir "$STAGE" && STAGE=""

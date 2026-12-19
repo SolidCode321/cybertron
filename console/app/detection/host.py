@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -90,6 +91,55 @@ MINER_CMD = re.compile(
     re.I,
 )
 
+SOCKET_SHELL = re.compile(
+    r"\b(perl|python[0-9.]*|ruby|php|lua|node)\b.*\bsocket\b.*"
+    r"(\bdup2\b|pty\.spawn|open\(STDIN|exec\(|/bin/(ba)?sh|subprocess|\bsystem\()",
+    re.I,
+)
+OBFUSCATED = re.compile(
+    r"(base64\s+(-d|--decode|-D)|xxd\s+-r|openssl\s+(enc\s+-d|base64\s+-d))[^|;]*"
+    r"\|\s*(sudo\s+)?(ba|da|z)?sh\b|eval\b.*base64\s+(-d|--decode)|"
+    r"(b64decode|decode\(.base64.\)|unhexlify|fromhex)[^;]*(os\.system|exec\(|eval\(|popen|subprocess)|"
+    r"(os\.system|exec\(|eval\(|popen|subprocess)[^;]*(b64decode|unhexlify|fromhex)",
+    re.I,
+)
+LOG_TAMPER = re.compile(
+    r"\b(shred|truncate)\b[^|;]*(/var/log/|_history\b)|"
+    r"\bsed\s+(-[a-z]*i|--in-place)[^|;]*(/var/log/|_history\b)|"
+    r"\b(rm|unlink)\b[^|;]*(/var/log/\S*(?<!\.gz)(?<!\.\d)(?<!\.old)(?=\s|$)|_history\b)|"
+    r"\bdd\b[^|;]*of=/var/log/|/dev/null[^|;]*(/var/log/|_history\b)|"
+    r"unset\s+HISTFILE|HISTFILE=/dev/null|history\s+-c\b",
+    re.I,
+)
+SHADOW = re.compile(r"/etc/g?shadow(?![\w.-])")
+SHADOW_OK = {  # programs that legitimately open the password-hash files, or only look at metadata
+    "sudo", "su", "login", "sshd", "passwd", "chpasswd", "useradd", "usermod", "userdel",
+    "adduser", "deluser", "groupadd", "vipw", "pwck", "pwconv", "unix_chkpwd", "cron", "crond",
+    "systemd", "systemd-logind", "polkitd", "lightdm", "gdm", "ls", "stat", "chmod", "chown",
+    "getfacl", "lsattr", "test", "getent", "dpkg", "apt", "apt-get", "rpm", "lynis", "auditd",
+}  # fmt: skip
+DOWNLOADERS = {"curl", "wget", "fetch", "aria2c", "lwp-download"}
+ARCHIVERS = {"tar", "zip", "7z", "7za", "rar", "cpio"}
+NET_SENDERS = {"nc", "ncat", "netcat", "socat", "scp", "sftp", "ftp"}
+UPLOAD_FLAGS = re.compile(
+    r"\s(-T|--upload-file|--data-binary|--data-raw|-F|--form|--post-file|--post-data)\b|\s-d\s*@"
+)
+PY_UPLOAD = re.compile(r"socket.*\.send(all)?\(.*open\(", re.I)
+URL = re.compile(r"\b(https?|ftp)://", re.I)
+RECON_CMDS = {
+    "id", "whoami", "uname", "hostname", "hostnamectl", "ifconfig", "netstat", "ss", "ps", "arp",
+    "route", "lsb_release", "getcap", "lscpu", "w", "who", "last", "groups", "mount", "df",
+    "lsmod", "printenv", "ip", "lsof", "lspci", "lsusb", "dmidecode",
+}  # fmt: skip
+RECON_FILES = re.compile(
+    r"/etc/(passwd|group|sudoers|os-release|issue|resolv\.conf|hosts|crontab|ssh/)|"
+    r"/proc/(version|net/|cpuinfo)"
+)
+BURST_WINDOW_MS = 60_000
+PIPE_WINDOW_MS = 5_000
+BRUTE_MIN, RECON_MIN = 6, 5
+PKG_CHAIN = PKG_MANAGERS | {"dpkg", "apt.systemd.dai", "apt-helper"}
+
 
 @dataclass
 class HostVerdict:
@@ -142,6 +192,63 @@ def _short(text: str, n: int = 80) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
+def _download_dest(name: str, cmd: str) -> str | None:
+    """Where a downloader (curl/wget/python urlretrieve) writes its file, when visible."""
+    m = re.search(r"urlretrieve\(\s*[^,]+,\s*['\"]([^'\"]+)", cmd)
+    if m:
+        return m.group(1)
+    if name not in DOWNLOADERS:
+        return None
+    t = cmd.split()
+    for i, tok in enumerate(t[:-1]):
+        if tok in ("--output", "--output-document") or re.fullmatch(r"-[A-Za-z]*[oO]", tok):
+            return t[i + 1] if t[i + 1].startswith("/") else None
+    return None
+
+
+def _hidden_or_bare(path: str) -> bool:
+    base = path.rsplit("/", 1)[-1].lstrip(".")
+    return "." not in base or base.endswith((".sh", ".py", ".pl", ".bin", ".elf"))
+
+
+def _recon_key(name: str, cmd: str) -> str | None:
+    """A short label when the command is a 'look around the machine' step, else None."""
+    t = cmd.split()[1:]
+    if name == "sudo":
+        return "sudo-l" if "-l" in t else None
+    if name == "find":
+        return "find-perm" if any(x in ("-perm", "-writable") for x in t) else None
+    if name == "crontab":
+        return "crontab-l" if "-l" in t else None
+    if name == "cat":
+        m = RECON_FILES.search(cmd)
+        return f"cat:{m.group(0)}" if m else None
+    if name == "ls":
+        return "ls-cron" if "/etc/cron" in cmd else None
+    return name if name in RECON_CMDS else None
+
+
+def _is_decoder(name: str, cmd: str) -> bool:
+    t = cmd.split()[1:]
+    if name == "base64":
+        return any(x in ("-d", "--decode", "-D") for x in t)
+    return (name == "xxd" and "-r" in t) or (name == "openssl" and "-d" in t)
+
+
+def _reads_stdin(name: str, cmd: str) -> bool:
+    """A shell with no script or -c command: it runs whatever is piped into it."""
+    t = cmd.split()[1:]
+    return name in SHELLS and all(x.startswith("-") and x != "-c" or "/fd/" in x for x in t)
+
+
+def _is_uploader(name: str, cmd: str) -> bool:
+    if name in DOWNLOADERS:
+        return bool(UPLOAD_FLAGS.search(cmd)) and "@" in cmd
+    if name in NET_SENDERS:
+        return not re.search(r"\s-[a-z]*[zl]", cmd)
+    return bool(PY_UPLOAD.search(cmd))
+
+
 def process_rules(e: dict[str, Any]) -> HostVerdict | None:
     name, parent = _base(e.get("name")), _base(e.get("parent_name"))
     exe, cmd = e.get("exe") or "", e.get("cmdline") or ""
@@ -157,6 +264,14 @@ def process_rules(e: dict[str, Any]) -> HostVerdict | None:
             subject,
             d,
         )
+    if PY_UPLOAD.search(cmd):
+        return _hit(
+            "exfil",
+            "high",
+            f"A script is sending a file's contents over the network ({_short(cmd, 60)}).",
+            subject,
+            d,
+        )
     if REVERSE_SHELL.search(cmd):
         return _hit(
             "reverse_shell",
@@ -165,7 +280,126 @@ def process_rules(e: dict[str, Any]) -> HostVerdict | None:
             subject,
             d,
         )
-    if DOWNLOAD_EXEC.search(cmd):
+    toks = cmd.split()[1:]
+    if SOCKET_SHELL.search(cmd):
+        return _hit(
+            "reverse_shell",
+            "high",
+            f"A script is opening a network connection and handing it a command shell "
+            f"({_short(cmd, 60)}).",
+            subject,
+            d,
+        )
+    if (
+        name in SHELLS
+        and any(x.startswith("-") and not x.startswith("--") and "i" in x for x in toks)
+        and any(
+            str(c.get("status", "")).upper() == "ESTABLISHED" for c in e.get("connections") or []
+        )
+    ):
+        return _hit(
+            "reverse_shell",
+            "high",
+            "An interactive command shell is attached to a network connection. This is how "
+            "someone controls a computer from far away.",
+            subject,
+            d,
+        )
+    if OBFUSCATED.search(cmd):
+        return _hit(
+            "obfuscated_exec",
+            "high",
+            f"A program decoded hidden text and ran it as commands ({_short(cmd, 60)}).",
+            subject,
+            d,
+        )
+    if (
+        name not in SHADOW_OK
+        and "/etc/" in (cmd + " ".join(e.get("open_files") or []))
+        and (SHADOW.search(cmd) or any(SHADOW.search(f) for f in e.get("open_files") or []))
+    ):
+        return _hit(
+            "credentials",
+            "high",
+            f"{label} read the file that stores everyone's password fingerprints. Only "
+            f"login programs normally touch it.",
+            subject,
+            d,
+        )
+    if LOG_TAMPER.search(cmd) and "logrotate" not in (name, *(e.get("parent_chain") or [])):
+        return _hit(
+            "log_tamper",
+            "high",
+            f"A program is erasing activity records or command history ({_short(cmd, 60)}). "
+            f"Intruders do this to hide.",
+            subject,
+            d,
+        )
+    if name in ("tee", "cp", "mv", "install", "sed", "ssh-copy-id") and "authorized_keys" in cmd:
+        return _hit(
+            "credentials",
+            "high",
+            "A new key that allows logging in without a password is being added "
+            f"({_short(cmd, 60)}).",
+            subject,
+            d,
+        )
+    if name == "chmod" and any(
+        re.fullmatch(r"[0-7]?[4-7][0-7]{3}|[ugoa]*[+=][rwxXt]*s[rwxXt]*", x) for x in toks
+    ):
+        return _hit(
+            "new_suid",
+            "high",
+            f"A file is being given administrator rights ({_short(cmd, 60)}).",
+            subject,
+            d,
+            window_s=86400.0,
+        )
+    if (
+        name in ("cp", "install", "mv")
+        and toks[-1:]
+        and toks[-1].startswith(TMP_PREFIXES)
+        and _hidden_or_bare(toks[-1])
+        and any(x.startswith(("/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/")) for x in toks[:-1])
+    ):
+        return _hit(
+            "new_suid",
+            "medium",
+            "A system program was copied to a hidden spot in a temporary folder. This is a "
+            f"common step before giving a copy extra powers ({_short(cmd, 60)}).",
+            subject,
+            d,
+            window_s=86400.0,
+        )
+    if name == "crontab" and toks and "-l" not in toks and "-r" not in toks:
+        return _hit(
+            "persistence",
+            "medium",
+            f"A scheduled job was added so a program starts by itself ({_short(cmd, 60)}).",
+            subject,
+            d,
+        )
+    if (
+        name == "systemctl"
+        and "enable" in toks
+        and not PKG_CHAIN & set(e.get("parent_chain") or [])
+    ):
+        return _hit(
+            "persistence",
+            "medium",
+            f"A service was set to start automatically at boot ({_short(cmd, 60)}).",
+            subject,
+            d,
+        )
+    if _is_uploader(name, cmd) and (name in DOWNLOADERS or name.startswith("python")):
+        return _hit(
+            "exfil",
+            "medium",
+            f"A file is being sent to another computer ({_short(cmd, 60)}).",
+            subject,
+            d,
+        )
+    if DOWNLOAD_EXEC.search(cmd) or re.search(r"urlopen\(.*\bexec\(", cmd):
         return _hit(
             "download_exec",
             "high",
@@ -215,7 +449,9 @@ def process_rules(e: dict[str, Any]) -> HostVerdict | None:
             subject,
             d,
         )
-    if name in SCANNERS:
+    if name in SCANNERS or (
+        name in NET_SENDERS and re.search(r"\s-[a-z]*z\b[^|;]*\s\d+-\d+\b", cmd)
+    ):
         return _hit(
             "scanner",
             "medium",
@@ -343,6 +579,10 @@ class HostDetector:
     def __init__(self, model_dir: str | Path | None = None, learning_hours: int = 24) -> None:
         self.ml = HostML(model_dir)
         self.learning = timedelta(hours=learning_hours)
+        # Small per-agent memory of recent process starts (about 2 minutes, 300 entries):
+        # lets rules link events such as "downloader then shell" or "many recon commands".
+        self._recent: dict[Any, deque[dict[str, Any]]] = defaultdict(lambda: deque(maxlen=300))
+        self._downloads: dict[Any, dict[str, int]] = defaultdict(dict)  # path -> ts_ms
 
     def score_batch(
         self,
@@ -354,6 +594,11 @@ class HostDetector:
     ) -> list[HostVerdict | None]:
         now = now or datetime.now(UTC)
         out: list[HostVerdict | None] = [rules(e) for e in events]
+        for i, e in enumerate(events):
+            if e.get("kind") == "process":
+                v = self._context(agent_id, e)
+                if out[i] is None:
+                    out[i] = v
         rest = [i for i, v in enumerate(out) if v is None and events[i]["kind"] == "process"]
         if rest and self.ml.enabled:
             try:
@@ -376,6 +621,93 @@ class HostDetector:
                 log.exception("host_ml scoring failed; skipping tier 2")
         self._baseline(session, agent_id, events, out, now)
         return out
+
+    def _context(self, agent_id: Any, e: dict[str, Any]) -> HostVerdict | None:
+        """Rules that need the last minute of this device's process starts."""
+        ts = int(e.get("ts_ms") or 0)
+        name, cmd, ppid = _base(e.get("name")), e.get("cmdline") or "", e.get("ppid")
+        recent = self._recent[agent_id]
+        while recent and recent[0]["ts"] < ts - 2 * BURST_WINDOW_MS:
+            recent.popleft()
+        d = {"name": e.get("name"), "cmdline": _short(cmd, 200) or None}
+        kin = [
+            r
+            for r in recent
+            if r["ppid"] == ppid
+            and ppid
+            and r["pid"] != e.get("pid")
+            and abs(ts - r["ts"]) <= BURST_WINDOW_MS
+        ]
+        close = [r for r in kin if abs(ts - r["ts"]) <= PIPE_WINDOW_MS]
+        me = {
+            "ts": ts, "ppid": ppid, "pid": e.get("pid"), "name": name, "cmd": cmd,
+            "dl": name in DOWNLOADERS and bool(URL.search(cmd)),
+            "stdin_sh": _reads_stdin(name, cmd), "dec": _is_decoder(name, cmd),
+            "arch": name in ARCHIVERS, "up": _is_uploader(name, cmd) and name not in DOWNLOADERS,
+            "ssh": name == "ssh", "recon": _recon_key(name, cmd),
+        }  # fmt: skip
+        recent.append(me)
+        subject = f"{ppid}"
+        downloads = self._downloads[agent_id]
+        for path, t in list(downloads.items()):
+            if t < ts - 120_000:
+                del downloads[path]
+        dest = _download_dest(name, cmd)
+        if dest and dest.startswith(TMP_PREFIXES) and _hidden_or_bare(dest):
+            downloads[dest] = ts
+            return _hit(
+                "download_exec", "medium",
+                f"A program was downloaded into a temporary folder ({_short(dest)}). It is "
+                f"often run right after.", subject, d,
+            )  # fmt: skip
+        for path in downloads:
+            base = path.rsplit("/", 1)[-1]
+            if (
+                (path in cmd and name != "curl" and name != "wget")
+                or e.get("exe") == path
+                or name == base
+            ):
+                return _hit(
+                    "download_exec", "high",
+                    f"A file that was just downloaded was started ({_short(path)}).",
+                    path, d,
+                )  # fmt: skip
+        if me["stdin_sh"] and any(r["dl"] for r in close):
+            return _hit(
+                "download_exec", "high",
+                "A command shell is running a script that another program is downloading "
+                "from the internet, right now.", subject, d,
+            )  # fmt: skip
+        if (me["stdin_sh"] and any(r["dec"] for r in close)) or (
+            me["dec"] and any(r["stdin_sh"] for r in close)
+        ):
+            return _hit(
+                "obfuscated_exec", "high",
+                "Hidden (encoded) text is being decoded and handed straight to a command "
+                "shell to run.", subject, d,
+            )  # fmt: skip
+        if me["up"] and any(r["arch"] for r in kin):
+            return _hit(
+                "exfil", "high",
+                "Files were bundled into an archive and then sent to another computer.",
+                subject, d,
+            )  # fmt: skip
+        if me["ssh"] and sum(r["ssh"] for r in kin) + 1 >= BRUTE_MIN:
+            return _hit(
+                "bruteforce", "medium",
+                "Many login attempts over SSH were started within a minute. This looks like "
+                "someone guessing passwords.", subject, d,
+            )  # fmt: skip
+        if me["recon"]:
+            kinds = {r["recon"] for r in kin if r["recon"]} | {me["recon"]}
+            if len(kinds) >= RECON_MIN:
+                return _hit(
+                    "discovery", "medium",
+                    f"{len(kinds)} different 'look around' commands (users, network, system) "
+                    f"ran within a minute. Fine if you ran them, typical of an intruder otherwise.",
+                    subject, d,
+                )  # fmt: skip
+        return None
 
     def _baseline(self, session, agent_id, events, out, now) -> None:
         idx = [i for i, v in enumerate(out) if v is None and events[i]["kind"] == "process"]

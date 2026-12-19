@@ -120,6 +120,12 @@ export const api = {
   processes: (agentId, limit = 50) => request('GET', `/agents/${encodeURIComponent(agentId)}/processes?limit=${limit}`),
   // Feedback loop (Phase 1b + 1c-a): {action: deny|allow, field?, scope?: device|all}
   promoteAlert: (id, body) => request('POST', `/alerts/${encodeURIComponent(id)}/promote`, body),
+  // Phase 4: automated analyst. Older consoles 404 -> no incidents.
+  incidents: () => request('GET', '/incidents?limit=200').catch((e) => (e.status === 404 ? [] : Promise.reject(e))),
+  incident: (id) => request('GET', `/incidents/${encodeURIComponent(id)}`),
+  setIncidentStatus: (id, status) => request('POST', `/incidents/${encodeURIComponent(id)}/status`, { status }),
+  runAction: (id, action_id) => request('POST', `/incidents/${encodeURIComponent(id)}/actions`, { action_id }),
+  undoAction: (id) => request('POST', `/actions/${encodeURIComponent(id)}/undo`),
   rules: () => request('GET', '/rules'),
   createRule: (rule) => request('POST', '/rules', rule),
   setRuleEnabled: (id, enabled) => request('PATCH', `/rules/${encodeURIComponent(id)}`, { enabled }),

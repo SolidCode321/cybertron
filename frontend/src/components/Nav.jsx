@@ -9,6 +9,7 @@ import DeleteAccountDialog from './DeleteAccountDialog.jsx';
 export const NAV = [
   { key: 'home', label: copy.nav.home, icon: 'home' },
   { key: 'devices', label: copy.nav.devices, icon: 'laptop' },
+  { key: 'incidents', label: copy.nav.incidents, icon: 'shield-alert' },
   { key: 'warnings', label: copy.nav.warnings, icon: 'bell' },
   { key: 'activity', label: copy.nav.activity, icon: 'activity' },
   { key: 'rules', label: copy.nav.rules, short: 'Rules', icon: 'rules' },

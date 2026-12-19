@@ -6,6 +6,7 @@ import Nav from './components/Nav.jsx';
 import Login from './views/Login.jsx';
 import Home from './views/Home.jsx';
 import Devices from './views/Devices.jsx';
+import Incidents from './views/Incidents.jsx';
 import Warnings from './views/Warnings.jsx';
 import Activity from './views/Activity.jsx';
 import Rules from './views/Rules.jsx';
@@ -16,7 +17,7 @@ import VerifyBanner from './components/VerifyBanner.jsx';
 import { copy } from './copy.js';
 import Site, { usePublicRoute } from './site/index.jsx';
 
-const VIEWS = { home: Home, devices: Devices, warnings: Warnings, activity: Activity, rules: Rules, settings: Settings, admin: Admin };
+const VIEWS = { home: Home, devices: Devices, incidents: Incidents, warnings: Warnings, activity: Activity, rules: Rules, settings: Settings, admin: Admin };
 // Old Phase 1a/1b hashes keep working.
 const ALIASES = { overview: 'home', alerts: 'warnings', flows: 'activity' };
 
@@ -114,7 +115,7 @@ function Shell() {
   }, []);
 
   useEffect(() => {
-    const label = { home: copy.nav.home, devices: copy.nav.devices, warnings: copy.nav.warnings, activity: copy.nav.activity, rules: copy.nav.rules, settings: copy.more.settings, admin: copy.more.admin }[view];
+    const label = { home: copy.nav.home, devices: copy.nav.devices, incidents: copy.nav.incidents, warnings: copy.nav.warnings, activity: copy.nav.activity, rules: copy.nav.rules, settings: copy.more.settings, admin: copy.more.admin }[view];
     document.title = newCount > 0 ? `(${newCount}) ${label} · ${copy.brand}` : `${label} · ${copy.brand}`;
   }, [view, newCount]);
 

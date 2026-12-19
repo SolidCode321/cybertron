@@ -2502,3 +2502,24 @@ html.vt-theme::view-transition-new(root) { animation: reveal 560ms var(--ease) b
   flex: 1;
   border-top: 1px solid var(--border);
 }
+
+/* ================================================================== Phase 4: incidents */
+.incident-card {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  color: inherit;
+  text-decoration: none;
+}
+.incident-card-text { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+.incident-timeline { list-style: none; margin: 0 0 var(--s-3); padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+.incident-timeline li { display: grid; grid-template-columns: 9.5rem 1fr; gap: var(--s-3); }
+@media (max-width: 560px) { .incident-timeline li { grid-template-columns: 1fr; gap: 0; } }
+.incident-action { padding: var(--s-4); display: flex; flex-direction: column; gap: var(--s-2); align-items: flex-start; }
+.incident-action h3, .incident-action p { margin: 0; }
+.incident-status { display: flex; align-items: center; gap: var(--s-2); margin: 0; }
+.incident-buttons { display: flex; flex-wrap: wrap; gap: var(--s-2); margin: var(--s-4) 0; }
+.incident-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.flip { transform: scaleX(-1); }
+.incident-card:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }

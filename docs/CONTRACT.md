@@ -300,6 +300,7 @@ flows with a "Marked as fine by you" chip (round 3).
 | `POST /auth/login` | 10/min per client IP **and** 5 failed attempts / 15 min per (email, client IP) **and** 50 failed attempts / 15 min per email from all IPs | 429 `{"detail":"rate_limited"}` + `Retry-After` |
 | `POST /auth/register` | 5 / hour per client IP | 429 |
 | `POST /agents/enroll` | 20 / hour per client IP | 429 |
+| `POST /ingest`, `/ingest/batch`, `/ingest/host` | 10 MiB of request body / min per agent (`INGEST_BYTES_PER_MINUTE`, all three together) | 429 + `Retry-After`; the agent keeps the batch and retries |
 Failed-login keys (CT-02): someone failing from their own address cannot lock the owner out from
 another address; the per-email ceiling (`RATE_LIMIT_LOGIN_FAILURES_PER_EMAIL`, default 50) still
 stops guessing spread over many addresses. A successful login clears only its own (email, IP)
@@ -921,8 +922,9 @@ Kinds: `kill_process` {pid, start_ms} (only if start_ms matches), `quarantine_fi
 /var/lib/cybertron/quarantine/<sha256> + metadata, restorable), `block_ip` {ip, ttl_s ≤ 7 d}
 (nftables set `cybertron_block`, inet table, timeout), and their undo kinds `restore_file`,
 `unblock_ip`. Never: block the console, gateway, DNS servers, private-loopback, or quarantine
-outside allowed roots (/tmp,/var/tmp,/dev/shm,/home,/root,/opt,/usr/local,/etc/cron*,
-/etc/systemd/system); never kill pid 1/agent/sshd master.
+outside allowed roots (/tmp,/var/tmp,/dev/shm,/home,/root,/opt,/usr/local,/etc/cron.*,
+/etc/systemd/system/; never /opt/cybertron); never block non-global addresses (incl. CGNAT
+100.64/10) or upstream DNS from /run/systemd/resolve/resolv.conf; never kill pid 1/agent/sshd master.
 Console: `POST /api/v1/incidents/{id}/actions` {action_id} (writer role) → `response_actions`
 row status pending→sent→done|failed; agent pulls `GET /api/v1/agent/actions` (agent key, its own
 only) every 10 s and reports `POST /api/v1/agent/actions/{id}/result`. Audit-logged; undo button.
@@ -967,8 +969,10 @@ label, what_it_does, is_it_safe, why, risk, technique`; `kind: review` = manual 
 executable); `POST /actions/{id}/undo` (quarantine_file -> restore_file {sha256}, block_ip ->
 unblock_ip); agent: `GET /agent/actions` -> `{actions:[{id,kind,params}]}` (marks `sent`, re-offered
 after 5 min unanswered), `POST /agent/actions/{id}/result {status: done|failed|refused, detail}`
-(a 64-hex sha256 in `detail` is stored as `result.sha256` for the undo). Viewers get 403 `read_only`.
-Safety (console): block_ip only public addresses, never the console's own (resolved) addresses or
+(a 64-hex sha256 at the **end** of a string `detail`, or `detail.sha256`, is stored as
+`result.sha256` for the undo; a dict `detail` over 2000 characters is cut to 500 characters of text). Viewers get 403 `read_only`.
+Safety (console): block_ip only public addresses (no IPv6 form embedding IPv4: NAT64, mapped,
+6to4, Teredo), never the console's own (resolved) addresses or
 well-known public DNS resolvers, ttl <= 7 d; quarantine only under /tmp,/var/tmp,/dev/shm,/home,/root,
-/opt,/usr/local,/etc/cron.*,/etc/systemd/system (not /etc/crontab); kill needs pid > 1 and start_ms.
+/opt,/usr/local,/etc/cron.*,/etc/systemd/system/ (not /etc/crontab, not /opt/cybertron/); kill needs pid > 1 and start_ms.
 Audit actions: `incident_status`, `response_action`, `response_undo`.

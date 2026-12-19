@@ -17,11 +17,13 @@ MAX_TTL_S = 7 * 86400
 ROOTS = ("/tmp/", "/var/tmp/", "/dev/shm/", "/home/", "/root/", "/opt/", "/usr/local/")  # noqa: S108
 # /etc/crontab itself is read-only for the agent, so only the directories qualify.
 ETC_ROOTS = ("/etc/cron.", "/etc/systemd/system/")
+AGENT_ROOT = "/opt/cybertron/"  # CT4-03: never offer to quarantine the agent itself
 RESOLVERS = {  # well-known public DNS servers: blocking one would break the internet
     "1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112",
     "208.67.222.222", "208.67.220.220", "2606:4700:4700::1111", "2001:4860:4860::8888",
 }  # fmt: skip
 SHA = re.compile(r"^[0-9a-f]{64}$")
+NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
 
 class Unsafe(ValueError):
@@ -41,7 +43,12 @@ def check_ip(ip: object) -> str:
         addr = ipaddress.ip_address(str(ip))
     except ValueError as exc:
         raise Unsafe("That is not a valid internet address.") from exc
-    if not addr.is_global or addr.is_multicast:
+    # CT4-02: IPv6 forms that embed an IPv4 address (NAT64, mapped, 6to4, Teredo) are refused
+    # outright, so 64:ff9b::a00:1 (= 10.0.0.1) or 64:ff9b::808:808 (= 8.8.8.8) cannot slip past.
+    embeds_v4 = addr.version == 6 and (
+        addr.ipv4_mapped or addr.sixtofour or addr.teredo or addr in NAT64
+    )
+    if not addr.is_global or addr.is_multicast or addr.is_reserved or embeds_v4:
         raise Unsafe("Addresses inside your own network are never blocked.")
     if str(addr) in RESOLVERS or str(addr) in console_ips():
         raise Unsafe("That address is needed for your internet or for CyberTron itself.")
@@ -53,7 +60,7 @@ def check_path(path: object) -> str:
     if not p.startswith("/") or "\x00" in p or len(p) > 512 or ".." in p.split("/"):
         raise Unsafe("That file location is not allowed.")
     p = posixpath.normpath(p)
-    if not p.startswith(ROOTS + ETC_ROOTS):
+    if not p.startswith(ROOTS + ETC_ROOTS) or (p + "/").startswith(AGENT_ROOT):
         raise Unsafe("Files in that location are never moved automatically.")
     return p
 

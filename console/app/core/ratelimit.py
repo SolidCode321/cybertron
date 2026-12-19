@@ -109,13 +109,16 @@ def too_many(retry_after: int) -> HTTPException:
     )
 
 
-def hit(client: redis.Redis, name: str, ident: str, limit: int, window_s: int) -> None:
-    """Count one request; raise 429 once more than ``limit`` happen in the current window."""
+def hit(
+    client: redis.Redis, name: str, ident: str, limit: int, window_s: int, cost: int = 1
+) -> None:
+    """Count one request (``cost`` units); raise 429 once more than ``limit`` units happen in
+    the current window."""
     idx, retry_after = _window(window_s)
     key = _key(name, ident, idx)
     try:
         pipe = client.pipeline()
-        pipe.incr(key)
+        pipe.incrby(key, cost)
         pipe.expire(key, window_s + 1)
         count = int(pipe.execute()[0])
     except redis.RedisError as exc:

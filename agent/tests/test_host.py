@@ -6,6 +6,7 @@ import pytest
 
 from cybertron_agent import execwatch, filewatch
 from cybertron_agent.buffer import FlowBuffer
+from cybertron_agent.platforms import current
 from cybertron_agent.procmon import ProcMon, SockTable, build_event, mask_cmdline
 from cybertron_agent.shipper import Outcome, Shipper
 from tests.conftest import FakeResponse
@@ -78,7 +79,7 @@ def test_file_changes(tmp_path):
     assert fw.scan() == []  # silent baseline
     (d / "c").write_text("new")
     (d / "a").write_text("changed!")
-    (d / "b").chmod(0o755)
+    (d / "b").chmod(0o755 if os.name == "posix" else 0o444)  # Windows: read-only bit only
     os.remove(d / "b") if False else None
     evs = {(os.path.basename(e["path"]), e["change"]) for e in fw.scan()}
     assert evs == {("c", "created"), ("a", "modified"), ("b", "mode")}
@@ -95,7 +96,7 @@ def test_tmp_exec_only_executables(tmp_path):
     fw.scan()
     (tmp_path / "plain").write_text("x")
     elf = tmp_path / "elf"
-    elf.write_bytes(b"\x7fELF" + b"\0" * 8)
+    elf.write_bytes(current.EXEC_MAGIC[0] + b"\0" * 8)  # ELF / Mach-O / MZ per OS
     evs = fw.scan()
     assert [os.path.basename(e["path"]) for e in evs] == ["elf"]
     assert evs[0]["category"] == "tmp_exec" and len(evs[0]["sha256"]) == 64

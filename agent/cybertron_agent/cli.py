@@ -34,11 +34,18 @@ ENROLL_PATH = "/api/v1/agents/enroll"
 HEALTH_PATH = "/api/v1/health"
 
 
-def _setup_logging(verbose: bool) -> None:
+def _setup_logging(verbose: bool, log_file: str | None = None) -> None:
+    handlers: list[logging.Handler] = [logging.StreamHandler(sys.stderr)]
+    if log_file:  # Windows scheduled task / macOS launchd: no journald to catch stderr
+        from logging.handlers import RotatingFileHandler
+
+        handlers = [RotatingFileHandler(log_file, maxBytes=5_000_000, backupCount=2)]
     logging.basicConfig(
-        stream=sys.stderr,
+        handlers=handlers,
         level=logging.DEBUG if verbose else logging.INFO,
-        format="%(levelname)s %(name)s: %(message)s",
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+        if log_file
+        else "%(levelname)s %(name)s: %(message)s",
     )
     logging.getLogger("urllib3").setLevel(logging.WARNING)
 
@@ -136,7 +143,7 @@ def cmd_enroll(args: argparse.Namespace) -> int:
 
 
 # --------------------------------------------------------------------------- run
-class _Shutdown(Exception):
+class _Shutdown(BaseException):  # never swallowed by a generic "except Exception"
     pass
 
 
@@ -370,6 +377,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--version", action="version", version=f"cybertron-agent {__version__}")
     p.add_argument("-v", "--verbose", action="store_true", help="debug logging")
+    p.add_argument("--log-file", help="log to this file (rotated at 5 MB) instead of stderr")
     sub = p.add_subparsers(dest="command", required=True)
 
     e = sub.add_parser("enroll", help="enroll this device with a console enrollment token")
@@ -409,7 +417,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    _setup_logging(args.verbose)
+    _setup_logging(args.verbose, args.log_file)
     return args.func(args)
 
 

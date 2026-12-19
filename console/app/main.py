@@ -79,6 +79,11 @@ def create_app() -> FastAPI:
     def install_script() -> FileResponse:
         return FileResponse(_dist_file("install.sh"), media_type="text/x-shellscript")
 
+    @app.get("/install.ps1", include_in_schema=False)
+    def install_script_windows() -> FileResponse:
+        # text/plain: `irm` returns it as a string for [scriptblock]::Create
+        return FileResponse(_dist_file("install.ps1"), media_type="text/plain; charset=utf-8")
+
     @app.get("/downloads/cybertron-agent.tar.gz", include_in_schema=False)
     def agent_tarball() -> FileResponse:
         return FileResponse(

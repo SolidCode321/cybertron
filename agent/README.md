@@ -20,7 +20,8 @@ The wire format (FlowRecord), the endpoints and the on-device layout are defined
 | Ubuntu 22.04/24.04, Debian 12, Raspberry Pi OS **64-bit** (x86_64, arm64) | supported (systemd service) |
 | Fedora / RHEL / Rocky / Alma / Amazon Linux | best effort (dnf) |
 | Any Linux with Docker | `--docker` mode |
-| macOS | development only (manual venv, run in the foreground) |
+| macOS 12+ (Apple silicon, Intel) | supported (launchd daemon, runs as root), see "macOS and Windows" |
+| Windows 10/11, Server 2016+ (64-bit) | supported (SYSTEM startup task), see "macOS and Windows" |
 
 **Why Linux first?** The agent is meant to run on an always-on box at home (a mini-PC, a
 NAS, a Raspberry Pi, later the CyberTron appliance). Those boxes run Linux. Linux also gives
@@ -180,3 +181,56 @@ files back, which also needs `CAP_CHOWN` if the owner differs from the agent). `
 (already granted) drives nftables. `ProtectSystem=strict` makes the filesystem read-only, so the
 allowed quarantine roots are listed in `ReadWritePaths` (rename/unlink needs write on the source
 directory). `/etc/crontab` itself is not covered (its directory `/etc` stays read-only).
+
+## macOS and Windows (v0.6.0)
+
+Same package, same features, same record schema and the same safety rules. OS specifics live in
+`cybertron_agent/platforms/{linux,darwin,windows}.py` (paths, allowed/denied roots, watch lists,
+firewall, gateway/DNS discovery, protected processes); everything else is shared.
+
+**Install** (the dashboard's "Add a device" shows the right line per OS):
+```bash
+# macOS (Terminal) - same script as Linux
+curl -fsSL https://CONSOLE/install.sh | sudo bash -s -- --console https://CONSOLE --token cte_XXXX
+```
+```powershell
+# Windows (PowerShell, "Run as administrator")
+[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; & ([scriptblock]::Create((irm https://CONSOLE/install.ps1))) -Console https://CONSOLE -Token cte_XXXX
+```
+**Uninstall:** `curl -fsSL https://CONSOLE/install.sh | sudo bash -s -- --uninstall` (macOS) or
+`& ([scriptblock]::Create((irm https://CONSOLE/install.ps1))) -Uninstall` (Windows). Both stop the
+service, remove the firewall entries, the code, the config/buffer/quarantine and the log.
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| Service | systemd, user `cybertron` + capabilities | launchd `com.cybertron.agent`, root | scheduled task `CyberTronAgent`, SYSTEM, at boot + re-launch every 5 min |
+| Paths | `/opt/cybertron`, `/etc/cybertron`, `/var/lib/cybertron` | same | `%ProgramFiles%\CyberTron`, `%ProgramData%\CyberTron` (ACL: SYSTEM + Administrators) |
+| Logs | journald | `/var/log/cybertron-agent.log` | `%ProgramData%\CyberTron\agent.log` |
+| Flows | nfstream (libpcap) | nfstream (built-in libpcap) | nfstream if Npcap is installed, else connection-table flows (below) |
+| New processes (`source="exec"`) | kernel proc connector | 250 ms pid watcher | 250 ms pid watcher |
+| Process poll, file watch, heartbeat, buffer/retry | yes | yes | yes |
+| `block_ip` | nftables set with timeout | pf table in anchor `com.apple/cybertron`, TTL enforced by the agent | Windows Firewall rules `CyberTron-block-<ip>` (in + out), TTL enforced by the agent |
+| `kill_process` | psutil; never pid 1/2, kernel threads, sshd listener, the agent | + never `/System/...`, launchd | + never pid 4 and critical processes (csrss, lsass, svchost, ...) |
+| `quarantine_file` roots | `/tmp /var/tmp /dev/shm /home /root /opt /usr/local`, cron/systemd dirs | `/private/tmp`, `/private/var/folders`, `/Users`, `/opt`, `/usr/local`, LaunchAgents/Daemons, crontabs | `C:\Users`, `%ProgramData%`, `%SystemRoot%\Temp`, Program Files |
+
+**Approximations, honestly:**
+* *Windows without Npcap* (Npcap's free licence forbids silent installs, so the installer does not
+  install it): flows come from the TCP/UDP connection table sampled every second. Packet/byte
+  counts per direction are real for TCP (Windows TCP extended statistics, counted from the first
+  sample, so about one second of a connection can be missed); there are no per-packet statistics,
+  so no `features`, and the ML tiers see only the basic fields. Connections shorter than a second,
+  UDP without a connected peer, and loopback are not seen. Records carry `"capture": "conntable"`
+  and an exact `process` owner. Install Npcap yourself to get full nfstream flows.
+* *macOS*: if libpcap cannot open the interface the same fallback is used, with 0 byte counts.
+* *Exec events* off Linux come from a 250 ms pid watcher (no Endpoint Security / ETW without a
+  signed system extension or extra binaries): processes living less than ~250 ms can be missed.
+* `mnt_ns_host` and `exe_deleted` are Linux-only (omitted / false). Windows `num_fds` = handles,
+  `uid` = -1, file `mode` reflects only the read-only bit. Registry Run keys are not watched.
+* macOS pf: the anchor sits under `com.apple/` so the stock `/etc/pf.conf` evaluates it without
+  editing the main ruleset; if pf was off the agent enables it with a reference token and releases
+  it when the last block is removed. pf state does not survive a reboot (like nftables).
+
+**Tests:** `tests/test_platforms.py` (mocked, every OS); `tests/integration/` runs the real agent
+against a stdlib fake console (`CYBERTRON_IT=1`, root/admin for response actions) and
+`python -m tests.integration.installer_check` does install -> service -> uninstall. CI runs both
+on ubuntu, macOS and Windows runners (job "Agent on ...").

@@ -72,3 +72,40 @@ class ExecWatch:
         self._stop.set()
         if self._sock:
             self._sock.close()
+
+
+class PidWatch:
+    """macOS/Windows: no kernel exec feed without a signed system extension / ETW consumer,
+    so the pid list is polled every ``interval`` s (psutil.pids() is one cheap syscall).
+    Processes that live shorter than the interval can be missed; the 5 s poll is the backstop.
+    """
+
+    def __init__(self, on_exec, interval: float = 0.25) -> None:
+        self.on_exec = on_exec
+        self.interval = interval
+        self._stop = threading.Event()
+
+    def start(self) -> bool:
+        import psutil
+
+        seen = set(psutil.pids())
+
+        def run() -> None:
+            nonlocal seen
+            while not self._stop.wait(self.interval):
+                try:
+                    cur = set(psutil.pids())
+                except Exception:
+                    continue
+                for pid in sorted(cur - seen):
+                    try:
+                        self.on_exec(pid)
+                    except Exception:
+                        log.debug("exec handler failed", exc_info=True)
+                seen = cur
+
+        threading.Thread(target=run, name="cybertron-pidwatch", daemon=True).start()
+        return True
+
+    def stop(self) -> None:
+        self._stop.set()

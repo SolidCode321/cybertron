@@ -8,11 +8,22 @@ import { copy } from '../copy.js';
 import { formatTime, relativeFuture } from '../format.js';
 
 const E = copy.devices.enroll;
+const OSES = ['linux', 'macos', 'windows'];
+
+function guessOs() {
+  const ua = typeof navigator === 'undefined' ? '' : navigator.userAgent;
+  if (/Windows/i.test(ua)) return 'windows';
+  if (/Macintosh|Mac OS X/i.test(ua)) return 'macos';
+  return 'linux';
+}
 
 // Friendly 3-step "Add a device" guide. Creates a single-use enrollment token on open.
 export default function EnrollDialog({ onClose }) {
   const [enroll, setEnroll] = useState(null);
   const [error, setError] = useState('');
+  const [os, setOs] = useState(guessOs);
+  // Older consoles only return the Linux/macOS command.
+  const command = enroll && (enroll.install_commands?.[os] || enroll.install_command);
 
   const create = useCallback(async () => {
     setError('');
@@ -40,12 +51,19 @@ export default function EnrollDialog({ onClose }) {
       }
     >
       <p className="modal-lead">{E.lead}</p>
+      <div className="segmented" role="group" aria-label={E.osLabel}>
+        {OSES.map((k) => (
+          <button key={k} type="button" aria-pressed={os === k} onClick={() => setOs(k)}>
+            {E.os[k]}
+          </button>
+        ))}
+      </div>
       <ol className="steps">
         <li className="step">
           <span className="step-num" aria-hidden="true">1</span>
           <div>
-            <h3>{E.step1Title}</h3>
-            <p className="muted">{E.step1Text}</p>
+            <h3>{E.step1Title[os]}</h3>
+            <p className="muted">{E.step1Text[os]}</p>
           </div>
         </li>
         <li className="step">
@@ -61,12 +79,12 @@ export default function EnrollDialog({ onClose }) {
             {enroll && (
               <>
                 <pre id="install-cmd" className="codebox" tabIndex={0}>
-                  {enroll.install_command}
+                  {command}
                 </pre>
                 <div className="row">
-                  <CopyButton text={enroll.install_command} targetId="install-cmd" label={E.copyCommand} />
+                  <CopyButton text={command} targetId="install-cmd" label={E.copyCommand} />
                 </div>
-                <p className="muted small">{E.step2Text}</p>
+                <p className="muted small">{E.step2Text[os]}</p>
               </>
             )}
           </div>

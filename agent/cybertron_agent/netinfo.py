@@ -81,6 +81,14 @@ def _from_ifconfig() -> list[str]:
     return parse_ifconfig(text) if text else []
 
 
+def _from_psutil() -> list[str]:
+    """Windows has neither `ip` nor `ifconfig`; psutil reads the adapters directly."""
+    import psutil
+
+    return [a.address for addrs in psutil.net_if_addrs().values() for a in addrs if a.family in
+            (socket.AF_INET, socket.AF_INET6)]  # fmt: skip
+
+
 def _from_sockets() -> list[str]:
     out: list[str] = []
     try:  # UDP "connect" only selects a route; no packet is sent.
@@ -97,7 +105,12 @@ def _from_sockets() -> list[str]:
     return out
 
 
-_SOURCES: tuple[Callable[[], list[str]], ...] = (_from_ip_cmd, _from_ifconfig, _from_sockets)
+_SOURCES: tuple[Callable[[], list[str]], ...] = (
+    _from_ip_cmd,
+    _from_ifconfig,
+    _from_psutil,
+    _from_sockets,
+)
 
 
 def local_ips() -> list[str]:

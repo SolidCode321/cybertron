@@ -2,6 +2,8 @@
 
 Polls GET /api/v1/agent/actions and reports POST /api/v1/agent/actions/{id}/result.
 Kinds: kill_process, quarantine_file, restore_file, block_ip, unblock_ip.
+Linux uses nftables (below); macOS/Windows firewall, roots and protected processes come from
+cybertron_agent.platforms. The safety rules are the same on every OS.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ import os
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import threading
 import time
@@ -23,6 +26,8 @@ from urllib.parse import quote, urlsplit
 import psutil
 import requests
 
+from cybertron_agent.platforms import IS_LINUX
+from cybertron_agent.platforms import current as P
 from cybertron_agent.procmon import start_ms
 from cybertron_agent.shipper import USER_AGENT
 
@@ -33,14 +38,15 @@ POLL_S = 10
 MAX_PER_POLL = 20
 MAX_QUARANTINE_BYTES = 256 * 1024 * 1024
 MAX_TTL_S = 7 * 86400
-QUARANTINE_DIR = Path("/var/lib/cybertron/quarantine")
-# Contract roots; /etc/cron.* is a prefix match. The agent's own install is never quarantinable.
-ALLOWED_ROOTS = ("/tmp", "/var/tmp", "/dev/shm", "/home", "/root", "/opt", "/usr/local")
-# CT4-07: separators included, so /etc/crontab or /etc/systemd/system.conf never match.
-ALLOWED_PREFIXES = ("/etc/cron.", "/etc/systemd/system/")
+QUARANTINE_DIR = Path(P.STATE_DIR) / "quarantine"
+# Per-OS roots (see platforms/linux.py for the Linux contract roots and CT4-07 prefixes).
+ALLOWED_ROOTS = P.ALLOWED_ROOTS
+ALLOWED_PREFIXES = P.ALLOWED_PREFIXES
 # CT4-06: behind systemd-resolved /etc/resolv.conf only names the 127.0.0.53 stub.
 RESOLV_FILES = ("/etc/resolv.conf", "/run/systemd/resolve/resolv.conf")
-DENIED_ROOTS = ("/opt/cybertron", "/var/lib/cybertron")
+DENIED_ROOTS = P.DENIED_ROOTS
+_O_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+_O_FLAGS |= getattr(os, "O_BINARY", 0)  # Windows: no newline translation
 _SHA = re.compile(r"[0-9a-f]{64}")
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
@@ -49,14 +55,26 @@ class Refused(Exception):
     """Action violates a safety rule (reported as `refused`)."""
 
 
+def _fold(s: str) -> str:
+    return s.casefold() if P.CASE_INSENSITIVE else s
+
+
 def _under(real: str, root: str) -> bool:
-    return real == root or real.startswith(root + "/")
+    real, root = _fold(real), _fold(root.rstrip(os.sep))
+    return real == root or real.startswith(root + os.sep)
+
+
+def _chmod(f, path, mode: int) -> None:
+    if hasattr(os, "fchmod"):
+        os.fchmod(f.fileno(), mode)
+    else:  # Windows: only the read-only bit; access is governed by the state dir's ACL
+        os.chmod(path, mode)
 
 
 # ---------------------------------------------------------------- files
 def _checked_path(path) -> str:
     """Absolute path under an allowed root (parent resolved); leaf is not a symlink."""
-    if not isinstance(path, str) or not path.startswith("/") or "\0" in path or len(path) > 4096:
+    if not isinstance(path, str) or "\0" in path or len(path) > 4096 or not P.valid_path(path):
         raise Refused("path must be an absolute string")
     parent, name = os.path.split(os.path.normpath(path))
     if not name or name in (".", ".."):
@@ -66,7 +84,7 @@ def _checked_path(path) -> str:
         raise Refused("path is protected")
     if not (
         any(_under(real, r) for r in ALLOWED_ROOTS)
-        or any(real.startswith(p) for p in ALLOWED_PREFIXES)
+        or any(_fold(real).startswith(_fold(p)) for p in ALLOWED_PREFIXES)
     ):
         raise Refused("path outside allowed roots")
     return real
@@ -74,8 +92,15 @@ def _checked_path(path) -> str:
 
 def quarantine_file(params: dict) -> str:
     real = _checked_path(params.get("path"))
+    if not hasattr(os, "O_NOFOLLOW"):  # Windows: refuse symlinks / reparse points up front
+        try:
+            lst = os.lstat(real)
+        except OSError as exc:
+            raise Refused(f"cannot open file safely: {exc.strerror}") from None
+        if stat.S_ISLNK(lst.st_mode) or getattr(lst, "st_file_attributes", 0) & 0x400:
+            raise Refused("cannot open file safely: reparse point")
     try:
-        fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)  # refuses a symlink leaf
+        fd = os.open(real, _O_FLAGS)  # O_NOFOLLOW refuses a symlink leaf
     except OSError as exc:
         raise Refused(f"cannot open file safely: {exc.strerror}") from None
     st = os.fstat(fd)
@@ -89,7 +114,7 @@ def quarantine_file(params: dict) -> str:
         tmp = QUARANTINE_DIR / f".tmp.{os.getpid()}.{time.time_ns()}"
         h = hashlib.sha256()
         with open(tmp, "xb") as dst:
-            os.fchmod(dst.fileno(), 0o600)
+            _chmod(dst, tmp, 0o600)
             for chunk in iter(lambda: src.read(1 << 20), b""):
                 h.update(chunk)
                 dst.write(chunk)
@@ -106,10 +131,11 @@ def quarantine_file(params: dict) -> str:
         (QUARANTINE_DIR / f"{sha}.json").write_text(json.dumps(meta))
         os.replace(tmp, dest)
         os.chmod(dest, 0)
-        now = os.lstat(real)  # unlink only the very file we copied (guards swap races)
-        if (now.st_ino, now.st_dev) != (st.st_ino, st.st_dev):
-            raise RuntimeError("file changed during quarantine; original left in place")
-        os.unlink(real)
+    # Source closed first: Windows cannot delete a file that is still open.
+    now = os.lstat(real)  # unlink only the very file we copied (guards swap races)
+    if (now.st_ino, now.st_dev) != (st.st_ino, st.st_dev):
+        raise RuntimeError("file changed during quarantine; original left in place")
+    os.unlink(real)
     return f"quarantined {real} as {sha}"
 
 
@@ -128,8 +154,11 @@ def restore_file(params: dict) -> str:
     os.chmod(blob, 0o600)  # quarantined as 000; we own it
     with open(blob, "rb") as src, open(real, "xb") as dst:  # "x": never clobber
         shutil.copyfileobj(src, dst)
-        os.fchmod(dst.fileno(), int(meta["mode"]) & 0o7777)
-        os.fchown(dst.fileno(), int(meta["uid"]), int(meta["gid"]))
+        if hasattr(os, "fchown"):
+            os.fchmod(dst.fileno(), int(meta["mode"]) & 0o7777)
+            os.fchown(dst.fileno(), int(meta["uid"]), int(meta["gid"]))
+    if not hasattr(os, "fchown"):  # Windows: read-only bit only; owner comes from the ACL
+        os.chmod(real, int(meta["mode"]) & 0o7777)
     os.utime(real, (time.time(), float(meta["mtime"])))
     blob.unlink()
     side.unlink()
@@ -141,7 +170,7 @@ def kill_process(params: dict) -> str:
     pid, sms = params.get("pid"), params.get("start_ms")
     if not all(isinstance(v, int) and not isinstance(v, bool) for v in (pid, sms)):
         raise Refused("pid and start_ms must be integers")
-    if pid <= 1 or pid == 2 or pid > 4194304:
+    if pid <= 1 or pid == 2 or pid > 4194304 or (not IS_LINUX and pid == 4):
         raise Refused("protected pid")
     me = psutil.Process()
     if pid == me.pid or pid in {p.pid for p in me.parents()}:
@@ -154,6 +183,9 @@ def kill_process(params: dict) -> str:
             raise Refused("kernel thread / no cmdline")
         if proc.name() == "sshd" and proc.ppid() == 1:
             raise Refused("sshd listener")
+        why = P.protected_process(proc)
+        if why:
+            raise Refused(why)
         proc.terminate()  # psutil re-checks process identity before signalling
         try:
             proc.wait(5)
@@ -168,6 +200,8 @@ def kill_process(params: dict) -> str:
 
 # ---------------------------------------------------------------- network
 def _gateways() -> set[str]:
+    if not IS_LINUX:
+        return P.gateways()
     out = set()
     try:
         for line in Path("/proc/net/route").read_text().splitlines()[1:]:
@@ -184,6 +218,8 @@ def _gateways() -> set[str]:
 
 
 def _nameservers() -> set[str]:
+    if not IS_LINUX:
+        return P.nameservers()
     out: set[str] = set()
     for f in RESOLV_FILES:
         try:
@@ -262,6 +298,9 @@ def block_ip(params: dict, console_url: str) -> str:
     if not isinstance(ttl, int) or isinstance(ttl, bool) or not 1 <= ttl <= MAX_TTL_S:
         raise Refused(f"ttl_s must be 1..{MAX_TTL_S}")
     ip = _checked_ip(params.get("ip"), console_url)
+    if not IS_LINUX:
+        P.block(ip, ttl)
+        return f"blocked {ip} for {ttl}s"
     for cmd, stdin in (
         (["-f", "-"], NFT_SETUP),
         (["add", "element", "inet", "cybertron", _set_for(ip), f"{{ {ip} timeout {ttl}s }}"], None),
@@ -274,6 +313,9 @@ def block_ip(params: dict, console_url: str) -> str:
 
 def unblock_ip(params: dict, console_url: str) -> str:
     ip = _checked_ip(params.get("ip"), console_url)
+    if not IS_LINUX:
+        P.unblock(ip)
+        return f"unblocked {ip}"
     r = _nft(["delete", "element", "inet", "cybertron", _set_for(ip), f"{{ {ip} }}"])
     if r.returncode and "No such file" not in r.stderr:
         raise RuntimeError(f"nft failed: {r.stderr.strip()[:200]}")
@@ -380,6 +422,8 @@ class Responder:
     def _run(self) -> None:
         while not self._stop.wait(self.interval_s) and not self.disabled:
             try:
+                if self.enabled:
+                    P.expire_blocks()  # macOS/Windows: TTLs are enforced by the agent
                 self.poll_once()
             except Exception:
                 log.exception("unexpected responder error")

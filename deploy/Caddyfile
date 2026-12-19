@@ -20,7 +20,7 @@
 	@https protocol https
 	header @https Strict-Transport-Security "max-age=31536000"
 
-	@backend path /api/* /install.sh /downloads/*
+	@backend path /api/* /install.sh /install.ps1 /downloads/*
 	handle @backend {
 		request_body {
 			max_size 10MB

@@ -10,6 +10,7 @@ export default defineConfig({
     proxy: {
       '/api': { target, changeOrigin: true },
       '/install.sh': { target, changeOrigin: true },
+      '/install.ps1': { target, changeOrigin: true },
       '/downloads': { target, changeOrigin: true },
     },
   },

@@ -17,6 +17,12 @@ def test_enrollment_token_install_command(client, user_headers):
         "curl -fsSL https://console.test/install.sh | sudo bash -s -- "
         f"--console https://console.test --token {body['token']}"
     )
+    cmds = body["install_commands"]
+    assert cmds["linux"] == cmds["macos"] == body["install_command"]
+    assert cmds["windows"].endswith(
+        "& ([scriptblock]::Create((irm https://console.test/install.ps1))) "
+        f"-Console https://console.test -Token {body['token']}"
+    )
 
 
 def test_enroll_ingest_batch_reaches_stream(client, user_headers, redis_client, settings):
@@ -162,3 +168,7 @@ def test_install_and_download_endpoints(client, settings, monkeypatch, tmp_path)
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/x-shellscript")
     assert "echo hi" in r.text
+    assert client.get("/install.ps1").status_code == 404
+    (tmp_path / "install.ps1").write_text("Write-Host hi\n")
+    r = client.get("/install.ps1")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/plain")

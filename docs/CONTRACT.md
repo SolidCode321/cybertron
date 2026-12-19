@@ -788,3 +788,68 @@ Public (signed out): `#/` landing, `#/pricing`, `#/docs`, `#/security`, `#/terms
 `#/verify-email?token=`, `#/join?code=`. Signed in: existing pages + `#/settings/{profile|security|
 notifications|household|plan|privacy|activity-log}` and `#/admin` (admins). Signed-in visitors of `#/`
 go to Home. Wording: same voice as copy.js; site copy in `src/site-copy.js`.
+
+# Phase 3 — Host (process + file) detection
+
+Agents also report what runs on the device. Still detection-only: the agent never kills or
+blocks anything. Owners: `agent/` (collector), `console/` (ingest + detection + API + UI),
+`ml/` (shared host feature space + training). Feature code lives ONLY in
+`ml/cybertron_ml/host_features.py`; the console imports it like `features.py`.
+
+## HostEvent (agent → console)
+`POST /api/v1/ingest/host` · `Authorization: Bearer <agent key>` · body `{"events": [HostEvent, …]}`
+· max 1000 events / 1 MiB per batch · 202 `{"accepted": n}` · same 401/413/429 rules as flows.
+Agents that get 404 (old console) stop sending host events and keep shipping flows.
+
+Common: `ts_ms` (int, required), `kind` (`"process"` | `"file"`, required).
+
+`kind="process"` — one observation of a process. Sent when a process is first seen (exec
+event or first poll), and again only when it materially changes (new connection, new listening
+port, threads ×2, CPU ≥ 80 % for ≥ 30 s, exe deleted). Fields (optional unless marked):
+| field | type | notes |
+|---|---|---|
+| `source` | `"exec"`\|`"poll"` | exec = kernel proc connector, poll = psutil scan |
+| `pid`*, `ppid`* | int | |
+| `start_ms` | int | process start time; (`pid`,`start_ms`) identifies a process |
+| `name`* | str | ≤ 64 chars |
+| `exe` | str | resolved path, ≤ 512 |
+| `exe_deleted` | bool | binary deleted from disk while running |
+| `cmdline` | str | ≤ 1024, secrets masked as `***` (password/passwd/pwd/token/secret/key/auth/Bearer/`user:pass@`) |
+| `argc` | int | number of argv entries |
+| `cwd` | str | |
+| `user`, `uid` | str, int | |
+| `mnt_ns_host` | bool | process is in the host (init) mount namespace |
+| `parent_name`, `parent_exe` | str | |
+| `parent_chain` | list[str] | up to 4 ancestor names, nearest first |
+| `threads` | int | |
+| `cpu_pct` | float | over the last poll interval |
+| `rss_mb` | float | |
+| `num_fds` | int | |
+| `open_files` | list[str] | ≤ 20 paths (regular files only) |
+| `connections` | list[{`proto`,`laddr`,`lport`,`raddr`,`rport`,`status`}] | ≤ 20 |
+| `children` | int | live child count |
+
+`kind="file"` — a change to a watched path (hash-based integrity, polled every 30 s):
+`path`*, `change`* (`created`|`modified`|`deleted`|`mode`), `category`*
+(`persistence` cron/systemd/rc/profile · `credentials` passwd/shadow/sudoers/authorized_keys ·
+`tmp_exec` new executable in /tmp,/var/tmp,/dev/shm · `system_bin` /usr/bin,/usr/sbin,/bin,/sbin),
+`sha256`, `size`, `mode` (octal str), `uid`, `executable` (bool), `by_pid`/`by_name` (best effort).
+
+Flow attribution: a FlowRecord may carry `process: {pid, name, exe}` (agent maps the local
+socket to its owner via psutil). Console stores it and shows it in alert reasons.
+
+## Console host detection
+Separate stream `ct:host` + same worker. Storage `host_events` (user_id, agent_id, ts, kind,
+data JSONB, verdict, tier, score), retention follows the plan's history days.
+Tiers, first final verdict wins — output `{verdict, confidence, reason, tier}` like flows:
+1. `host_rules` — hard rules (reverse shell cmdline/socket-bound shell, miner names/pools,
+   exe in tmp dirs, deleted exe, web/db service spawning a shell, persistence/credential file
+   changes, new SUID file, shell with outbound connection to uncommon port, scanners: nmap,
+   masscan, hydra, hping3). Each rule: id, severity, plain-English reason.
+2. `host_ml` — classifier on `host_features.HOST_FEATURES` from bundle files
+   `host_classifier.joblib` + `host_card.json` (optional in the model tarball; missing →
+   skipped, rules + baseline still run).
+3. `host_baseline` — per-agent learned normal: (parent_name→name) pairs and exe paths seen.
+   After a 24 h learning window, a never-seen pair/exe is a low "new program" anomaly
+   (1 alert per agent+exe per 24 h). "Mark as normal" on such an alert adds it to the baseline.
+Alerts reuse `alerts` with `kind` prefixed `host_` and `tier` one of the three names above.

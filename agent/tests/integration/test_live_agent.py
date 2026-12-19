@@ -153,7 +153,8 @@ def live(tmp_path_factory):
         except subprocess.TimeoutExpired:
             agent.kill()
         log.close()
-        print((tmp / "agent.log").read_text()[-6000:])
+        lines = agent_log().splitlines()
+        print("\n".join([ln for ln in lines if "shipped" not in ln][-80:]))
         _firewall_cleanup()
         audit.close()
         if ADMIN:

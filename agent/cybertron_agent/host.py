@@ -72,7 +72,7 @@ class HostPipeline:
 
             self._every(10, lambda: self.emit(host_events(self.seed)))
             return
-        from cybertron_agent.execwatch import EsloggerWatch, ExecWatch, PidWatch
+        from cybertron_agent.execwatch import EsloggerWatch, ExecWatch
         from cybertron_agent.filewatch import FileWatch
 
         fw = FileWatch(self.emit)
@@ -83,8 +83,7 @@ class HostPipeline:
         else:
             # OS event feed first (sees every exec, even 10 ms ones); the pid poller runs until
             # the feed proves itself, and for good if the feed is unavailable.
-            poll = PidWatch(self.procmon.observe_exec, PID_POLL_S.get(sys.platform, 0.25))
-            poll.start()
+            poll = self._poller()
             self._watches.append(poll)
             if sys.platform == "win32":
                 from cybertron_agent.regwatch import RegWatch
@@ -93,15 +92,23 @@ class HostPipeline:
                 feed = ProcessAuditWatch(self.procmon.observe_record, on_working=poll.stop)
                 self._every(REG_POLL_S, RegWatch(self.emit).scan)
             else:
-                feed = EsloggerWatch(self.procmon.observe_record)
+                feed = EsloggerWatch(
+                    self.procmon.observe_record, on_working=poll.stop,
+                    on_lost=lambda: self._watches.append(self._poller()),
+                )  # fmt: skip
             if feed.start():
                 self._watches.append(feed)
-                if sys.platform == "darwin":
-                    poll.stop()  # eslogger reports every exec from the start
         self._every(PROC_POLL_S, self.procmon.poll)
         self._every(FILE_POLL_S, fw.scan)
         fw_first = threading.Thread(target=fw.scan, daemon=True)  # silent baseline
         fw_first.start()
+
+    def _poller(self):
+        from cybertron_agent.execwatch import PidWatch
+
+        poll = PidWatch(self.procmon.observe_exec, PID_POLL_S.get(sys.platform, 0.25))
+        poll.start()
+        return poll
 
     def stop(self) -> None:
         self._stop.set()

@@ -121,7 +121,6 @@ def _iso_ms(stamp: str) -> int:
 def parse_eslogger(line: str) -> dict | None:
     """One `eslogger exec --format json` line -> the record ProcMon.observe_record takes."""
     import json
-    import pwd
 
     try:
         m = json.loads(line)
@@ -134,8 +133,10 @@ def parse_eslogger(line: str) -> dict | None:
         return None
     args = ex.get("args") or [path]
     try:
+        import pwd  # macOS only; the parser itself is tested on every OS
+
         user = pwd.getpwuid(int(tok.get("euid", -1))).pw_name
-    except (KeyError, ValueError, OverflowError):
+    except (ImportError, KeyError, ValueError, OverflowError):
         user = ""
     try:
         ts = _iso_ms(m.get("time", ""))
@@ -161,46 +162,72 @@ def parse_eslogger(line: str) -> dict | None:
 class EsloggerWatch:
     """macOS: Apple's `eslogger exec` (Endpoint Security, macOS 13+). It needs Full Disk Access
     for the agent's process, which only the user (or an MDM profile) can grant; without it
-    eslogger exits at once and start() returns False, so the pid poller stays in charge."""
+    eslogger exits at once and start() returns False, so the pid poller stays in charge.
+    Its stdout is a pty so it writes line by line (a pipe would be block-buffered).
+    ``on_working`` fires on the first parsed exec record (the caller then stops the poller)."""
 
-    def __init__(self, on_record, binary: str = "/usr/bin/eslogger") -> None:
-        self.on_record = on_record
+    def __init__(self, on_record, on_working=None, on_lost=None, binary="/usr/bin/eslogger"):
+        self.on_record, self.on_working, self.on_lost = on_record, on_working, on_lost
         self.binary = binary
         self._proc = None
+        self._out = None
 
     def start(self) -> bool:
+        import pty
         import subprocess
         import time
 
         if not os.path.exists(self.binary) or os.geteuid() != 0:
             return False
+        master, slave = pty.openpty()
         try:
             p = subprocess.Popen(
                 [self.binary, "exec", "--format", "json"],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1,
+                stdout=slave, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True,
             )  # fmt: skip
         except OSError as exc:
+            os.close(master)
             log.warning("eslogger unavailable (%s); process polling only", exc)
             return False
+        finally:
+            os.close(slave)
         time.sleep(2)
         if p.poll() is not None:
+            os.close(master)
             err = (p.stderr.read() if p.stderr else "")[:200].strip()
             log.warning("eslogger refused (%s); grant Full Disk Access for faster exec "
                         "capture. Process polling only", err or p.returncode)  # fmt: skip
             return False
         self._proc = p
-        log.info("exec capture: eslogger (Endpoint Security)")
+        self._out = os.fdopen(master, "r", encoding="utf-8", errors="replace")
+        log.info("eslogger started; waiting for its first exec record")
         threading.Thread(target=self._run, name="cybertron-eslogger", daemon=True).start()
         return True
 
     def _run(self) -> None:
-        for line in self._proc.stdout:
-            rec = parse_eslogger(line)
-            if rec:
+        working, bad = False, 0
+        try:
+            for line in self._out:
+                rec = parse_eslogger(line.strip())
+                if rec is None:
+                    if line.strip() and bad < 3:
+                        bad += 1
+                        log.warning("eslogger line not understood: %.300s", line.strip())
+                    continue
+                if not working:
+                    working = True
+                    log.info("exec capture: eslogger (Endpoint Security)")
+                    if self.on_working:
+                        self.on_working()
                 try:
                     self.on_record(rec)
                 except Exception:
                     log.debug("eslogger handler failed", exc_info=True)
+        except OSError:  # pty closed: eslogger exited
+            pass
+        log.warning("eslogger stopped (exit %s); back to process polling", self._proc.poll())
+        if working and self.on_lost:
+            self.on_lost()
 
     def stop(self) -> None:
         if self._proc and self._proc.poll() is None:

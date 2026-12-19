@@ -81,6 +81,8 @@ def correlate(session: Session, alert: Alert) -> tuple[Incident, bool]:
             summary="",
         )
         session.add(inc)
+        # No ORM relationship orders the writes: insert the incident before alerts point at it.
+        session.flush([inc])
     inc.entities = {**inc.entities, "keys": sorted(keys | set(inc.entities["keys"]))[:MAX_KEYS]}
     inc.last_seen = max(as_utc(inc.last_seen), ts)
     if str(alert.agent_id) not in inc.agent_ids:

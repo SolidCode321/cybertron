@@ -328,6 +328,8 @@ class OOMRedis:
             "command not allowed when used memory > 'maxmemory'."
         )
 
+    pipeline = xadd  # the CT4-01 ingest budget counter is a write too (and fails open)
+
 
 def test_ingest_maps_redis_oom_to_503(client, agent_creds, caplog):
     from app.ingest.stream import get_redis

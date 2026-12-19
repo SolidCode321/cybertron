@@ -34,9 +34,12 @@ MAX_PER_POLL = 20
 MAX_QUARANTINE_BYTES = 256 * 1024 * 1024
 MAX_TTL_S = 7 * 86400
 QUARANTINE_DIR = Path("/var/lib/cybertron/quarantine")
-# Contract roots; /etc/cron* is a prefix match. The agent's own install is never quarantinable.
+# Contract roots; /etc/cron.* is a prefix match. The agent's own install is never quarantinable.
 ALLOWED_ROOTS = ("/tmp", "/var/tmp", "/dev/shm", "/home", "/root", "/opt", "/usr/local")
-ALLOWED_PREFIXES = ("/etc/cron", "/etc/systemd/system")
+# CT4-07: separators included, so /etc/crontab or /etc/systemd/system.conf never match.
+ALLOWED_PREFIXES = ("/etc/cron.", "/etc/systemd/system/")
+# CT4-06: behind systemd-resolved /etc/resolv.conf only names the 127.0.0.53 stub.
+RESOLV_FILES = ("/etc/resolv.conf", "/run/systemd/resolve/resolv.conf")
 DENIED_ROOTS = ("/opt/cybertron", "/var/lib/cybertron")
 _SHA = re.compile(r"[0-9a-f]{64}")
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -181,14 +184,16 @@ def _gateways() -> set[str]:
 
 
 def _nameservers() -> set[str]:
-    try:
-        return {
-            ln.split()[1]
-            for ln in Path("/etc/resolv.conf").read_text().splitlines()
-            if ln.startswith("nameserver") and len(ln.split()) > 1
+    out: set[str] = set()
+    for f in RESOLV_FILES:
+        try:
+            lines = Path(f).read_text().splitlines()
+        except OSError:
+            continue
+        out |= {
+            ln.split()[1] for ln in lines if ln.startswith("nameserver") and len(ln.split()) > 1
         }
-    except OSError:
-        return set()
+    return out
 
 
 def _console_ips(console_url: str) -> set[str]:
@@ -214,6 +219,7 @@ def _checked_ip(ip, console_url: str) -> str:
         or a.is_multicast
         or a.is_unspecified
         or a.is_reserved
+        or not a.is_global  # CT4-06: also CGNAT 100.64/10 (carrier gateways, Tailscale)
     ):
         raise Refused("non-public address")
     protected = _gateways() | _nameservers() | _console_ips(console_url)

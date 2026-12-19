@@ -1,10 +1,12 @@
-# CyberTron — Security Loop Summary (rounds 1–3)
+# CyberTron — Security Loop Summary (rounds 1–4)
 
 Red team → blue team loop against the **local** Docker Compose stack (`http://localhost:8080`) and
 the source tree. No cloud/AWS hosts were tested. Each round: the red team reports findings as *open*,
 the blue team fixes them with regression tests (fail before, pass after), re-runs the PoCs and
 records a **Status** and **Fix** note per finding. Details: [round-1.md](round-1.md),
-[round-2.md](round-2.md), [round-3.md](round-3.md). All three rounds: 2026-12-11.
+[round-2.md](round-2.md), [round-3.md](round-3.md), [round-4.md](round-4.md). Rounds 1–3: 2026-12-11;
+round 4 (SaaS, host telemetry, Phase 4 analyst and one-click response, on an isolated `ctr4` stack):
+2026-12-19.
 
 ## Findings
 
@@ -24,12 +26,22 @@ records a **Status** and **Fix** note per finding. Details: [round-1.md](round-1
 | 3 | CT3-01 | Over-broad allow rule blinds every detection tier | Low | fixed |
 | 3 | CT3-02 | U+2028/U+2029 and zero-width characters bypass the name filter | Low | fixed |
 | 3 | CT3-03 | Redis without a memory ceiling (also fixed an unbounded stream leak) | Info | fixed |
+| 4 | CT4-01 | One agent fills the shared ingest buffer (cross-tenant 503, limiters fail open) | **Medium** | fixed (residual: many accounts) |
+| 4 | CT4-02 | Console block guard accepts IPv6 forms embedding IPv4 (NAT64, mapped) | Low | fixed |
+| 4 | CT4-03 | Console offers to quarantine the agent's own install | Low | fixed |
+| 4 | CT4-04 | Undo restores the wrong file (sha256 parsed from the attacker-chosen path) | Low | fixed |
+| 4 | CT4-05 | Unbounded agent action-result detail | Low | fixed |
+| 4 | CT4-06 | Agent IP guard: CGNAT 100.64/10, upstream DNS behind systemd-resolved | Low | fixed |
+| 4 | CT4-07 | Agent `/etc` path prefixes without a separator | Low | fixed |
+| 4 | CT4-08 | Block recommended for a spoofable source address | Low | accepted |
+| 4 | CT4-09 | Concurrent undo can be queued twice | Info | accepted |
 
 | Round | Critical | High | Medium | Low | Info |
 |---|---|---|---|---|---|
 | 1 | 0 | 1 | 0 | 4 | 1 |
 | 2 | 0 | 0 | 0 | 4 | 1 |
 | 3 | 0 | 0 | 0 | 2 | 1 |
+| 4 | 0 | 0 | 1 | 7 | 1 |
 
 Round 3 also listed three **detection gaps** (DG-1 novel-attack detection ≈ 0.43, DG-2 coarse
 15-minute anomaly-alert grouping per source, DG-3 scan/aggregation windows keyed on the
@@ -40,7 +52,9 @@ detectors, alert aggregation v2, receive-time windows, per-device baseline v2).
 
 The loop stops after **two consecutive rounds without a High or Critical finding** — **met** in
 rounds 2 and 3. Every fix from rounds 1 and 2 also held when round 3 tried to bypass it, and a
-dependency audit (pip-audit + npm audit) now runs in CI.
+dependency audit (pip-audit + npm audit) now runs in CI. The loop was re-opened for round 4 after
+the SaaS and one-click-response features. Round 4 found no High or Critical issue either, and
+tenant isolation of the new incident and action API held.
 
 ## Residual, accepted risks
 
@@ -57,6 +71,10 @@ dependency audit (pip-audit + npm audit) now runs in CI.
 - **Allow-rule semantics** (CT3-01): deny beats allow; over-broad legacy allow rules are ignored.
 - **Unpinned base image digests**: images use tags, not digests.
 - **Dev cookie on `localhost`** (CT2-04): development only.
+- **Ingest across many accounts** (CT4-01): the 10 MiB/min budget is per agent; many accounts × devices
+  together can still add up (sign-up is rate limited per IP, devices are capped per plan).
+- **Spoofable source addresses** (CT4-08): a decoy scan can make the analyst suggest blocking an
+  innocent public address; the block needs a click, is per-device, ≤ 7 days and undoable.
 
 ## How to re-run the loop
 

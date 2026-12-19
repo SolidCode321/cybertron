@@ -20,6 +20,7 @@ from app.models import Agent, Alert, EntityFeedback, Incident, ResponseAction
 router = APIRouter(prefix="/incidents", tags=["incidents"])
 actions_router = APIRouter(prefix="/actions", tags=["incidents"])
 agent_router = APIRouter(prefix="/agent", tags=["agent"])
+MAX_RESULT = 2000  # characters of an agent's result detail kept as structured data
 REDELIVER = timedelta(minutes=5)  # an action pulled but never answered is offered again
 
 
@@ -282,7 +283,13 @@ def action_result(
     detail = body.detail
     text = detail if isinstance(detail, str) else str(detail)
     sha = detail.get("sha256") if isinstance(detail, dict) else None
-    sha = sha or (m.group(0) if (m := re.search(r"\b[0-9a-f]{64}\b", text)) else None)
+    # CT4-04: the agent writes "quarantined <path> as <sha>"; the path is attacker-chosen, so
+    # only a fingerprint at the very end counts.
+    sha = sha or (m.group(1) if (m := re.search(r"\b([0-9a-f]{64})\s*$", text)) else None)
+    if not (isinstance(sha, str) and act.SHA.match(sha)):
+        sha = None
+    if isinstance(detail, dict) and len(text) > MAX_RESULT:  # CT4-05: agent-supplied, bounded
+        detail = None
     a.status, a.done_at = body.status, datetime.now(UTC)
     a.result = {
         "detail": detail if isinstance(detail, dict) else text[:500],

@@ -256,3 +256,30 @@ def test_exe_sha256_cached_and_size_cap(tmp_path, monkeypatch):
     assert exe_sha256(str(f)) is None
     assert exe_sha256(str(tmp_path / "missing")) is None
     assert time.time()
+
+
+# ---- security round 4
+@pytest.mark.parametrize("ip", ["100.64.1.1", "100.100.100.100"])
+def test_ct4_06_cgnat_never_blocked(net, ip):
+    with pytest.raises(Refused):
+        respond.block_ip({"ip": ip, "ttl_s": 60}, "https://c.example")
+    assert net == []
+
+
+def test_ct4_06_upstream_dns_behind_resolved_is_protected(tmp_path, monkeypatch):
+    stub, up = tmp_path / "stub", tmp_path / "up"
+    stub.write_text("nameserver 127.0.0.53\n")
+    up.write_text("# resolved\nnameserver 9.9.9.10\n")
+    monkeypatch.setattr(respond, "RESOLV_FILES", (str(stub), str(up), str(tmp_path / "none")))
+    assert respond._nameservers() == {"127.0.0.53", "9.9.9.10"}
+
+
+@pytest.mark.parametrize(
+    "path", ["/etc/crontab", "/etc/cronjunk", "/etc/systemd/system.conf", "/etc/systemd/systemd-x"]
+)
+def test_ct4_07_etc_prefixes_need_a_separator(monkeypatch, path):
+    monkeypatch.setattr(respond.os.path, "realpath", lambda p: p)  # macOS: /etc -> /private/etc
+    with pytest.raises(Refused):
+        respond._checked_path(path)
+    for ok in ("/etc/cron.d/x", "/etc/systemd/system/x.service"):
+        assert respond._checked_path(ok) == ok

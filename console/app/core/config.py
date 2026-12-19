@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     rate_limit_login_failures_per_email: int = 50  # ... and per email from all IPs ...
     rate_limit_login_failure_window_s: int = 900  # ... per 15 minutes
     rate_limit_register_per_hour: int = 5  # per client IP
+    # CT4-01: request bytes one agent may ingest per minute (flows + host events together), so
+    # a single agent key cannot fill the shared Redis buffer and 503 every other tenant.
+    ingest_bytes_per_minute: int = 10 * 1024 * 1024
     rate_limit_enroll_per_hour: int = 20  # per client IP
 
     # Data retention (worker cleanup)

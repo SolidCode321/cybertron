@@ -6,6 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_agent
+from app.core import ratelimit
+from app.core.config import get_settings
 from app.core.db import get_db
 from app.host_schemas import HostBatch
 from app.ingest.stream import get_redis, publish_flows, publish_host
@@ -19,6 +21,18 @@ router = APIRouter(prefix="/ingest", tags=["ingest"])
 
 # Avoid a DB write per batch for chatty agents; "online" uses a 120 s window anyway.
 LAST_SEEN_RESOLUTION = timedelta(seconds=10)
+MAX_HOST_BODY = 1024 * 1024
+
+
+def _ingest_budget(
+    request: Request,
+    agent: Agent = Depends(get_current_agent),
+    redis_client=Depends(get_redis),
+) -> None:
+    """CT4-01: per-agent byte budget per minute; the agent keeps data and retries on 429."""
+    cost = int(request.headers.get("content-length") or MAX_HOST_BODY)
+    limit = get_settings().ingest_bytes_per_minute
+    ratelimit.hit(redis_client, "ingest-bytes", str(agent.id), limit, 60, cost=cost)
 
 
 def _accept(
@@ -46,7 +60,12 @@ def _accept(
     return IngestAccepted(accepted=len(payload))
 
 
-@router.post("", response_model=IngestAccepted, status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "",
+    response_model=IngestAccepted,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(_ingest_budget)],
+)
 def ingest_one(
     flow: FlowRecord,
     agent: Agent = Depends(get_current_agent),
@@ -56,7 +75,12 @@ def ingest_one(
     return _accept([flow], agent, db, redis_client)
 
 
-@router.post("/batch", response_model=IngestAccepted, status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/batch",
+    response_model=IngestAccepted,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(_ingest_budget)],
+)
 def ingest_batch(
     batch: IngestBatch,
     agent: Agent = Depends(get_current_agent),
@@ -64,9 +88,6 @@ def ingest_batch(
     redis_client=Depends(get_redis),
 ) -> IngestAccepted:
     return _accept(batch.flows, agent, db, redis_client)
-
-
-MAX_HOST_BODY = 1024 * 1024
 
 
 def _host_size_limit(request: Request) -> None:
@@ -79,7 +100,7 @@ def _host_size_limit(request: Request) -> None:
     "/host",
     response_model=IngestAccepted,
     status_code=status.HTTP_202_ACCEPTED,
-    dependencies=[Depends(_host_size_limit)],
+    dependencies=[Depends(_host_size_limit), Depends(_ingest_budget)],
 )
 def ingest_host(
     batch: HostBatch,

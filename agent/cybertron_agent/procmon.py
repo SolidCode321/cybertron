@@ -1,0 +1,275 @@
+"""Process telemetry: psutil poll -> kind="process" HostEvents (first sight + material change)."""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import threading
+import time
+from collections import Counter
+
+import psutil
+
+log = logging.getLogger(__name__)
+
+MAX_STATE = 20_000
+MAX_SET = 256
+HOT_CPU, HOT_S = 80.0, 30.0
+_ERR = (psutil.Error, OSError)
+
+_RULES = [
+    (re.compile(r"(?i)(bearer\s+)\S+"), r"\1***"),
+    (re.compile(r"(?i)(://[^/\s:@]+:)[^@\s/]+@"), r"\1***@"),
+    (  # key=value / key: value
+        re.compile(
+            r"(?i)([\w.-]*(?:password|passwd|pwd|token|secret|key|auth)[\w.-]*\s*[=:]\s*)\S+"
+        ),
+        r"\1***",
+    ),
+    (  # --password value
+        re.compile(
+            r"(?i)(\s--?[\w-]*(?:password|passwd|pwd|token|secret|key|auth)[\w-]*\s+)(?!-)\S+"
+        ),
+        r"\1***",
+    ),
+]
+
+
+def mask_cmdline(s: str) -> str:
+    for rx, rep in _RULES:
+        s = rx.sub(rep, s)
+    return s[:1024]
+
+
+def _g(fn, default=None):
+    try:
+        return fn()
+    except _ERR:
+        return default
+
+
+def _exe_deleted(pid: int) -> bool:
+    try:
+        return os.readlink(f"/proc/{pid}/exe").endswith(" (deleted)")
+    except OSError:
+        return False
+
+
+def _mnt_host(pid: int) -> bool | None:
+    try:
+        return os.stat(f"/proc/{pid}/ns/mnt").st_ino == os.stat("/proc/1/ns/mnt").st_ino
+    except OSError:
+        return None
+
+
+def start_ms(proc: psutil.Process) -> int:
+    return int(proc.create_time() * 1000)
+
+
+class SockTable:
+    """psutil.net_connections cached <= ttl seconds: per-pid sockets + local->pid for flows."""
+
+    def __init__(self, ttl: float = 2.0) -> None:
+        self.ttl = ttl
+        self._t = 0.0
+        self._lock = threading.Lock()
+        self.by_pid: dict[int, list[dict]] = {}
+        self.local: dict[tuple[str, int], int] = {}
+        self._info: dict[int, dict | None] = {}
+
+    def refresh(self) -> dict[int, list[dict]]:
+        with self._lock:
+            if time.monotonic() - self._t < self.ttl:
+                return self.by_pid
+            by_pid: dict[int, list[dict]] = {}
+            local: dict[tuple[str, int], int] = {}
+            for c in _g(lambda: psutil.net_connections("inet"), []):
+                if c.pid is None or not c.laddr:
+                    continue
+                r = c.raddr or ()
+                by_pid.setdefault(c.pid, []).append(
+                    {
+                        "proto": "tcp" if c.type == 1 else "udp",
+                        "laddr": c.laddr.ip,
+                        "lport": c.laddr.port,
+                        "raddr": r[0] if r else "",
+                        "rport": r[1] if r else 0,
+                        "status": c.status if c.status != "NONE" else "",
+                    }
+                )
+                local[(c.laddr.ip, c.laddr.port)] = c.pid
+            self.by_pid, self.local, self._t = by_pid, local, time.monotonic()
+            if len(self._info) > 2000:
+                self._info.clear()
+            return by_pid
+
+    def annotate(self, rec: dict) -> None:
+        """Add rec["process"] = {pid,name,exe} if the local socket's owner is known."""
+        self.refresh()
+        for ip, port in (
+            (rec.get("src_ip"), rec.get("src_port")),
+            (rec.get("dst_ip"), rec.get("dst_port")),
+        ):
+            pid = self.local.get((ip, port))
+            if pid is None:
+                continue
+            if pid not in self._info:
+                try:
+                    p = psutil.Process(pid)
+                    self._info[pid] = {
+                        "pid": pid,
+                        "name": p.name()[:64],
+                        "exe": _g(p.exe, "")[:512],
+                    }
+                except _ERR:
+                    self._info[pid] = None
+            if self._info[pid]:
+                rec["process"] = self._info[pid]
+                return
+
+
+def build_event(
+    proc: psutil.Process, source: str, conns: list[dict], cpu: float = 0.0, children: int = 0
+) -> dict:
+    """One process observation. Raises psutil.Error if the process vanished."""
+    with proc.oneshot():
+        pid = proc.pid
+        cmd = _g(proc.cmdline, [])
+        parents = _g(proc.parents, [])
+        chain = [_g(p.name, "") for p in parents[:4]]
+        ev = {
+            "ts_ms": int(time.time() * 1000),
+            "kind": "process",
+            "source": source,
+            "pid": pid,
+            "ppid": _g(proc.ppid, 0),
+            "start_ms": start_ms(proc),
+            "name": proc.name()[:64],
+            "exe": (_g(proc.exe, "") or "")[:512],
+            "exe_deleted": _exe_deleted(pid),
+            "cmdline": mask_cmdline(" ".join(cmd)),
+            "argc": len(cmd),
+            "cwd": _g(proc.cwd, ""),
+            "user": _g(proc.username, ""),
+            "uid": _g(lambda: proc.uids().real, -1),
+            "parent_chain": chain,
+            "threads": _g(proc.num_threads, 0),
+            "cpu_pct": round(cpu, 1),
+            "rss_mb": round(_g(lambda: proc.memory_info().rss, 0) / 1048576, 1),
+            "num_fds": _g(proc.num_fds, 0),
+            "open_files": [f.path for f in _g(proc.open_files, [])[:20]],
+            "connections": conns[:20],
+            "children": children,
+        }
+        if chain:
+            ev["parent_name"] = chain[0]
+            ev["parent_exe"] = _g(parents[0].exe, "")
+        host_ns = _mnt_host(pid)
+        if host_ns is not None:
+            ev["mnt_ns_host"] = host_ns
+        return ev
+
+
+class ProcMon:
+    def __init__(self, emit, socks: SockTable | None = None) -> None:
+        self.emit = emit
+        self.socks = socks or SockTable()
+        self.own = os.getpid()
+        self.state: dict[tuple[int, int], dict] = {}
+        self._lock = threading.Lock()
+
+    def _excluded(self, pid: int, ppids: dict[int, int]) -> bool:
+        for _ in range(64):
+            if pid == self.own:
+                return True
+            pid = ppids.get(pid, 0)
+            if pid <= 1:
+                return False
+        return False
+
+    def poll(self) -> list[dict]:
+        by_pid = self.socks.refresh()
+        procs = [p for p in psutil.process_iter(["pid", "ppid"])]
+        ppids = {p.info["pid"]: p.info["ppid"] for p in procs}
+        kids = Counter(ppids.values())
+        now = time.monotonic()
+        out, alive = [], set()
+        with self._lock:
+            for p in procs:
+                pid = p.info["pid"]
+                try:
+                    key = (pid, start_ms(p))
+                    if self._excluded(pid, ppids):
+                        continue
+                    conns = by_pid.get(pid, [])
+                    cpu = p.cpu_percent(None)
+                    cur = {
+                        "conns": {(c["raddr"], c["rport"]) for c in conns if c["raddr"]},
+                        "listen": {c["lport"] for c in conns if c["status"] == "LISTEN"},
+                        "threads": p.num_threads(),
+                        "deleted": _exe_deleted(pid),
+                    }
+                    alive.add(key)
+                    st = self.state.get(key)
+                    why = self._changed(st, cur, cpu, now)
+                    if why:
+                        out.append(build_event(p, "poll", conns, cpu, kids.get(pid, 0)))
+                        self._remember(key, st, cur, now, cpu)
+                except _ERR:
+                    continue
+            for k in set(self.state) - alive:
+                del self.state[k]
+        if out:
+            self.emit(out)
+        return out
+
+    def _changed(self, st, cur, cpu, now) -> bool:
+        if st is None:
+            return len(self.state) < MAX_STATE
+        if cpu < HOT_CPU:
+            st["hot_since"], st["hot_sent"] = None, False
+        elif st["hot_since"] is None:
+            st["hot_since"] = now
+        if st["hot_since"] is not None and not st["hot_sent"] and now - st["hot_since"] >= HOT_S:
+            st["hot_sent"] = True
+            return True
+        return bool(
+            (cur["conns"] - st["conns"])
+            or (cur["listen"] - st["listen"])
+            or (cur["threads"] >= 2 * max(st["threads"], 1))
+            or (cur["deleted"] and not st["deleted"])
+        )
+
+    def _remember(self, key, st, cur, now, cpu) -> None:
+        old = st or {"conns": set(), "listen": set(), "hot_since": None, "hot_sent": False}
+        self.state[key] = {
+            **old,
+            "conns": set(list(old["conns"] | cur["conns"])[:MAX_SET]),
+            "listen": old["listen"] | cur["listen"],
+            "threads": cur["threads"],
+            "deleted": cur["deleted"],
+        }
+
+    def observe_exec(self, pid: int) -> dict | None:
+        """Kernel exec notification: read /proc/<pid> immediately, always emit."""
+        try:
+            p = psutil.Process(pid)
+            if pid == self.own or any(a.pid == self.own for a in p.parents()):
+                return None
+            ev = build_event(p, "exec", self.socks.by_pid.get(pid, []))
+            key = (pid, ev["start_ms"])
+        except _ERR:
+            return None
+        with self._lock:
+            if len(self.state) < MAX_STATE:
+                self.state[key] = {
+                    "conns": set(),
+                    "listen": set(),
+                    "threads": ev["threads"],
+                    "deleted": ev["exe_deleted"],
+                    "hot_since": None,
+                    "hot_sent": False,
+                }
+        self.emit([ev])
+        return ev

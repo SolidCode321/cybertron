@@ -5,7 +5,7 @@
 #        [--name NAME] [--interface IFACE] [--insecure] [--docker] [--uninstall]
 #
 # Native mode (default): uv-managed Python 3.12 venv in /opt/cybertron, systemd service
-# "cybertron-agent" running as the unprivileged user "cybertron" with CAP_NET_RAW/CAP_NET_ADMIN.
+# "cybertron-agent" running as the unprivileged user "cybertron" with CAP_NET_RAW/CAP_NET_ADMIN/CAP_SYS_PTRACE/CAP_DAC_READ_SEARCH.
 # Docker mode (--docker): builds the agent image locally and runs it with --network host.
 # Re-running without --token upgrades the agent in place and keeps the existing enrollment.
 set -euo pipefail
@@ -271,7 +271,7 @@ install_docker() {
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   log "starting container $CONTAINER"
   docker run -d --name "$CONTAINER" --network host \
-    --cap-add NET_RAW --cap-add NET_ADMIN --restart unless-stopped \
+    --pid host --cap-add NET_RAW --cap-add NET_ADMIN --cap-add SYS_PTRACE --cap-add DAC_READ_SEARCH --restart unless-stopped \
     -v "$ETC_DIR:$ETC_DIR" -v "$STATE_DIR:$STATE_DIR" "$IMAGE" >/dev/null
   sleep 3
   docker run --rm --network host -v "$ETC_DIR:$ETC_DIR" -v "$STATE_DIR:$STATE_DIR" \

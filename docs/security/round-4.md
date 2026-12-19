@@ -28,6 +28,7 @@ passes after it (the **Status** and **Fix** notes below). Date: 2026-12-19.
 | CT4-07 | Agent path prefixes `/etc/cron`, `/etc/systemd/system` have no separator (`/etc/crontab`, `/etc/systemd/system.conf` match) | Low | **fixed** |
 | CT4-08 | `block_ip` is recommended for a spoofable source address (decoy port scan) | Low | accepted |
 | CT4-09 | Two concurrent undo requests can queue the undo twice | Info | accepted |
+| CT4-10 | Many accounts × devices together can still fill the shared ingest buffer (residual of CT4-01) | Low | **fixed** |
 
 Counts: Critical 0, High 0, Medium 1, Low 7, Info 1.
 
@@ -67,8 +68,7 @@ counts as 1 MiB. `ratelimit.hit` gained a `cost` argument (`INCRBY`). Over budge
 2316 × 429 in 30 s, Redis stayed at **1.9 MB**, and a second tenant's ingest got 202.
 Test: `console/tests/test_round4.py::test_ct4_01_ingest_byte_budget_per_agent`. The existing
 `test_round3.py` OOM fake gained `pipeline` (the budget counter is a Redis write and fails open like
-the other limiters). Residual: many accounts × devices together can still add up. Sign-up is rate
-limited per IP, and the plan device limits cap each account.
+the other limiters). Residual: many accounts × devices together can still add up (see CT4-10).
 
 ## CT4-02 — IPv4-embedding IPv6 slips past the console `block_ip` guard (Low)
 
@@ -186,3 +186,18 @@ Sequential double undo returns 409 (re-tested).
   prefs) cascades on `users.id`.
 - **Intel feeds:** fixed HTTPS URLs, 8 MB cap, failures keep old data. Bogon CIDRs in feeds cannot
   produce a block (public-only filter).
+
+## CT4-10 — Many accounts can still fill the shared ingest buffer (Low, availability)
+
+**Description.** Residual of CT4-01: the 10 MiB/min budget is per agent, so many accounts with
+several devices each can together out-run the worker and fill Redis (`noeviction`), giving every
+tenant 503 and turning the Redis-backed login limits off (fail open).
+
+**Fix (status: fixed).** In `_ingest_budget` (`console/app/api/ingest.py`): (1) a per-tenant byte
+budget across all of a user's agents (`INGEST_BYTES_PER_MINUTE_USER`, default 30 MiB/min), same
+`ratelimit.hit` code, 429 + `Retry-After`; (2) global backpressure: ingest answers 429
+(`Retry-After: 5`) while Redis `used_memory` is above `INGEST_HIGH_WATER` (default 0.8) of
+`maxmemory`, checked at most once a second, failing open if Redis cannot be read. The agent keeps
+its batch on 429. Tests: `test_round4.py::test_ct4_10_per_tenant_ingest_budget` and
+`::test_ct4_10_global_backpressure_when_redis_nearly_full`. Residual: a very fast burst can still
+overshoot the mark inside the 1 s cache; the 20% headroom absorbs it.

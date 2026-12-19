@@ -50,6 +50,10 @@ class Settings(BaseSettings):
     # CT4-01: request bytes one agent may ingest per minute (flows + host events together), so
     # a single agent key cannot fill the shared Redis buffer and 503 every other tenant.
     ingest_bytes_per_minute: int = 10 * 1024 * 1024
+    # CT4-10: the same budget per tenant (all of a user's agents), and global backpressure:
+    # ingest answers 429 while Redis used_memory is above this share of maxmemory.
+    ingest_bytes_per_minute_user: int = 30 * 1024 * 1024
+    ingest_high_water: float = 0.8
     rate_limit_enroll_per_hour: int = 20  # per client IP
 
     # Data retention (worker cleanup)

@@ -189,6 +189,14 @@ def main() -> int:
             win_conn_feed(state, url)
         if sys.platform == "darwin":
             mac_exec_feed(state)
+        # Upgrade in place (no token) while the service runs: it must come back up.
+        r = sh(installer(url, flag("console"), url))
+        assert r.returncode == 0, "upgrade in place failed"
+        deadline = time.time() + 30
+        while time.time() < deadline and not service_running():
+            time.sleep(2)
+        assert service_running(), "service is not running after the upgrade"
+        print("OK: upgrade in place, service running")
         r = sh(installer(url, flag("uninstall")))
         assert r.returncode == 0, "uninstall failed"
         time.sleep(3)

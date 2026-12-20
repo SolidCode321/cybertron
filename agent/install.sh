@@ -307,8 +307,19 @@ install_macos() {
   secure_config
   log "installing launchd daemon $LABEL"
   launchctl bootout "system/$LABEL" >/dev/null 2>&1 || true
+  # bootout returns before launchd has finished removing the old job; bootstrapping too soon
+  # fails with "5: Input/output error" (seen on upgrade), so wait for it and retry.
+  for _ in $(seq 1 20); do
+    launchctl print "system/$LABEL" >/dev/null 2>&1 || break
+    sleep 0.5
+  done
   write_plist
-  launchctl bootstrap system "$PLIST" || die "launchctl bootstrap failed"
+  ok=0
+  for _ in 1 2 3 4 5; do
+    if launchctl bootstrap system "$PLIST" 2>/dev/null; then ok=1; break; fi
+    sleep 2
+  done
+  ((ok)) || launchctl bootstrap system "$PLIST" || die "launchctl bootstrap failed"
   launchctl enable "system/$LABEL" || true
   sleep 3
   if [[ "$(launchctl print "system/$LABEL" 2>/dev/null)" == *"state = running"* ]]; then

@@ -44,7 +44,16 @@ main() {
     log "no console_url in $CONFIG; skipping"
     return 0
   fi
-  if [[ "$(config_value verify_tls)" == false ]]; then opts+=(-k); fi
+  # Updates run as root: only over verified HTTPS (plain http only to this machine, for testing).
+  if [[ "$(config_value verify_tls)" == false ]]; then
+    log "TLS verification is off for this device; automatic updates skipped"
+    return 0
+  fi
+  if [[ $console == http://* && $console != http://127.0.0.1[:/]* && $console != http://127.0.0.1 &&
+    $console != http://localhost[:/]* && $console != http://localhost ]]; then
+    log "console is not https; automatic updates skipped"
+    return 0
+  fi
 
   if ! want="$(curl "${opts[@]}" --max-time 30 "$console/downloads/agent-version.txt" |
     head -c 64 | tr -d '[:space:]')"; then

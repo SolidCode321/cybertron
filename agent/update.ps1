@@ -30,7 +30,11 @@ try {
   $console = "$($cfg.console_url)".TrimEnd("/")
   if ($console -notmatch '^https?://') { Say "no console_url in $Config; skipping"; return }
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-  if ($cfg.verify_tls -eq $false) { [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true } }
+  # Updates run as SYSTEM: only over verified HTTPS (plain http only to this machine, for testing).
+  if ($cfg.verify_tls -eq $false) { Say "TLS verification is off for this device; automatic updates skipped"; return }
+  if ($console -match '^http://' -and $console -notmatch '^http://(127\.0\.0\.1|localhost)(:\d+)?$') {
+    Say "console is not https; automatic updates skipped"; return
+  }
 
   try { $want = Get-Text "$console/downloads/agent-version.txt" }
   catch { Say "console $console unreachable; skipping"; return }

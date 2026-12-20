@@ -15,6 +15,8 @@ quarantine and log in "%ProgramData%\CyberTron" (ACL: SYSTEM + Administrators on
 Service: scheduled task "CyberTronAgent" running as SYSTEM at startup, re-launched every
 5 minutes if it is not running (Python cannot be a native Windows service without extra
 binaries such as pywin32 or NSSM; the task needs nothing beyond Windows itself).
+Auto-update: scheduled task "CyberTronUpdate" (SYSTEM, hourly) runs "%ProgramFiles%\CyberTron\update.ps1",
+which re-runs this installer when the console serves a new agent version.
 #>
 param(
   [string]$Console = "",
@@ -35,6 +37,7 @@ $Venv = Join-Path $Prefix "venv"
 $Exe = Join-Path $Venv "Scripts\cybertron-agent.exe"
 $Uv = Join-Path $Prefix "bin\uv.exe"
 $Task = "CyberTronAgent"
+$UpdTask = "CyberTronUpdate"
 $AuditPrev = Join-Path $State "audit-prev.json"
 $ProcGuid = "{0CCE922B-69AE-11D9-BED3-505054503030}"  # audit subcategory "Process Creation"
 $WfpGuid = "{0CCE9226-69AE-11D9-BED3-505054503030}"   # "Filtering Platform Connection" (5156/5157)
@@ -140,6 +143,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 if ($Uninstall) {
   Say "uninstalling CyberTron agent"
   Stop-Agent
+  Unregister-ScheduledTask -TaskName $UpdTask -Confirm:$false -ErrorAction SilentlyContinue
   Unregister-ScheduledTask -TaskName $Task -Confirm:$false -ErrorAction SilentlyContinue
   Get-NetFirewallRule -DisplayName "CyberTron-block-*" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
   Restore-ProcAudit
@@ -185,6 +189,7 @@ try {
   Remove-Item -Recurse -Force (Join-Path $Prefix "src") -ErrorAction SilentlyContinue
   New-Item -ItemType Directory -Force -Path (Join-Path $Prefix "src") | Out-Null
   Move-Item "$tmp\agent" (Join-Path $Prefix "src\agent")
+  Copy-Item -Force (Join-Path $Prefix "src\agent\update.ps1") (Join-Path $Prefix "update.ps1")
 
   if (-not (Test-Path $Uv)) {
     Say "installing uv into $Prefix\bin"
@@ -232,6 +237,18 @@ $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoi
 Register-ScheduledTask -TaskName $Task -Action $action -Trigger $atBoot, $watchdog -Principal $runAs `
   -Settings $settings -Description "CyberTron endpoint agent" -Force | Out-Null
 Start-ScheduledTask -TaskName $Task
+# Registered only once: re-registering would end the running update task that runs this installer.
+if (-not (Get-ScheduledTask -TaskName $UpdTask -ErrorAction SilentlyContinue)) {
+  Say "registering the hourly auto-update task $UpdTask (runs as SYSTEM)"
+  $updAction = New-ScheduledTaskAction -Execute "powershell.exe" `
+    -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Prefix 'update.ps1')`""
+  $hourly = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(30) `
+    -RepetitionInterval (New-TimeSpan -Hours 1) -RandomDelay (New-TimeSpan -Minutes 30)
+  $updSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
+    -ExecutionTimeLimit (New-TimeSpan -Hours 1) -MultipleInstances IgnoreNew
+  Register-ScheduledTask -TaskName $UpdTask -Action $updAction -Trigger $hourly -Principal $runAs `
+    -Settings $updSettings -Description "CyberTron agent auto-update" -Force | Out-Null
+}
 Start-Sleep -Seconds 5
 if ((Get-ScheduledTask -TaskName $Task).State -eq "Running") { Say "agent is running" }
 else { Write-Host "[cybertron] WARNING: the agent is not running yet; see $Log" -ForegroundColor Yellow }

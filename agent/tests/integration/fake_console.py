@@ -171,7 +171,8 @@ def make_handler(state: State, dist: str | None):
                     acts, state.pending = state.pending, []
                 return self._json(200, {"actions": acts})
             files = {"/install.sh": "install.sh", "/install.ps1": "install.ps1",
-                     "/downloads/cybertron-agent.tar.gz": "cybertron-agent.tar.gz"}  # fmt: skip
+                     "/downloads/cybertron-agent.tar.gz": "cybertron-agent.tar.gz",
+                     "/downloads/agent-version.txt": "agent-version.txt"}  # fmt: skip
             if dist and self.path in files:
                 p = os.path.join(dist, files[self.path])
                 if os.path.isfile(p):

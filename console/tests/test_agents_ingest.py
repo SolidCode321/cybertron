@@ -1,4 +1,7 @@
+import io
 import json
+import os
+import tarfile
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -172,3 +175,24 @@ def test_install_and_download_endpoints(client, settings, monkeypatch, tmp_path)
     (tmp_path / "install.ps1").write_text("Write-Host hi\n")
     r = client.get("/install.ps1")
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/plain")
+
+
+def test_agent_version_endpoint(client, settings, monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "agent_dist_dir", str(tmp_path))
+    assert client.get("/downloads/agent-version.txt").status_code == 404
+
+    def write(init: bytes) -> None:
+        with tarfile.open(tmp_path / "cybertron-agent.tar.gz", "w:gz") as tf:
+            ti = tarfile.TarInfo("agent/cybertron_agent/__init__.py")
+            ti.size = len(init)
+            tf.addfile(ti, io.BytesIO(init))
+
+    write(b'"""doc"""\n\n__version__ = "0.9.12"\n')
+    r = client.get("/downloads/agent-version.txt")
+    assert r.status_code == 200 and r.text == "0.9.12\n"
+    assert r.headers["content-type"].startswith("text/plain")
+    write(b'__version__ = "1.0; rm -rf /"\n')  # junk is never published as a version
+    os.utime(tmp_path / "cybertron-agent.tar.gz", ns=(1, 1))
+    assert client.get("/downloads/agent-version.txt").status_code == 404
+    (tmp_path / "cybertron-agent.tar.gz").write_bytes(b"not a tarball")
+    assert client.get("/downloads/agent-version.txt").status_code == 404

@@ -144,3 +144,26 @@ def test_host_batch_size_cap(tmp_path, fake_session):
     sh = Shipper(buf, "https://c/", "k", key="events", max_bytes=3500, session=fake_session)
     sh.send_batch()
     assert len(fake_session.calls[0]["json"]["events"]) == 3
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads anyway")
+def test_file_watch_folder_becoming_readable_is_baseline(tmp_path):
+    """macOS: granting Full Disk Access suddenly reveals protected folders; their files are
+    not new. Losing access again does not report them deleted."""
+    locked = tmp_path / "btm"
+    locked.mkdir()
+    (locked / "BackgroundItems-v18.btm").write_text("x")
+    got = []
+    fw = filewatch.FileWatch(got.extend, persistence=(str(locked),), credentials=(), tmp=(),
+                             system_bin=())  # fmt: skip
+    locked.chmod(0)
+    try:
+        assert fw.scan() == []  # baseline while blind
+        locked.chmod(0o755)
+        assert fw.scan() == []  # now readable: baseline, no "created"
+        (locked / "evil.plist").write_text("y")
+        assert [e["change"] for e in fw.scan()] == ["created"]  # real changes still reported
+        locked.chmod(0)
+        assert fw.scan() == []  # access lost: no "deleted"
+    finally:
+        locked.chmod(0o755)

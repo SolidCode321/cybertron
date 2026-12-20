@@ -47,8 +47,6 @@ FILE_WATCH = {
         "/usr/lib/cron/tabs",
         "/private/var/at/tabs",
         "/etc/periodic",
-        "/private/var/db/com.apple.backgroundtaskmanagement",  # login items (macOS 13+)
-        "/Users/*/Library/Application Support/com.apple.backgroundtaskmanagementagent",
         "/etc/profile",
         "/etc/zshrc",
         "/etc/bashrc",

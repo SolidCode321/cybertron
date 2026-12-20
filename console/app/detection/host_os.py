@@ -509,9 +509,11 @@ def os_file_rules(e: dict[str, Any]) -> tuple[bool, HostVerdict | None]:
             f"A program was set to start by itself at {'boot' if daemon else 'log-in'} "
             f"({s}).", path, d,
         )  # fmt: skip
-    if "backgroundtaskmanagement" in low and change != "deleted":
-        return True, _hit("login_item", "medium", "A new login item was added: a program "
-                          f"that starts when you log in ({s}).", path, d)  # fmt: skip
+    if "backgroundtaskmanagement" in low:
+        # macOS's login-item database (.btm) is rewritten every few minutes on its own; a change
+        # says nothing about what was added, so it is never an alert (agents up to 0.8.0 still
+        # send it). Login items installed as LaunchAgent/LaunchDaemon plists are caught above.
+        return True, None
     if path in ("/etc/hosts", "/private/etc/hosts") and change != "deleted":
         return True, _hit("hosts_file", "medium", "The file that decides which address a "
                           f"website name goes to was changed ({s}).", path, d)  # fmt: skip

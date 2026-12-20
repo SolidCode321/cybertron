@@ -212,3 +212,8 @@ time and report 6 old files as "new login item"; a folder that becomes readable 
 exec'd again when it was looked up, so `download_exec` was missed; the event now keeps the exec
 record's command line. Also seen on this everyday Mac during the hour: `unusual_activity` (new
 ports, low) and one `botnet` "regular check-ins" alert on an HTTPS service every 60 s.
+(3) The login-item database (`/private/var/db/com.apple.backgroundtaskmanagement/*.btm`) is
+rewritten by macOS every few minutes, so `host_login_item` fired 67 times in an hour on an idle
+Mac. A change to that file cannot tell what was added, so the console no longer alerts on it and
+0.8.1 stops watching it. Login items installed as LaunchAgent/LaunchDaemon plists are still
+caught; ones registered inside an app bundle (SMAppService) are not seen on macOS now.

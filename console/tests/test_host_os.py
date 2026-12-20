@@ -223,10 +223,6 @@ HITS = [
     (f("/Library/LaunchAgents/com.evil.plist"), "host_launch_agent"),
     (f("/Users/bob/Library/LaunchAgents/com.evil.plist"), "host_launch_agent"),
     (f("/Library/LaunchDaemons/com.evil.plist"), "host_launch_daemon"),
-    (
-        f("/private/var/db/com.apple.backgroundtaskmanagement/BackgroundItems-v13.btm", "modified"),
-        "host_login_item",
-    ),  # fmt: skip
     (f("/etc/hosts", "modified", "credentials"), "host_hosts_file"),
     (
         mac("launchctl", "load -w /Library/LaunchDaemons/com.evil.plist", "/bin/launchctl"),
@@ -260,6 +256,9 @@ HITS = [
 ]
 
 QUIET = [
+    # macOS rewrites its login-item database on its own every few minutes
+    f("/private/var/db/com.apple.backgroundtaskmanagement/BackgroundItems-v18.btm", "modified"),
+    f("/private/var/db/com.apple.backgroundtaskmanagement/BackgroundItems-v18-FFFFEEEE.btm"),
     # Windows service noise and admin work
     win("svchost.exe", "-k netsvcs -p -s Schedule", parent="services.exe"),
     win(

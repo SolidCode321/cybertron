@@ -75,6 +75,18 @@ class HostBatch(BaseModel):
     events: list[HostEvent] = Field(min_length=1, max_length=1000)
 
 
+class WebsiteOut(BaseModel):
+    """One destination a device talked to (websites view). ``host`` is the TLS server name the
+    device asked for, or a reverse-DNS name, or the bare IP. ``host`` is attacker-influenced
+    (a server can send any SNI): the dashboard shows it as untrusted text."""
+
+    host: str
+    hits: int
+    last_ms: int
+    bytes: int
+    resolved: bool = False  # name came from reverse DNS, not the actual request
+
+
 class ProcessOut(BaseModel):
     id: int
     ts: int

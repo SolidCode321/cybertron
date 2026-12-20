@@ -38,7 +38,12 @@ export function cleanAgent(agent) {
 /** A flow from GET /flows with device-reported names cleaned. */
 export function cleanFlow(flow) {
   if (!flow) return flow;
-  return { ...flow, server_name: cleanText(flow.server_name), application: cleanText(flow.application) };
+  return {
+    ...flow,
+    server_name: cleanText(flow.server_name),
+    resolved_host: cleanText(flow.resolved_host),
+    application: cleanText(flow.application),
+  };
 }
 
 // ---------------------------------------------------------------- address classification

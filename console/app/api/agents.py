@@ -8,13 +8,13 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import Tenant, get_current_agent, get_tenant, require_writer
 from app.baseline import baseline_view
-from app.core import audit, plans, ratelimit
+from app.core import audit, plans, ratelimit, revdns
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.security import AGENT_KEY_PREFIX, ENROLL_PREFIX, hash_secret, new_secret
-from app.host_schemas import ProcessOut
+from app.host_schemas import ProcessOut, WebsiteOut
 from app.ingest.stream import get_redis
-from app.models import Agent, DeviceBaseline, EnrollmentToken, HostEvent, User
+from app.models import Agent, DeviceBaseline, EnrollmentToken, Flow, HostEvent, User
 from app.models.base import as_utc
 from app.schemas import (
     AgentOut,
@@ -309,3 +309,55 @@ def list_processes(
             )
         )
     return out[offset : offset + limit]
+
+
+WEB_PORTS = (80, 443, 8080, 8443)
+
+
+@router.get("/{agent_id}/websites", response_model=list[WebsiteOut])
+def list_websites(
+    agent_id: uuid.UUID,
+    hours: int = Query(24, ge=1, le=168),
+    limit: int = Query(50, ge=1, le=200),
+    tenant: Tenant = Depends(get_tenant),
+    db: Session = Depends(get_db),
+) -> list[WebsiteOut]:
+    """Websites this device talked to in the last ``hours``, busiest first. The name is the TLS
+    server name (SNI) the device asked for; connections that carried none (QUIC/HTTP3, plain IP)
+    are grouped by address and reverse-DNS resolved on the console, best-effort."""
+    _own_agent(db, tenant, agent_id)
+    since = datetime.now(UTC) - timedelta(hours=hours)
+    scope = (Flow.user_id == tenant.owner_id, Flow.agent_id == agent_id, Flow.flow_start >= since)
+
+    cols = (func.count(), func.max(Flow.flow_end), func.sum(Flow.bytes))
+    named = db.execute(
+        select(Flow.server_name, *cols)
+        .where(*scope, Flow.server_name.is_not(None))
+        .group_by(Flow.server_name)
+    ).all()
+    ip_rows = db.execute(
+        select(Flow.dst_ip, *cols)
+        .where(*scope, Flow.server_name.is_(None), Flow.dst_port.in_(WEB_PORTS))
+        .group_by(Flow.dst_ip)
+        .order_by(func.count().desc())
+        .limit(40)  # only the busiest IP-only destinations are worth a DNS lookup
+    ).all()
+    names = revdns.resolve([r[0] for r in ip_rows])
+
+    agg: dict[str, dict] = {}
+
+    def add(host: str, hits: int, last, nbytes, resolved: bool) -> None:
+        e = agg.setdefault(host, dict(host=host, hits=0, last_ms=0, bytes=0, resolved=resolved))
+        e["hits"] += int(hits)
+        e["bytes"] += int(nbytes or 0)
+        if last is not None:
+            e["last_ms"] = max(e["last_ms"], int(as_utc(last).timestamp() * 1000))
+
+    for sn, hits, last, nbytes in named:
+        add(sn, hits, last, nbytes, False)
+    for ip, hits, last, nbytes in ip_rows:
+        host = names.get(ip, ip)
+        add(host, hits, last, nbytes, host != ip)
+
+    items = sorted(agg.values(), key=lambda e: e["hits"], reverse=True)[:limit]
+    return [WebsiteOut(**e) for e in items]

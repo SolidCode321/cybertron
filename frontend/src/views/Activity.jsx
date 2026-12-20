@@ -25,8 +25,11 @@ function AllowedChip({ flow }) {
 }
 
 function remoteLabel(flow, side) {
-  // Prefer the website name the device asked for, else the resolved plain-language name.
-  if (flow.server_name && side.kind !== 'own' && side.kind !== 'server') return flow.server_name;
+  // Prefer the website name the device asked for, then a reverse-DNS name, else the label.
+  if (side.kind !== 'own' && side.kind !== 'server') {
+    if (flow.server_name) return flow.server_name;
+    if (flow.resolved_host) return flow.resolved_host;
+  }
   return side.name;
 }
 
@@ -128,7 +131,9 @@ function TechTable({ flows, directory }) {
               <td className="mono nowrap">{endpoint(f.src_ip, f.src_port)}</td>
               <td className="mono nowrap">
                 {endpoint(f.dst_ip, f.dst_port)}
-                {f.server_name && <div className="muted small untrusted">{f.server_name}</div>}
+                {(f.server_name || f.resolved_host) && (
+                  <div className="muted small untrusted">{f.server_name || f.resolved_host}</div>
+                )}
               </td>
               <td>{protoName(f.protocol)}</td>
               <td className="nowrap untrusted">{f.application || '—'}</td>

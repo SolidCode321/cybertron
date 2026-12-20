@@ -118,6 +118,7 @@ export const api = {
   setAlertStatus: (id, status) => request('PATCH', `/alerts/${encodeURIComponent(id)}`, { status }),
   markAlertNormal: (id) => request('POST', `/alerts/${encodeURIComponent(id)}/mark-normal`),
   processes: (agentId, limit = 50) => request('GET', `/agents/${encodeURIComponent(agentId)}/processes?limit=${limit}`),
+  websites: (agentId, limit = 50) => request('GET', `/agents/${encodeURIComponent(agentId)}/websites?limit=${limit}`),
   // Feedback loop (Phase 1b + 1c-a): {action: deny|allow, field?, scope?: device|all}
   promoteAlert: (id, body) => request('POST', `/alerts/${encodeURIComponent(id)}/promote`, body),
   // Phase 4: automated analyst. Older consoles 404 -> no incidents.

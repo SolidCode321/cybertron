@@ -424,3 +424,70 @@ def test_ctx_ssh_burst_and_discovery():
     rec = [proc(name=n, cmdline=n) for n in ("id", "ip", "ps", "ss", "uname")]
     assert run_ctx(rec) == [None] * 4 + ["host_discovery"]
     assert run_ctx(rec[:4]) == [None] * 4
+
+
+def test_websites_listing(client, db, user_headers, monkeypatch):
+    """Websites view: SNI names grouped, IP-only destinations reverse-resolved, tenant-scoped."""
+    from app.core import revdns
+    from app.models import Flow
+
+    creds = enroll_agent(client, user_headers)
+    other = register_and_login(client, "mallory2@example.com")
+    agent = db.get(Agent, uuid.UUID(creds["agent_id"]))
+    now = datetime.now(UTC)
+
+    def flow(dst_ip, dport, sni, verdict="unknown", nbytes=100):
+        db.add(Flow(user_id=agent.user_id, agent_id=agent.id, flow_start=now, flow_end=now,
+                    src_ip="192.168.1.5", src_port=1, dst_ip=dst_ip, dst_port=dport, protocol=6,
+                    packets=1, bytes=nbytes, server_name=sni, verdict=verdict,
+                    process=None))  # fmt: skip
+
+    flow("93.184.216.34", 443, "example.com")
+    flow("93.184.216.99", 443, "example.com", nbytes=50)  # same site, 2nd ip -> one row, 2 hits
+    flow("1.2.3.4", 443, "evil.test")
+    flow("8.8.8.8", 443, None)  # no SNI (QUIC): reverse DNS
+    flow("10.0.0.9", 1234, None)  # non-web port, no SNI: ignored
+    db.commit()
+
+    monkeypatch.setattr(revdns, "_CACHE", {})
+    monkeypatch.setattr(revdns, "resolve", lambda ips, **k: {"8.8.8.8": "dns.google"})
+
+    rows = client.get(f"{API}/agents/{creds['agent_id']}/websites", headers=user_headers).json()
+    by = {r["host"]: r for r in rows}
+    assert by["example.com"]["hits"] == 2 and by["example.com"]["bytes"] == 150
+    assert by["example.com"]["resolved"] is False
+    assert by["dns.google"]["resolved"] is True and by["dns.google"]["hits"] == 1
+    assert "10.0.0.9" not in by  # non-web port dropped
+    assert rows[0]["hits"] >= rows[-1]["hits"]  # busiest first
+
+    wurl = f"{API}/agents/{creds['agent_id']}/websites"
+    assert client.get(wurl, headers=other).status_code == 404
+    assert client.get(wurl).status_code == 401
+
+
+def test_flows_feed_adds_reverse_dns_when_no_sni(client, db, user_headers, monkeypatch):
+    """Activity feed: a web flow with no TLS SNI gets a reverse-DNS name; one with SNI keeps it."""
+    from app.core import revdns
+    from app.models import Flow
+
+    creds = enroll_agent(client, user_headers)
+    agent = db.get(Agent, uuid.UUID(creds["agent_id"]))
+    now = datetime.now(UTC)
+
+    def flow(dst_ip, dport, sni):
+        db.add(Flow(user_id=agent.user_id, agent_id=agent.id, flow_start=now, flow_end=now,
+                    src_ip="192.168.1.5", src_port=1, dst_ip=dst_ip, dst_port=dport, protocol=6,
+                    packets=1, bytes=1, server_name=sni, process=None))  # fmt: skip
+
+    flow("8.8.8.8", 443, None)  # QUIC, no SNI -> reverse DNS
+    flow("1.1.1.1", 443, "one.one.one.one")  # has SNI -> unchanged
+    flow("9.9.9.9", 5222, None)  # non-web port -> not resolved
+    db.commit()
+    monkeypatch.setattr(revdns, "_CACHE", {})
+    monkeypatch.setattr(revdns, "resolve", lambda ips, **k: {"8.8.8.8": "dns.google"})
+
+    by = {f["dst_ip"]: f for f in client.get(f"{API}/flows", headers=user_headers).json()}
+    assert by["8.8.8.8"]["resolved_host"] == "dns.google" and by["8.8.8.8"]["server_name"] is None
+    assert by["1.1.1.1"]["server_name"] == "one.one.one.one"
+    assert by["1.1.1.1"]["resolved_host"] is None  # SNI already there
+    assert by["9.9.9.9"]["resolved_host"] is None  # non-web port not resolved

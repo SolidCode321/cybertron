@@ -111,14 +111,16 @@ def _flags(cmd: str) -> set[str]:
 
 def windows_process(e: dict[str, Any]) -> HostVerdict | None:
     n, exe, cmd = wname(e.get("name")), e.get("exe") or "", e.get("cmdline") or ""
-    low = cmd.lower()
+    low = cmd.lower().replace('"', "")
     parent = wname(e.get("parent_name"))
     subject = exe or n
     d = {"name": e.get("name"), "exe": exe or None, "cmdline": _short(cmd, 200) or None}
     if n == "net1" and parent == "net":  # net.exe re-runs itself as net1.exe: one alert, not two
         return None
     s = _brief(cmd)
-    cmdx = re.sub(r"(?i)\.exe\b", "", cmd)  # "netsh.exe advfirewall" -> "netsh advfirewall"
+    # 4688 keeps the command line as the parent wrote it: PowerShell quotes the full path
+    # ("C:\Windows\system32\reg.exe" save ...). Match on 'reg save ...' either way.
+    cmdx = re.sub(r"(?i)\.exe\b", "", cmd.replace('"', ""))
 
     # 1. obfuscated / hidden / download-and-run PowerShell
     if n in PS:

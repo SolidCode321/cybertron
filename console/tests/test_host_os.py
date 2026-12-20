@@ -401,6 +401,39 @@ def test_macos_discovery_burst():
     assert got[-1] is not None and got[-1].kind == "host_discovery"
 
 
+def test_quoted_paths_as_powershell_writes_them():
+    """PowerShell starts native programs as '"C:\\Windows\\system32\\x.exe" args' (4688)."""
+    q = lambda n, a: win(n, cmdline=f'"{S32}{n}" {a}')  # noqa: E731
+    cases = [
+        (q("reg.exe", r"save HKLM\SAM C:\x\sam.hiv"), "host_cred_dump"),
+        (q("net.exe", "localgroup administrators ctlab-x /add"), "host_admin_grant"),
+        (q("net.exe", "user ctlab-x Abc123aA1! /add /active:no"), "host_new_account"),
+        (
+            q("certutil.exe", r"-urlcache -split -f http://127.0.0.1:1/install.ps1 C:\x\d.txt"),
+            "host_lolbin_download",
+        ),  # fmt: skip
+        (q("cmd.exe", '/c "rem vssadmin delete shadows /all /quiet"'), "host_inhibit_recovery"),
+        (q("cmd.exe", '/c "rem wevtutil cl Security"'), "host_log_clear"),
+        (
+            q("cmd.exe", '/c "rem powershell Set-MpPreference -DisableRealtimeMonitoring $true"'),
+            "host_kill_security",
+        ),  # fmt: skip
+        (
+            q("schtasks.exe", '/create /tn "CtLab-x" /tr "cmd.exe /c exit" /sc once /st 23:59 /f'),
+            "host_sched_task",
+        ),  # fmt: skip
+    ]
+    for e, kind in cases:
+        v = rules(e)
+        assert v is not None and v.kind == kind, (e["cmdline"], v)
+    det = HostDetector()
+    steps = [("whoami.exe", "/all"), ("net.exe", "user"), ("net.exe", "localgroup administrators"),
+             ("ipconfig.exe", "/all"), ("systeminfo.exe", "")]  # fmt: skip
+    got = [det._context("a", {**q(n, a), "pid": 10 + i, "ppid": 5, "ts_ms": 1000 + i})
+           for i, (n, a) in enumerate(steps)]  # fmt: skip
+    assert got[-1] is not None and got[-1].kind == "host_discovery"
+
+
 def test_net1_child_is_not_a_second_alert():
     e = win("net1.exe", "localgroup administrators x /add", parent="net.exe")
     assert rules(e) is None

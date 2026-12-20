@@ -316,7 +316,14 @@ def test_short_lived_processes_are_captured(live):
     time.sleep(1)
     want = set(pids)
     if feed and ADMIN:
-        _wait(lambda: want <= {e["pid"] for e in _execs(live)}, 60, "every whoami exec event")
+        try:
+            _wait(lambda: want <= {e["pid"] for e in _execs(live)}, 60, "every whoami exec event")
+        except AssertionError:
+            ex = _execs(live)
+            print(f"{len(ex)} exec events; ours: {sorted(want)}; whoami-like:",
+                  [(e["pid"], e["ppid"], e["name"]) for e in ex if "who" in e["name"]][:20],
+                  "last:", [(e["pid"], e["name"]) for e in ex[-15:]])  # fmt: skip
+            raise
         ev = next(e for e in _execs(live) if e["pid"] == pids[-1])
         assert ev["cmdline"].lower().startswith(("net user", "id")) or "net" in ev["name"], ev
         assert ev["ppid"] == os.getpid() and ev["user"], ev
@@ -343,11 +350,12 @@ def test_windows_scenario_process_steps(live):
     rows = (out / "host_attack_log.csv").read_text().splitlines()
     assert len(rows) == 1 + len(steps.split(",")), rows
     want = ["whoami /all", "net user", "net localgroup administrators", "ipconfig /all",
-            "systeminfo", "-encodedcommand", "certutil -urlcache", "/add", "svchost.exe",
+            "systeminfo", "-encodedcommand", "certutil -urlcache", "/add", "svchost",
             "rem reg save hklm\\sam", "set-mppreference"]  # fmt: skip
 
-    def missing():
-        seen = " | ".join(e["cmdline"].lower() for e in _execs(live))
+    def missing():  # 4688 keeps PowerShell's '"C:\\...\\whoami.exe" /all' form
+        seen = " | ".join(e["cmdline"].lower().replace('"', "").replace(".exe", "")
+                          for e in _execs(live))  # fmt: skip
         return [w for w in want if w not in seen]
 
     _wait(lambda: not missing(), 60, f"scenario exec events {missing()}")

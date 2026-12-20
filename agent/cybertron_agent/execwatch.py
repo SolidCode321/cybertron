@@ -216,7 +216,8 @@ class EsloggerWatch:
                     continue
                 if not working:
                     working = True
-                    log.info("exec capture: eslogger (Endpoint Security)")
+                    log.info("exec capture: eslogger (Endpoint Security), first: pid %s %s",
+                             rec["pid"], rec["name"])  # fmt: skip
                     if self.on_working:
                         self.on_working()
                 try:

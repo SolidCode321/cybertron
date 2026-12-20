@@ -129,3 +129,49 @@ is no longer blind (on it: 8/15 -> 11/15). Fresh validation on AWS with new lab 
 attack runs caught 10/14 (71%, 45-88%), normal runs flagged 0/10 (0-28%). Still missed: timestomping
 (`touch` exits before the agent sees it) and file drops written and removed within the 30 s file poll.
 Closing these needs agent changes (inotify on cron/systemd/ld.so.preload paths).
+
+## Windows and macOS host detection (agent 0.7.0, 2026-12-20)
+
+**Why.** A live test on a real Windows Server 2022 agent produced one alert for a dozen harmless
+attack steps: the 250 ms process poller missed short commands (`whoami`, `net user`,
+`schtasks /create`, `findstr /si password`), and the rules were Linux-shaped, so recorded
+`powershell -EncodedCommand`, `certutil -urlcache` and `systeminfo` raised nothing.
+
+**Capture.** Windows reads every process creation from the Security log (event 4688 with the
+command line; the installer turns that auditing on and the uninstaller restores the previous
+setting). On the same Server 2022 box 11 of 11 short commands (10 × `whoami`, `net user`) were
+captured with command line, user and parent; a registry read of all watched values takes ~46 ms.
+Registry persistence (Run/RunOnce for every user, Winlogon, IFEO, new services) is polled every
+10 s. macOS uses `eslogger` when the agent may (Full Disk Access), else a 100 ms poller. CI
+(GitHub runners): Windows 11/11 short commands via 4688 and the installed service sees `whoami`;
+the installed macOS launchd agent ran eslogger and caught 10/10 `whoami`; the 100 ms poller alone
+caught 2/11.
+
+**Rules.** 23 new alert kinds with ATT&CK ids (table in docs/CONTRACT.md, Phase 3 notes):
+encoded/hidden PowerShell, certutil/bitsadmin/mshta/rundll32/regsvr32/msiexec abuse, scheduled
+tasks, Run keys and the Startup folder, Winlogon, IFEO, services, WMI subscriptions, new accounts
+and admin grants, SAM/lsass dumping, password searches, Defender/firewall/audit switched off,
+event-log wiping, shadow-copy/backup deletion, system names in the wrong folder; on macOS
+LaunchAgents/Daemons, login items, fake password dialogs, keychain dumps, Gatekeeper/SIP/TCC off,
+`log erase`, Time Machine off, `dscl` admin users. Windows and macOS commands also feed the
+"look around" (discovery) burst.
+
+**False positives.** The 162 real events from the live box (Windows Update, svchost, sshd,
+amazon-ssm-agent, Defender, the agent itself) give exactly the 3 alerts for the 3 attack steps
+in them and 0 for the 159 others (`console/tests/test_host_os.py::test_live_windows_events`);
+~60 further benign look-alikes (Windows/macOS admin commands, update/Defender noise, System32
+patching, Microsoft task folders) stay quiet in unit tests.
+
+**Scenarios.** `benchmark/host_scenarios.ps1` (22 scenarios, 3 benign) and
+`benchmark/host_scenarios_macos.sh` (14, 2 benign) write the same `host_attack_log.csv` as the
+Linux harness. Anything that would weaken a real defence is only *named*, never run (`cmd /c rem
+<command>` on Windows, a renamed copy of bash on macOS); everything created is deleted again.
+CI (windows-latest, macos-latest) runs the agent against the fake console, runs the scenario
+process steps (Windows: discovery, encoded PowerShell, certutil download, Run key, renamed
+svchost, admin user, SAM/Defender `rem` steps; macOS: LaunchAgent, SIP/TCC/Gatekeeper probes,
+curl|sh, dscl) and checks every exec/file/registry event arrives.
+
+**Known gaps.** No live scoring run of the full scenario sets against a console yet; macOS without
+Full Disk Access misses sub-100 ms commands; registry values are shown by name, not by their data
+(no schema change), and Run values are reported for new/changed values only; tasks created under
+`\Microsoft\` and changes to existing System32 files are ignored to keep Patch Tuesday quiet.

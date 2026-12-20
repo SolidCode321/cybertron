@@ -19,12 +19,14 @@ SYSTEMDRIVE = os.environ.get("SYSTEMDRIVE", "C:")
 INSTALL_DIR = ntpath.join(PROGRAMFILES, "CyberTron")
 STATE_DIR = ntpath.join(PROGRAMDATA, "CyberTron")
 CONFIG_PATH = ntpath.join(STATE_DIR, "agent.json")
+# Where malware lands (user folders, temp, ProgramData, task files). Never Program Files or the
+# rest of %SystemRoot%: moving installed software or OS files away could break Windows.
+# Same list as the console's check_path (console/app/analyst/actions.py).
 ALLOWED_ROOTS = (
     ntpath.join(SYSTEMDRIVE + "\\", "Users"),
     PROGRAMDATA,
     ntpath.join(SYSTEMROOT, "Temp"),
-    PROGRAMFILES,
-    os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
+    ntpath.join(SYSTEMROOT, "System32", "Tasks"),
 )
 ALLOWED_PREFIXES: tuple[str, ...] = ()
 DENIED_ROOTS = (INSTALL_DIR, STATE_DIR)

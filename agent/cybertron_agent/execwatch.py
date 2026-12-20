@@ -75,10 +75,9 @@ class ExecWatch:
 
 
 class PidWatch:
-    """macOS/Windows: no kernel exec feed without a signed system extension / ETW consumer,
-    so the pid list is polled every ``interval`` s (psutil.pids() is one cheap syscall).
-    Processes that live shorter than the interval can be missed; the 5 s poll is the backstop.
-    """
+    """Fallback on macOS/Windows when the OS event feed (eslogger / Security log 4688) is not
+    available: the pid list is polled every ``interval`` s (psutil.pids() is one cheap
+    syscall). Processes that live shorter than the interval can be missed."""
 
     def __init__(self, on_exec, interval: float = 0.25) -> None:
         self.on_exec = on_exec
@@ -109,3 +108,128 @@ class PidWatch:
 
     def stop(self) -> None:
         self._stop.set()
+
+
+def _iso_ms(stamp: str) -> int:
+    """'2026-12-20T01:02:03.123456789Z' -> epoch ms."""
+    from datetime import datetime
+
+    head, _, frac = stamp.rstrip("Z").partition(".")
+    return int(datetime.fromisoformat(head + "+00:00").timestamp() * 1000) + int((frac + "000")[:3])
+
+
+def parse_eslogger(line: str) -> dict | None:
+    """One `eslogger exec --format json` line -> the record ProcMon.observe_record takes."""
+    import json
+
+    try:
+        m = json.loads(line)
+        ex = m["event"]["exec"]
+        tgt = ex["target"]
+        path = tgt["executable"]["path"]
+        tok = tgt.get("audit_token") or {}
+        pid = int(tok["pid"])
+    except (ValueError, KeyError, TypeError):
+        return None
+    args = ex.get("args") or [path]
+    try:
+        import pwd  # macOS only; the parser itself is tested on every OS
+
+        user = pwd.getpwuid(int(tok.get("euid", -1))).pw_name
+    except (ImportError, KeyError, ValueError, OverflowError):
+        user = ""
+    try:
+        ts = _iso_ms(m.get("time", ""))
+    except ValueError:
+        import time
+
+        ts = int(time.time() * 1000)
+    parent = ((m.get("process") or {}).get("executable") or {}).get("path", "")
+    return {
+        "pid": pid,
+        "ppid": int(tgt.get("ppid") or 0),
+        "exe": path,
+        "name": os.path.basename(path),
+        "cmdline": " ".join(str(a) for a in args),
+        "user": user,
+        "ts_ms": ts,
+        # the image doing the exec is the forked copy of the parent (fork + exec), so its path
+        # is the parent's program in the usual case
+        "parent_exe": parent,
+    }
+
+
+class EsloggerWatch:
+    """macOS: Apple's `eslogger exec` (Endpoint Security, macOS 13+). It needs Full Disk Access
+    for the agent's process, which only the user (or an MDM profile) can grant; without it
+    eslogger exits at once and start() returns False, so the pid poller stays in charge.
+    Its stdout is a pty so it writes line by line (a pipe would be block-buffered).
+    ``on_working`` fires on the first parsed exec record (the caller then stops the poller)."""
+
+    def __init__(self, on_record, on_working=None, on_lost=None, binary="/usr/bin/eslogger"):
+        self.on_record, self.on_working, self.on_lost = on_record, on_working, on_lost
+        self.binary = binary
+        self._proc = None
+        self._out = None
+
+    def start(self) -> bool:
+        import pty
+        import subprocess
+        import time
+
+        if not os.path.exists(self.binary) or os.geteuid() != 0:
+            return False
+        master, slave = pty.openpty()
+        try:
+            p = subprocess.Popen(
+                [self.binary, "exec", "--format", "json"],
+                stdout=slave, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True,
+            )  # fmt: skip
+        except OSError as exc:
+            os.close(master)
+            log.warning("eslogger unavailable (%s); process polling only", exc)
+            return False
+        finally:
+            os.close(slave)
+        time.sleep(2)
+        if p.poll() is not None:
+            os.close(master)
+            err = (p.stderr.read() if p.stderr else "")[:200].strip()
+            log.warning("eslogger refused (%s); grant Full Disk Access for faster exec "
+                        "capture. Process polling only", err or p.returncode)  # fmt: skip
+            return False
+        self._proc = p
+        self._out = os.fdopen(master, "r", encoding="utf-8", errors="replace")
+        log.info("eslogger started; waiting for its first exec record")
+        threading.Thread(target=self._run, name="cybertron-eslogger", daemon=True).start()
+        return True
+
+    def _run(self) -> None:
+        working, bad = False, 0
+        try:
+            for line in self._out:
+                rec = parse_eslogger(line.strip())
+                if rec is None:
+                    if line.strip() and bad < 3:
+                        bad += 1
+                        log.warning("eslogger line not understood: %.300s", line.strip())
+                    continue
+                if not working:
+                    working = True
+                    log.info("exec capture: eslogger (Endpoint Security), first: pid %s %s",
+                             rec["pid"], rec["name"])  # fmt: skip
+                    if self.on_working:
+                        self.on_working()
+                try:
+                    self.on_record(rec)
+                except Exception:
+                    log.debug("eslogger handler failed", exc_info=True)
+        except OSError:  # pty closed: eslogger exited
+            pass
+        log.warning("eslogger stopped (exit %s); back to process polling", self._proc.poll())
+        if working and self.on_lost:
+            self.on_lost()
+
+    def stop(self) -> None:
+        if self._proc and self._proc.poll() is None:
+            self._proc.terminate()

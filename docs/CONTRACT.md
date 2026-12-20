@@ -811,7 +811,7 @@ event or first poll), and again only when it materially changes (new connection,
 port, threads ×2, CPU ≥ 80 % for ≥ 30 s, exe deleted). Fields (optional unless marked):
 | field | type | notes |
 |---|---|---|
-| `source` | `"exec"`\|`"poll"` | exec = kernel proc connector, poll = psutil scan |
+| `source` | `"exec"`\|`"poll"` | exec = an exec feed (Linux proc connector, Windows Security event 4688, macOS eslogger, or the 100/250 ms pid poller where no feed is available), poll = psutil scan. A 4688/eslogger exec of a process that already exited carries only `pid, ppid, start_ms` (= event time), `name, exe, cmdline, argc, user, parent_name, parent_exe, parent_chain` (one entry) |
 | `pid`*, `ppid`* | int | |
 | `start_ms` | int | process start time; (`pid`,`start_ms`) identifies a process |
 | `name`* | str | ≤ 64 chars |
@@ -837,6 +837,18 @@ port, threads ×2, CPU ≥ 80 % for ≥ 30 s, exe deleted). Fields (optional unl
 (`persistence` cron/systemd/rc/profile · `credentials` passwd/shadow/sudoers/authorized_keys ·
 `tmp_exec` new executable in /tmp,/var/tmp,/dev/shm · `system_bin` /usr/bin,/usr/sbin,/bin,/sbin),
 `sha256`, `size`, `mode` (octal str), `uid`, `executable` (bool), `by_pid`/`by_name` (best effort).
+Paths are OS-native (`C:\Users\...` on Windows, `/Users/...` on macOS; watch lists per OS in
+`agent/cybertron_agent/platforms/`).
+
+**Windows registry persistence (agent 0.7.0, no schema change).** Run/RunOnce (machine and every
+loaded user hive), Winlogon `Shell`/`Userinit`/`Taskman`/`AppSetup`, Image File Execution Options
+`Debugger` and service `ImagePath` values are sent as `kind="file"`, `category="persistence"`
+events whose `path` is the registry path of the value (`HKLM\...\Run\<value name>`, user hives as
+`HKU\<SID>\...`) and whose `sha256` is the SHA-256 of the value data (`size` 0, `mode` `"0o0"`,
+`uid` -1). Polled every 10 s, first scan silent. Services: only new ones are reported (updates
+rewrite existing `ImagePath`s); a newly loaded user hive (log-on) is a silent baseline; values that
+disappear with an unloaded hive (log-off) are not "deleted". The console tells registry paths by
+their `HKLM\`/`HKU\` prefix and never offers to quarantine them.
 
 Flow attribution: a FlowRecord may carry `process: {pid, name, exe}` (agent maps the local
 socket to its owner via psutil). Console stores it and shows it in alert reasons.
@@ -880,6 +892,31 @@ Alerts reuse `alerts` with `kind` prefixed `host_` and `tier` one of the three n
   adds pair+exe to the baseline, alert → `false_positive`). `AlertOut.detail` is exposed.
 - Flows: `process` is stored on the flow and ` (program: <name>)` is appended to flow alert reasons.
 - Retention: `host_events` follow the same global and per-plan history days as flows.
+- Windows/macOS rules (`console/app/detection/host_os.py`, run before the Linux-shaped rules;
+  Windows events are recognised by a drive-letter path, an `HKLM\`/`HKU\` path or a `.exe`
+  name): `ps_obfuscated` (T1059.001, also T1027), `lolbin_download` (T1105), `lolbin_decode`
+  (T1140), `proxy_exec` (T1218), `sched_task` (T1053.005), `run_key` (T1547.001), `winlogon`
+  (T1547.004), `ifeo` (T1546.012), `new_service` (T1543.003), `wmi_persist` (T1546.003),
+  `new_account` (T1136.001), `admin_grant` (T1098), `cred_dump` (T1003), `log_clear` (T1070.001),
+  `inhibit_recovery` (T1490), `masq_location` (T1036.005), `launch_agent` (T1543.001),
+  `launch_daemon` (T1543.004), `login_item` (T1547.015), `fake_prompt` (T1056.002), `keychain`
+  (T1555.001), `gatekeeper_off` (T1553.001), `hosts_file` (T1565.001); Windows/macOS hits of
+  `cred_hunt`, `kill_security`, `log_tamper`, `system_bin`, `download_exec`, `obfuscated_exec`
+  reuse those kinds. The discovery burst also counts Windows (`whoami`, `net user/group/
+  localgroup/view`, `ipconfig /all`, `systeminfo`, `nltest`, `quser`, `tasklist /v`, ...) and
+  macOS (`sw_vers`, `system_profiler`, `dscl list/read`, `scutil`, `networksetup -list...`)
+  commands. Noise rules: task files under `System32\Tasks\Microsoft\`, changes to existing
+  task files and System32 files (monthly updates; except accessibility binaries such as
+  sethc.exe), Windows Update/Defender helpers unpacked into Temp, and our own launchd plist
+  never alert.
+- `quarantine_file` paths (`console/app/analyst/actions.py` `check_path`, mirrored by the agent's
+  `platforms/*.ALLOWED_ROOTS`): the OS is told by the path's form. Linux: `/tmp /var/tmp /dev/shm
+  /home /root /opt /usr/local`, cron/systemd dirs. macOS: also `/Users`, `/private/tmp`,
+  `/private/var/folders`, `/Library/LaunchAgents`, `/Library/LaunchDaemons`; never the agent's
+  plist. Windows (case-insensitive, drive-absolute only: no UNC/device paths, no `:` stream, no
+  `..`, no trailing dot/space): `\Users\`, `\ProgramData\`, `\Windows\Temp\`,
+  `\Windows\System32\Tasks\`; never `Program Files`, the rest of `\Windows\`, or the agent's
+  own folders.
 
 # Phase 4 — Automated analyst (L1 triage + L2 investigation + one-click response)
 

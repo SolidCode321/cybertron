@@ -26,8 +26,15 @@ DEST_IP_KINDS = {
     "botnet", "exfiltration", "flagged_by_rule", "host_shell_outbound", "host_reverse_shell",
     "host_download_exec", "host_miner",
 }  # fmt: skip
-EXE_KINDS = {"host_tmp_exec", "host_download_exec", "host_miner", "host_reverse_shell"}
-FILE_KINDS = {"host_tmp_exec_file", "host_persistence", "host_new_suid"}
+EXE_KINDS = {
+    "host_tmp_exec", "host_download_exec", "host_miner", "host_reverse_shell", "host_masq_location",
+}  # fmt: skip
+# File paths from any OS; actions.check_path refuses what may not be moved (registry values,
+# system folders), so those alerts get a "check this yourself" step instead.
+FILE_KINDS = {
+    "host_tmp_exec_file", "host_persistence", "host_new_suid", "host_sched_task", "host_run_key",
+    "host_launch_agent", "host_launch_daemon",
+}  # fmt: skip
 CTRL = re.compile(r"[\x00-\x1f\x7f]")
 
 

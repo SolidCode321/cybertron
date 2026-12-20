@@ -206,6 +206,8 @@ class ProcMon:
         self.own = os.getpid()
         self.state: dict[tuple[int, int], dict] = {}
         self._lock = threading.Lock()
+        self._execs: dict[tuple[int, str], int] = {}  # (pid, name) -> start_ms, insertion order
+        self._own_kids: dict[int, None] = {}
 
     def _excluded(self, pid: int, ppids: dict[int, int]) -> bool:
         for _ in range(64):
@@ -279,6 +281,63 @@ class ProcMon:
             "deleted": cur["deleted"],
         }
 
+    def observe_record(self, rec: dict) -> dict | None:
+        """An exec seen by an OS event feed (Windows 4688, macOS eslogger): the record carries
+        pid, ppid, exe, cmdline, user and ts_ms even when the process is already gone. A live
+        process is described in full; a finished one from the record alone."""
+        pid, ppid = int(rec.get("pid") or 0), int(rec.get("ppid") or 0)
+        with self._lock:
+            if pid == self.own or ppid == self.own or ppid in self._own_kids:
+                self._own_kids[pid] = None  # our helpers' children (conhost, ...) too
+                while len(self._own_kids) > 512:
+                    self._own_kids.pop(next(iter(self._own_kids)))
+                return None
+        try:
+            p = psutil.Process(pid)
+            if abs(p.create_time() * 1000 - rec["ts_ms"]) < 2000:  # not a reused pid
+                return self.observe_exec(pid)
+        except (*_ERR, KeyError):
+            pass
+        cmd = rec.get("cmdline") or rec.get("exe") or ""
+        pexe = rec.get("parent_exe") or ""
+        pname = pexe.replace("\\", "/").rsplit("/", 1)[-1]
+        ev = {
+            "ts_ms": int(rec["ts_ms"]),
+            "kind": "process",
+            "source": "exec",
+            "pid": pid,
+            "ppid": ppid,
+            "start_ms": int(rec["ts_ms"]),
+            "name": (rec.get("name") or "?")[:64],
+            "exe": (rec.get("exe") or "")[:512],
+            "exe_deleted": False,
+            "cmdline": mask_cmdline(cmd),
+            "argc": len(cmd.split()),
+            "user": (rec.get("user") or "")[:64],
+            "uid": -1,
+            "parent_chain": [pname[:64]] if pname else [],
+            "connections": [],
+            "children": 0,
+        }
+        if pname:
+            ev["parent_name"], ev["parent_exe"] = pname[:64], pexe[:512]
+        with self._lock:
+            if self._seen_exec(pid, ev["name"], ev["start_ms"]):
+                return None
+        self.emit([ev])
+        return ev
+
+    def _seen_exec(self, pid: int, name: str, sms: int) -> bool:
+        """Two feeds can report one exec (pid poll fallback + event log): emit it once.
+        Keyed by name too, so a Linux exec chain in one process is still reported per step."""
+        old = self._execs.get((pid, name))
+        if old is not None and abs(old - sms) < 1500:
+            return True
+        self._execs[(pid, name)] = sms
+        while len(self._execs) > 4096:
+            self._execs.pop(next(iter(self._execs)))
+        return False
+
     def observe_exec(self, pid: int) -> dict | None:
         """Kernel exec notification: read /proc/<pid> immediately, always emit."""
         try:
@@ -290,6 +349,8 @@ class ProcMon:
         except _ERR:
             return None
         with self._lock:
+            if self._seen_exec(pid, ev["name"], ev["start_ms"]):
+                return None
             if len(self.state) < MAX_STATE:
                 self.state[key] = {
                     "conns": set(),

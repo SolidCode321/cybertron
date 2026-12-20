@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import threading
 from pathlib import Path
@@ -14,7 +15,8 @@ from cybertron_agent.shipper import Shipper
 log = logging.getLogger(__name__)
 
 HOST_PATH = "/api/v1/ingest/host"
-PROC_POLL_S, FILE_POLL_S = 5, 30
+PROC_POLL_S, FILE_POLL_S, REG_POLL_S = 5, 30, 10
+PID_POLL_S = {"darwin": 0.1, "win32": 0.25}  # fallback pid poller interval
 
 
 class HostPipeline:
@@ -36,7 +38,7 @@ class HostPipeline:
         )
         self.synthetic, self.seed = synthetic, seed
         self._stop = threading.Event()
-        self._execwatch = None
+        self._watches: list = []
         from cybertron_agent.procmon import ProcMon, SockTable
 
         self.socks = SockTable()
@@ -71,21 +73,49 @@ class HostPipeline:
 
             self._every(10, lambda: self.emit(host_events(self.seed)))
             return
-        from cybertron_agent.execwatch import ExecWatch, PidWatch
+        from cybertron_agent.execwatch import EsloggerWatch, ExecWatch
         from cybertron_agent.filewatch import FileWatch
 
         fw = FileWatch(self.emit)
-        watch = ExecWatch if sys.platform.startswith("linux") else PidWatch
-        self._execwatch = watch(self.procmon.observe_exec)
-        self._execwatch.start()
+        self._watches = []
+        if sys.platform.startswith("linux"):
+            self._watches.append(ExecWatch(self.procmon.observe_exec))
+            self._watches[0].start()
+        else:
+            # OS event feed first (sees every exec, even 10 ms ones); the pid poller runs until
+            # the feed proves itself, and for good if the feed is unavailable.
+            poll = self._poller()
+            self._watches.append(poll)
+            # Test knob: eslogger mutes the session that started it, which is pytest's in CI.
+            only_poll = os.environ.get("CYBERTRON_EXEC_FEED") == "poll"
+            if sys.platform == "win32":
+                from cybertron_agent.regwatch import RegWatch
+                from cybertron_agent.winevents import ProcessAuditWatch
+
+                feed = ProcessAuditWatch(self.procmon.observe_record, on_working=poll.stop)
+                self._every(REG_POLL_S, RegWatch(self.emit).scan)
+            else:
+                feed = EsloggerWatch(
+                    self.procmon.observe_record, on_working=poll.stop,
+                    on_lost=lambda: self._watches.append(self._poller()),
+                )  # fmt: skip
+            if not only_poll and feed.start():
+                self._watches.append(feed)
         self._every(PROC_POLL_S, self.procmon.poll)
         self._every(FILE_POLL_S, fw.scan)
         fw_first = threading.Thread(target=fw.scan, daemon=True)  # silent baseline
         fw_first.start()
 
+    def _poller(self):
+        from cybertron_agent.execwatch import PidWatch
+
+        poll = PidWatch(self.procmon.observe_exec, PID_POLL_S.get(sys.platform, 0.25))
+        poll.start()
+        return poll
+
     def stop(self) -> None:
         self._stop.set()
-        if self._execwatch:
-            self._execwatch.stop()
+        for w in self._watches:
+            w.stop()
         self.shipper.stop(final_flush=True, timeout=5)
         self.buffer.close()

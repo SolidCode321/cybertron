@@ -77,7 +77,48 @@ def leftovers() -> list[str]:
     return [p for p in paths if os.path.exists(p)] + extra
 
 
+def proc_audit() -> tuple[int, int | None]:
+    """Windows: (auditpol "Setting Value" of Process Creation, cmdline registry value)."""
+    import csv
+    import winreg
+
+    from tests.integration.test_live_agent import CMDLINE_KEY, PROC_GUID
+
+    f = os.path.join(tempfile.mkdtemp(), "a.csv")
+    subprocess.run(["auditpol", "/backup", f"/file:{f}"], check=True, capture_output=True)
+    with open(f, newline="", encoding="utf-8-sig") as fh:
+        val = next((int(r["Setting Value"]) for r in csv.DictReader(fh)
+                    if r.get("Subcategory GUID") == PROC_GUID), 0)  # fmt: skip
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, CMDLINE_KEY) as k:
+            cmd = winreg.QueryValueEx(k, "ProcessCreationIncludeCmdLine_Enabled")[0]
+    except OSError:
+        cmd = None
+    return val, cmd
+
+
+def mac_exec_feed(state) -> None:
+    """The launchd agent uses eslogger when it may (Full Disk Access): then a 5 ms `whoami`
+    must arrive; else the 100 ms poller is in charge and only the outcome is printed."""
+    time.sleep(10)
+    with open("/var/log/cybertron-agent.log", errors="replace") as f:
+        es = "exec capture: eslogger" in f.read()
+    pids = []
+    for _ in range(10):
+        pids.append(subprocess.Popen(["/usr/bin/whoami"], stdout=subprocess.DEVNULL).pid)
+        time.sleep(0.5)
+    deadline = time.time() + (60 if es else 15)
+    got: set[int] = set()
+    while time.time() < deadline and len(got) < len(pids):
+        got = {e.get("pid") for e in list(state.host) if e.get("source") == "exec"} & set(pids)
+        time.sleep(2)
+    print(f"macOS exec feed: {'eslogger' if es else 'pid poller'}, whoami captured "
+          f"{len(got)}/{len(pids)}")  # fmt: skip
+    assert not es or len(got) == len(pids), "eslogger is running but missed short processes"
+
+
 def main() -> int:
+    before = proc_audit() if os.name == "nt" else None
     dist = tempfile.mkdtemp(prefix="ct-dist-")
     build_dist(dist)
     srv, state = serve(0, dist)
@@ -96,11 +137,30 @@ def main() -> int:
         with urllib.request.urlopen(url + "/_test/state") as resp:
             hb = json.loads(resp.read())["heartbeats"][-1]
         print(f"OK: service running, {len(state.host)} host events, agent {hb['agent_version']}")
+        if os.name == "nt":
+            val, cmd = proc_audit()
+            assert val & 1 and cmd == 1, f"install.ps1 did not enable 4688 auditing: {val} {cmd}"
+            deadline = time.time() + 90
+            while time.time() < deadline and not any(
+                e.get("source") == "exec" and e.get("name", "").lower() == "whoami.exe"
+                for e in list(state.host)
+            ):
+                subprocess.run(["whoami"], capture_output=True, check=False)
+                time.sleep(2)
+            assert any(
+                e.get("name", "").lower() == "whoami.exe" for e in list(state.host)
+            ), "installed service did not report a 20 ms whoami (4688 feed)"
+            print("OK: process auditing on, whoami seen by the installed service")
+        if sys.platform == "darwin":
+            mac_exec_feed(state)
         r = sh(installer(url, flag("uninstall")))
         assert r.returncode == 0, "uninstall failed"
         time.sleep(3)
         left = leftovers()
         assert not left, f"left behind after uninstall: {left}"
+        if os.name == "nt":
+            assert proc_audit() == before, f"auditing not restored: {proc_audit()} != {before}"
+            print(f"OK: process auditing restored to {before}")
         print("OK: uninstall removed everything")
         return 0
     finally:

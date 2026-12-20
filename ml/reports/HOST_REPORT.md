@@ -175,3 +175,20 @@ curl|sh, dscl) and checks every exec/file/registry event arrives.
 Full Disk Access misses sub-100 ms commands; registry values are shown by name, not by their data
 (no schema change), and Run values are reported for new/changed values only; tasks created under
 `\Microsoft\` and changes to existing System32 files are ignored to keep Patch Tuesday quiet.
+
+## Windows agent, live test (2026-12-20)
+
+Real Windows Server 2022 (EC2) running agent 0.7.0, enrolled on the live console (Security-log
+event 4688 capture, registry watch). `benchmark/host_scenarios.ps1`, scored with
+`benchmark/score_host.py`:
+
+- Attacks: **18/18** detected with the expected kind (horizon 120 s); **17/18** with an 18 s horizon
+  (shorter than the 20 s gap between scenarios, so no overlap). Benign: **0/3** false alarms at 18 s
+  (the 2/3 at 120 s were the next scenario's alerts inside the window).
+- Microsoft Defender itself blocked `certutil -urlcache` and the `cmd /c rem` lsass-dump step; the
+  runner now records a blocked step and continues instead of stopping.
+- One-click actions live on Windows: block_ip / unblock_ip (Windows Firewall rules), kill_process,
+  quarantine_file / restore_file all `done`; quarantine of `C:\Windows\System32\...` and the agent's own
+  `C:\ProgramData\CyberTron\` refused by the console.
+- Caveat: the scenarios were written together with the rules (not a blind test); real-world recall
+  will be lower. No cleanup leftovers (users, tasks, services, Run values, WMI, firewall rules).

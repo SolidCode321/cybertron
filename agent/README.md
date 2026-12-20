@@ -235,7 +235,9 @@ service, remove the firewall entries, the code, the config/buffer/quarantine and
 * *Exec events on macOS*: `eslogger` needs Full Disk Access for the agent, which only the user (or
   an MDM profile) can grant (System Settings > Privacy & Security > Full Disk Access, add
   `/opt/cybertron/venv/bin/python3`'s real binary). Without it the agent polls the pid list every
-  100 ms: processes living less than ~0.1 s (`id`, `sw_vers`) can be missed. OpenBSM
+  100 ms: processes living less than ~0.1 s (`id`, `sw_vers`) can be missed. eslogger mutes the
+  session that started it (for the launchd daemon: only the agent itself); `CYBERTRON_EXEC_FEED=poll`
+  forces the poller (used by the integration test, which starts the agent from pytest). OpenBSM
   `/dev/auditpipe` was not used: Apple deprecated the audit subsystem and it is off by default.
 * `mnt_ns_host` and `exe_deleted` are Linux-only (omitted / false). Windows `num_fds` = handles,
   `uid` = -1, file `mode` reflects only the read-only bit. Registry values are reported as file

@@ -142,7 +142,10 @@ command line; the installer turns that auditing on and the uninstaller restores 
 setting). On the same Server 2022 box 11 of 11 short commands (10 × `whoami`, `net user`) were
 captured with command line, user and parent; a registry read of all watched values takes ~46 ms.
 Registry persistence (Run/RunOnce for every user, Winlogon, IFEO, new services) is polled every
-10 s. macOS uses `eslogger` when the agent has Full Disk Access, else a 100 ms poller (known gap).
+10 s. macOS uses `eslogger` when the agent may (Full Disk Access), else a 100 ms poller. CI
+(GitHub runners): Windows 11/11 short commands via 4688 and the installed service sees `whoami`;
+the installed macOS launchd agent ran eslogger and caught 10/10 `whoami`; the 100 ms poller alone
+caught 2/11.
 
 **Rules.** 23 new alert kinds with ATT&CK ids (table in docs/CONTRACT.md, Phase 3 notes):
 encoded/hidden PowerShell, certutil/bitsadmin/mshta/rundll32/regsvr32/msiexec abuse, scheduled
@@ -164,7 +167,9 @@ patching, Microsoft task folders) stay quiet in unit tests.
 Linux harness. Anything that would weaken a real defence is only *named*, never run (`cmd /c rem
 <command>` on Windows, a renamed copy of bash on macOS); everything created is deleted again.
 CI (windows-latest, macos-latest) runs the agent against the fake console, runs the scenario
-process steps and checks the events arrive.
+process steps (Windows: discovery, encoded PowerShell, certutil download, Run key, renamed
+svchost, admin user, SAM/Defender `rem` steps; macOS: LaunchAgent, SIP/TCC/Gatekeeper probes,
+curl|sh, dscl) and checks every exec/file/registry event arrives.
 
 **Known gaps.** No live scoring run of the full scenario sets against a console yet; macOS without
 Full Disk Access misses sub-100 ms commands; registry values are shown by name, not by their data

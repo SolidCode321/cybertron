@@ -18,7 +18,7 @@ from cybertron_agent.shipper import USER_AGENT, make_session
 log = logging.getLogger(__name__)
 
 HEARTBEAT_PATH = "/api/v1/agents/heartbeat"
-HEARTBEAT_INTERVAL_S = 600.0
+HEARTBEAT_INTERVAL_S = 60.0  # the console calls a device offline after 3 missed beats (ONLINE_WINDOW)
 HEARTBEAT_TIMEOUT_S = 10
 
 # What this agent can see, set by the capture code ("flows": packets | conntable |

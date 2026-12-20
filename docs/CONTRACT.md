@@ -43,7 +43,7 @@ Optional console: `MODEL_DIR` (default `/srv/models`, Tier 2/3 artifacts), `LOG_
 | `POST /auth/logout-all` | user | → 204; invalidates every token of the user, clears the cookie |
 | `POST /agents/enrollment-tokens` | user | `{}` → 201 `{token,expires_at,install_command,install_commands}` where install_command = `curl -fsSL {PUBLIC_URL}/install.sh \| sudo bash -s -- --console {PUBLIC_URL} --token {token}` and install_commands = `{linux, macos, windows}` (macOS = install_command; windows = `[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; & ([scriptblock]::Create((irm {PUBLIC_URL}/install.ps1))) -Console {PUBLIC_URL} -Token {token}`) |
 | `POST /agents/enroll` | none (token in body) | `{token,name,hostname?,os?,agent_version?}` → 201 `{agent_id,api_key,ingest_url}`; 401 invalid/used/expired token |
-| `GET /agents` | user | → `[{id,name,hostname,os,agent_version,key_prefix,created_at,last_seen_at,revoked_at,online}]` (`online` = last_seen within 120 s) |
+| `GET /agents` | user | → `[{id,name,hostname,os,agent_version,key_prefix,created_at,last_seen_at,revoked_at,online}]` (`online` = last_seen within 180 s; agents heartbeat every 60 s) |
 | `DELETE /agents/{id}` | user | → 204, sets revoked_at (key stops working). 404 if not owner |
 | `POST /ingest` | agent | one FlowRecord → 202 `{"accepted":1}` |
 | `POST /ingest/batch` | agent | `{"flows":[FlowRecord, ...]}` (1..2000) → 202 `{"accepted":n}`; 401 bad/revoked key; 422 invalid; 503 + `Retry-After: 30` if Redis is down **or full** (`maxmemory` reached, CT3-03) — the agent keeps the batch and retries |

@@ -69,6 +69,7 @@ def agent_out(
         revoked_at=agent.revoked_at,
         online=online,
         ips=list(agent.ips or []),
+        capture=dict(agent.capture or {}),
         baseline=baseline or BaselineOut(**baseline_view(None, get_settings().baseline_min_flows)),
     )
 
@@ -187,6 +188,8 @@ def heartbeat(
         agent.os = body.os
     if body.agent_version is not None:
         agent.agent_version = body.agent_version
+    if body.capture is not None:
+        agent.capture = body.capture.model_dump(exclude_none=True)
     agent.last_seen_at = datetime.now(UTC)
     db.commit()
     return HeartbeatOut(ok=True)

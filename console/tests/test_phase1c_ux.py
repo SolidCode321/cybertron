@@ -254,6 +254,21 @@ def test_heartbeat_updates_agent(client, user_headers, agent_creds):
     assert agent["ips"] == [] and agent["hostname"] == "kitchen-pi"
 
 
+def test_heartbeat_capture_status(client, user_headers, agent_creds):
+    hdr = _bearer(agent_creds["api_key"])
+    assert client.get("/api/v1/agents", headers=user_headers).json()[0]["capture"] == {}
+    cap = {"flows": "conntable", "exec": "polling", "fix_path": "/opt/x/python3\u202e", "junk": 1}
+    assert client.post(HB, json={"ips": [], "capture": cap}, headers=hdr).status_code == 200
+    (agent,) = client.get("/api/v1/agents", headers=user_headers).json()
+    want = {"flows": "conntable", "exec": "polling", "fix_path": "/opt/x/python3"}
+    assert agent["capture"] == want
+    assert client.post(HB, json={"ips": []}, headers=hdr).status_code == 200  # omitted: kept
+    (agent,) = client.get("/api/v1/agents", headers=user_headers).json()
+    assert agent["capture"]["flows"] == "conntable"
+    big = {"ips": [], "capture": {"fix_path": "x" * 513}}
+    assert client.post(HB, json=big, headers=hdr).status_code == 422
+
+
 def test_agents_ips_empty_when_unknown(client, user_headers, agent_creds):
     assert client.get("/api/v1/agents", headers=user_headers).json()[0]["ips"] == []
 

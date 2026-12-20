@@ -37,6 +37,8 @@ $Uv = Join-Path $Prefix "bin\uv.exe"
 $Task = "CyberTronAgent"
 $AuditPrev = Join-Path $State "audit-prev.json"
 $ProcGuid = "{0CCE922B-69AE-11D9-BED3-505054503030}"  # audit subcategory "Process Creation"
+$WfpGuid = "{0CCE9226-69AE-11D9-BED3-505054503030}"   # "Filtering Platform Connection" (5156/5157)
+$MinSecLog = 268435456  # 256 MB Security log, so connection events never push out older ones
 $CmdKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit"
 $CmdVal = "ProcessCreationIncludeCmdLine_Enabled"
 
@@ -56,11 +58,11 @@ function Stop-Agent {
 # start, even ones that live a few milliseconds. The previous settings are saved once and put
 # back by -Uninstall. auditpol /backup has a numeric "Setting Value" column (0 none, 1 success,
 # 2 failure, 3 both), so this works on every Windows language.
-function Get-ProcAudit {
+function Get-ProcAudit([string]$Guid = $ProcGuid) {
   $f = Join-Path ([IO.Path]::GetTempPath()) ("ct-audit-" + [Guid]::NewGuid() + ".csv")
   try {
     auditpol /backup /file:"$f" | Out-Null
-    $row = Import-Csv $f | Where-Object { $_."Subcategory GUID" -eq $ProcGuid } | Select-Object -First 1
+    $row = Import-Csv $f | Where-Object { $_."Subcategory GUID" -eq $Guid } | Select-Object -First 1
     if ($row) { return [int]$row."Setting Value" } else { return 0 }
   } finally { Remove-Item $f -ErrorAction SilentlyContinue }
 }
@@ -80,6 +82,27 @@ function Enable-ProcAudit {
   New-Item -Path $CmdKey -Force | Out-Null
   New-ItemProperty -Path $CmdKey -Name $CmdVal -PropertyType DWord -Value 1 -Force | Out-Null
   Say "process-creation auditing on (event 4688 with command line)"
+  Enable-ConnAudit
+}
+
+# Firewall connection log (5156 permitted / 5157 blocked): without Npcap this is how the agent
+# sees sub-second connections, UDP and blocked port scans. Saved into the same file once
+# (also on upgrade from an agent that did not set it), restored by -Uninstall.
+function Enable-ConnAudit {
+  $prev = Get-Content -Raw $AuditPrev | ConvertFrom-Json
+  if ($null -eq $prev.wfp) {
+    $size = [int64]((wevtutil gl Security | Select-String "maxSize:").ToString().Split(":")[1].Trim())
+    $prev | Add-Member -NotePropertyName wfp -NotePropertyValue (Get-ProcAudit $WfpGuid) -Force
+    $prev | Add-Member -NotePropertyName seclog -NotePropertyValue $size -Force
+    $prev | ConvertTo-Json | Set-Content -Encoding ASCII $AuditPrev
+  }
+  auditpol /set /subcategory:"$WfpGuid" /success:enable /failure:enable | Out-Null
+  if ($LASTEXITCODE -ne 0) {
+    Write-Host "[cybertron] WARNING: could not enable the firewall connection log; short connections may be missed" -ForegroundColor Yellow
+    return
+  }
+  if ([int64]$prev.seclog -lt $MinSecLog) { wevtutil sl Security /ms:$MinSecLog | Out-Null }
+  Say "firewall connection log on (events 5156/5157)"
 }
 
 function Restore-ProcAudit {
@@ -90,7 +113,13 @@ function Restore-ProcAudit {
   auditpol /set /subcategory:"$ProcGuid" "/success:$ok" "/failure:$bad" | Out-Null
   if ($null -eq $prev.cmdline) { Remove-ItemProperty -Path $CmdKey -Name $CmdVal -ErrorAction SilentlyContinue }
   else { New-ItemProperty -Path $CmdKey -Name $CmdVal -PropertyType DWord -Value $prev.cmdline -Force | Out-Null }
-  Say "process-creation auditing restored to its previous setting"
+  if ($null -ne $prev.wfp) {
+    $ok = if ($prev.wfp -band 1) { "enable" } else { "disable" }
+    $bad = if ($prev.wfp -band 2) { "enable" } else { "disable" }
+    auditpol /set /subcategory:"$WfpGuid" "/success:$ok" "/failure:$bad" | Out-Null
+  }
+  if ($prev.seclog) { wevtutil sl Security /ms:$($prev.seclog) | Out-Null }
+  Say "audit settings restored to their previous values"
 }
 
 function Get-File([string]$url, [string]$out) {

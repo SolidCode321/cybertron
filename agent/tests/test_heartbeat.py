@@ -89,3 +89,20 @@ def test_stop_is_prompt_with_long_interval(fake_session):
     hb.stop()
     assert time.monotonic() - t0 < 1 and not hb._thread.is_alive()
     assert len(fake_session.calls) == 1
+
+
+def test_capture_status_sent_and_change_triggers_early_heartbeat(monkeypatch):
+    from cybertron_agent import heartbeat as hb
+
+    sent = []
+    monkeypatch.setattr(hb, "send_heartbeat", lambda *a, **k: sent.append(dict(hb.CAPTURE)))
+    monkeypatch.setattr(hb, "CAPTURE", {})
+    t = [0.0]
+    h = hb.Heartbeat("https://c", "k", clock=lambda: t[0], interval_s=600)
+    assert "capture" not in hb.heartbeat_payload(lambda: [])
+    assert h.tick() and not h.tick()
+    hb.CAPTURE["flows"] = "conntable"
+    t[0] = 10
+    assert h.tick() and sent[-1] == {"flows": "conntable"}  # changed: sent before 600 s
+    assert not h.tick()
+    assert hb.heartbeat_payload(lambda: [])["capture"] == {"flows": "conntable"}

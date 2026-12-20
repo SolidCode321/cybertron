@@ -1,4 +1,5 @@
-"""Windows: every process creation from the Security log (event 4688), via wevtapi.dll (ctypes).
+"""Windows Security log via wevtapi.dll (ctypes): every process creation (event 4688) and every
+connection the Windows firewall permits or blocks (5156/5157).
 
 Needs the "Process Creation" audit subcategory (install.ps1 turns it on, with the command line
 in the event) and read access to the Security log (SYSTEM / Administrators). The log is polled
@@ -131,14 +132,18 @@ class _Wevt:
         return buf.value
 
 
-class ProcessAuditWatch:
-    """Polls 4688 records newer than the bookmark and hands each one to ``on_record``.
+class SecurityLogWatch:
+    """Polls Security-log records of ``EVENT_IDS`` newer than the bookmark and hands each
+    parsed one to ``on_record``.
 
-    ``on_working`` is called once, when the first 4688 record arrives: proof that auditing is
-    on, so the caller can stop the pid-poll fallback.
+    ``on_working`` is called once, when the first record arrives: proof that the audit policy
+    is on, so the caller can switch its fallback off.
     """
 
-    XPATH = "*[System[(EventID=4688)]]"
+    EVENT_IDS: tuple[int, ...] = ()
+    NAME = "security-log"
+    LIMIT = 500  # records per query; poll() repeats up to MAX_QUERIES while the log has more
+    MAX_QUERIES = 8
 
     def __init__(self, on_record, on_working=None, interval: float = 0.5, api=None) -> None:
         self.on_record, self.on_working = on_record, on_working
@@ -149,9 +154,16 @@ class ProcessAuditWatch:
         self._quiet_since = time.monotonic()
         self._stop = threading.Event()
 
+    @staticmethod
+    def parse(xml: str) -> dict | None:
+        raise NotImplementedError
+
+    def _ids(self) -> str:
+        return " or ".join(f"EventID={i}" for i in self.EVENT_IDS)
+
     def _latest(self) -> int:
-        got = self.api.query(self.XPATH, reverse=True, limit=1)
-        rec = parse_4688(got[0]) if got else None
+        got = self.api.query(f"*[System[({self._ids()})]]", reverse=True, limit=1)
+        rec = self.parse(got[0]) if got else None
         return rec["record"] if rec else 0
 
     def start(self) -> bool:
@@ -159,30 +171,34 @@ class ProcessAuditWatch:
             self.api = self.api or _Wevt()
             self.last = self._latest()
         except (OSError, AttributeError) as exc:
-            log.warning("Security log unavailable (%s); process polling only", exc)
+            log.warning("Security log unavailable for %s (%s)", self.NAME, exc)
             return False
-        threading.Thread(target=self._run, name="cybertron-4688", daemon=True).start()
+        threading.Thread(target=self._run, name=f"cybertron-{self.NAME}", daemon=True).start()
         return True
 
     def poll(self) -> int:
-        xp = f"*[System[(EventID=4688) and (EventRecordID>{int(self.last)})]]"
         n = 0
-        for xml in self.api.query(xp):
-            rec = parse_4688(xml)
-            if rec is None:
-                continue
-            self.last = max(self.last, rec["record"])
-            n += 1
-            try:
-                self.on_record(rec)
-            except Exception:
-                log.debug("4688 handler failed", exc_info=True)
+        for _ in range(self.MAX_QUERIES):
+            xp = f"*[System[({self._ids()}) and (EventRecordID>{int(self.last)})]]"
+            got = self.api.query(xp, limit=self.LIMIT)
+            for xml in got:
+                rec = self.parse(xml)
+                if rec is None:
+                    continue
+                self.last = max(self.last, rec["record"])
+                n += 1
+                try:
+                    self.on_record(rec)
+                except Exception:
+                    log.debug("%s handler failed", self.NAME, exc_info=True)
+            if len(got) < self.LIMIT:
+                break
         now = time.monotonic()
         if n:
             self._quiet_since = now
             if not self.working:
                 self.working = True
-                log.info("exec capture: Security log event 4688")
+                log.info("%s: Security log events %s arriving", self.NAME, self.EVENT_IDS)
                 if self.on_working:
                     self.on_working()
         elif now - self._quiet_since > 30:
@@ -196,7 +212,84 @@ class ProcessAuditWatch:
             try:
                 self.poll()
             except Exception:
-                log.debug("4688 poll failed", exc_info=True)
+                log.debug("%s poll failed", self.NAME, exc_info=True)
 
     def stop(self) -> None:
         self._stop.set()
+
+
+class ProcessAuditWatch(SecurityLogWatch):
+    """Every process creation (4688)."""
+
+    EVENT_IDS = (4688,)
+    NAME = "exec-4688"
+    parse = staticmethod(parse_4688)
+
+
+# Windows Filtering Platform: 5156 = connection permitted, 5157 = connection blocked (audit
+# subcategory "Filtering Platform Connection", success + failure; install.ps1 turns it on).
+# One event per new connection (TCP) or new remote endpoint (UDP), however short-lived: the
+# connection table alone misses those, and it never sees an inbound probe the firewall drops.
+DIR_IN = ("%%14592", "Inbound")
+_PROTOS = {6, 17}
+
+
+def parse_wfp(xml: str) -> dict | None:
+    """Render XML of a 5156/5157 event -> {record, blocked, inbound, proto, src, sport, dst,
+    dport, pid, app, ts_ms}; None for anything else (other ids, ICMP, missing ports)."""
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return None
+    sysn = root.find(f"{NS}System")
+    eid = (sysn.findtext(f"{NS}EventID") or "").strip() if sysn is not None else ""
+    if eid not in ("5156", "5157"):
+        return None
+    d = {x.get("Name"): (x.text or "").strip() for x in root.iter(f"{NS}Data")}
+    try:
+        proto = int(d.get("Protocol") or -1)
+        sport, dport = int(d["SourcePort"]), int(d["DestPort"])
+        src, dst = d["SourceAddress"], d["DestAddress"]
+    except (KeyError, ValueError):
+        return None
+    if proto not in _PROTOS or not src or not dst:
+        return None
+    tc = sysn.find(f"{NS}TimeCreated")
+    try:
+        ts = _ts_ms(tc.get("SystemTime", "")) if tc is not None else int(time.time() * 1000)
+    except ValueError:
+        ts = int(time.time() * 1000)
+    return {
+        "record": int(sysn.findtext(f"{NS}EventRecordID") or 0),
+        "blocked": eid == "5157",
+        "inbound": d.get("Direction", "") in DIR_IN,
+        "proto": proto,
+        "src": src,
+        "sport": sport,
+        "dst": dst,
+        "dport": dport,
+        "pid": _pid(d.get("ProcessID")),
+        "app": d.get("Application", ""),
+        "ts_ms": ts,
+    }
+
+
+class ConnAuditWatch(SecurityLogWatch):
+    """Connection events (5156/5157), queued for the connection-table flow collector."""
+
+    EVENT_IDS = (5156, 5157)
+    NAME = "conn-wfp"
+    LIMIT = 2000
+    parse = staticmethod(parse_wfp)
+
+    def __init__(self, on_working=None, interval: float = 0.5, api=None, maxlen: int = 50000):
+        from collections import deque
+
+        self.queue: deque = deque(maxlen=maxlen)  # a flood drops the oldest, never blocks
+        super().__init__(self.queue.append, on_working, interval, api)
+
+    def drain(self) -> list[dict]:
+        out = []
+        while self.queue:
+            out.append(self.queue.popleft())
+        return out

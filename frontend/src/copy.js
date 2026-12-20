@@ -206,6 +206,13 @@ export const copy = {
       'CyberTron will stop watching this device straight away and it will disappear from your list. To protect it again later, you’ll need to add it as a new device.',
     removeConfirm: 'Stop protecting',
     removedDevices: (n) => `Removed devices (${n})`,
+    visibility: {
+      title: 'This device could be watched more closely',
+      npcap: 'Install Npcap (free, from npcap.org) on this computer, then restart it. CyberTron will then see every connection in full detail, not just a summary.',
+      fullDisk: 'On this Mac, open System Settings → Privacy & Security → Full Disk Access, click +, and add the program below. CyberTron will then see every program that starts, even very short ones.',
+      copyPath: 'Copy the program path',
+      polling: 'CyberTron is checking for new programs several times a second, but it can miss very short ones.',
+    },
     baseline: {
       learning: (pct) => `Learning what’s normal for this device · ${pct}%`,
       active: 'Knows this device’s normal behaviour',

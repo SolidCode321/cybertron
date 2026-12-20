@@ -124,6 +124,8 @@ def _machine_str(max_length: int):  # noqa: ANN202
 HostnameStr = _machine_str(255)
 OsStr = _machine_str(128)
 VersionStr = _machine_str(64)
+CaptureStr = _machine_str(32)
+PathStr = _machine_str(512)
 
 Verdict = Literal["benign", "suspicious", "malicious", "unknown"]
 AlertStatus = Literal["open", "acknowledged", "resolved", "false_positive"]
@@ -428,9 +430,21 @@ class AgentOut(BaseModel):
     online: bool
     ips: list[str] = Field(default_factory=list)
     baseline: BaselineOut = Field(default_factory=BaselineOut)
+    capture: dict[str, str] = Field(default_factory=dict)
 
 
 MAX_HEARTBEAT_IPS = 32
+
+
+class CaptureIn(BaseModel):
+    """What the agent can see (agent heartbeat.CAPTURE). Values are only matched against known
+    words by the dashboard, never interpreted; unknown keys are dropped."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    flows: CaptureStr | None = None
+    exec: CaptureStr | None = None
+    fix_path: PathStr | None = None
 
 
 class HeartbeatRequest(BaseModel):
@@ -442,6 +456,7 @@ class HeartbeatRequest(BaseModel):
     os: OsStr | None = None
     agent_version: VersionStr | None = None
     ips: list[StrictStr] = Field(max_length=MAX_HEARTBEAT_IPS)
+    capture: CaptureIn | None = None
 
     @field_validator("ips")
     @classmethod

@@ -204,8 +204,14 @@ human wording lives in the dashboard (so copy can change without backend changes
 ## Agent IPs (heartbeat)
 - `agents.ips` JSON list of strings (nullable). `GET /agents` rows add `ips: [..]` (empty list if unknown).
 - `POST /api/v1/agents/heartbeat` (agent bearer key) body
-  `{hostname?, os?, agent_version?, ips: [str] (≤ 32, each a valid IP)}` → 200 `{"ok": true}`;
+  `{hostname?, os?, agent_version?, ips: [str] (≤ 32, each a valid IP), capture?}` → 200 `{"ok": true}`;
   updates `ips`, `hostname`, `os`, `agent_version`, `last_seen_at`. 401 bad/revoked key, 422 invalid.
+- `capture` (agent 0.8.0, optional, kept when omitted): `{flows?, exec?, fix_path?}` sanitised
+  strings (≤ 32, path ≤ 512); unknown keys dropped. Stored in `agents.capture` (migration 0014)
+  and returned on `GET /agents` rows as `capture: {}`. `flows`: `packets` (nfstream) |
+  `conntable` | `conntable+firewall_log`; `exec`: `kernel` | `audit_log` | `eslogger` | `polling`.
+  The agent re-sends within 30 s when it changes. Flow records may carry `"capture": "wfp"`
+  (Windows firewall log, zero-length, `blocked: true` for 5157); the console ignores both fields.
 - The agent sends it at start and every 10 minutes (non-fatal on failure; older consoles → 404 is ignored).
   IPs = all non-loopback, non-link-local IPv4/IPv6 addresses of the host's interfaces.
 

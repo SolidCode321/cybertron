@@ -303,3 +303,59 @@ def test_windows_quarantine_roots_match_console(monkeypatch):
                 rf"{windows.STATE_DIR}\agent.json", rf"{root}\explorer.exe"):  # fmt: skip
         with pytest.raises(respond.Refused):
             respond._checked_path(bad)
+
+
+def _wfp_ev(blocked=False, inbound=False, src="10.0.0.5", sport=50000, dst="203.0.113.9",
+            dport=443, proto=6, ts=0, pid=0):  # fmt: skip
+    return dict(record=1, blocked=blocked, inbound=inbound, proto=proto, src=src, sport=sport,
+                dst=dst, dport=dport, pid=pid, app="svchost.exe", ts_ms=ts)  # fmt: skip
+
+
+def test_conntable_adds_firewall_log_flows():
+    table = (6, "10.0.0.5", 50001, "198.51.100.1", 443, "ESTABLISHED", None)
+
+    class Feed:
+        batches = [
+            [
+                _wfp_ev(sport=50001, dst="198.51.100.1"),  # also in the table: not repeated
+                _wfp_ev(proto=17, sport=53000, dport=53),  # UDP the table never shows
+                _wfp_ev(blocked=True, inbound=True, sport=445, dst="192.0.2.66", dport=40000),
+                _wfp_ev(blocked=True, inbound=True, sport=445, dst="192.0.2.66", dport=40000),
+                _wfp_ev(src="127.0.0.1", dst="127.0.0.1"),  # loopback: skipped
+            ]
+        ]
+
+        def drain(self):
+            return self.batches.pop(0) if self.batches else []
+
+    snaps = iter([([table], set()), ([table], set()), ([], set())])
+
+    def snap():
+        try:
+            return next(snaps)
+        except StopIteration:
+            raise KeyboardInterrupt from None
+
+    out = []
+    gen = connflows.conntable_flows(
+        sample_s=0, snap=snap, stats=False, wfp=Feed(), local=lambda: {"10.0.0.5"}
+    )
+    try:
+        for rec in gen:
+            out.append(rec)
+    except KeyboardInterrupt:
+        pass
+    wfp_recs = [r for r in out if r["capture"] == "wfp"]
+    assert len(wfp_recs) == 2 and all(validate_record(r) for r in out)
+    udp = next(r for r in wfp_recs if r["protocol"] == 17)
+    assert udp["src_ip"] == "10.0.0.5" and udp["dst_port"] == 53 and udp["bidirectional_bytes"] == 0
+    probe = next(r for r in wfp_recs if r.get("blocked"))
+    assert (probe["src_ip"], probe["dst_ip"], probe["dst_port"]) == ("192.0.2.66", "10.0.0.5", 445)
+    assert probe["src2dst_packets"] == 1 and probe["dst2src_packets"] == 0
+    assert sum(r["capture"] == "conntable" for r in out) == 1
+
+
+def test_wfp_key_uses_local_addresses():
+    ev = _wfp_ev(src="203.0.113.9", sport=443, dst="10.0.0.5", dport=50000)
+    assert connflows.wfp_key(ev, {"10.0.0.5"}) == (6, "10.0.0.5", 50000, "203.0.113.9", 443)
+    assert connflows.wfp_key(_wfp_ev(), set())[1] == "10.0.0.5"  # default: Source is local

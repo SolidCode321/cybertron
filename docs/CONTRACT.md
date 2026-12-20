@@ -894,7 +894,11 @@ Alerts reuse `alerts` with `kind` prefixed `host_` and `tier` one of the three n
   baseline row, then a never-seen pair or exe is a low `host_new_program` alert (one per agent+exe
   per 24 h; repeats count as occurrences). Other host alerts aggregate per `rule:subject` for 1 h.
 - API: `GET /api/v1/agents/{id}/processes?limit&offset` (latest observation per process, last 24 h,
-  tenant-scoped); `POST /api/v1/alerts/{id}/mark-normal` (owner/admin only, `host_baseline` alerts,
+  tenant-scoped); `GET /api/v1/agents/{id}/websites?hours=24&limit` → `[{host, hits, last_ms, bytes,
+  flagged, resolved}]` busiest first (websites the device contacted; `host` is the TLS SNI, else a
+  reverse-DNS name of the destination IP resolved on the console (`resolved:true`, best-effort,
+  cached, bounded), else the bare IP; `flagged` = any flow to it was malicious/suspicious; `host`
+  is attacker-influenced, shown as untrusted text); `POST /api/v1/alerts/{id}/mark-normal` (owner/admin only, `host_baseline` alerts,
   adds pair+exe to the baseline, alert → `false_positive`). `AlertOut.detail` is exposed.
 - Flows: `process` is stored on the flow and ` (program: <name>)` is appended to flow alert reasons.
 - Retention: `host_events` follow the same global and per-plan history days as flows.

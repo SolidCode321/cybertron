@@ -5,7 +5,7 @@ import Icon from '../icons.jsx';
 import CopyButton from './CopyButton.jsx';
 import { copy } from '../copy.js';
 import { deviceIcon } from '../people.js';
-import { formatTime, relativeTime } from '../format.js';
+import { formatTime, relativeTime, humanBytes } from '../format.js';
 
 const D = copy.devices;
 
@@ -80,6 +80,47 @@ function BaselineDetail({ agent }) {
           D.baseline.learningDetail(n(Math.min(b.eligible_flows, b.min_flows)), n(b.min_flows))
         )}
       </dd>
+    </div>
+  );
+}
+
+/** Websites a device has contacted (flow SNI + reverse DNS, docs/CONTRACT.md). */
+function Websites({ agent }) {
+  const W = copy.host.websites;
+  const { data, error, loading } = usePoll(() => api.websites(agent.id, 25), 60000);
+  const rows = data || [];
+  return (
+    <div className="programs">
+      <h3 className="small">{W.title}</h3>
+      <p className="small muted">{W.lead}</p>
+      {error && <p className="small muted">{W.loadError}</p>}
+      {!error && !loading && rows.length === 0 && <p className="small muted">{W.empty}</p>}
+      {rows.length > 0 && (
+        <table className="table small">
+          <thead>
+            <tr>
+              <th scope="col">{W.cols.site}</th>
+              <th scope="col">{W.cols.visits}</th>
+              <th scope="col">{W.cols.data}</th>
+              <th scope="col">{W.cols.last}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((w) => (
+              <tr key={w.host}>
+                <td>
+                  <span className="mono untrusted">{w.host}</span>
+                  {w.flagged && <span className="chip chip-warn small">{W.flagged}</span>}
+                  {w.resolved && <span className="muted small" title={W.resolvedHint}> {W.resolvedTag}</span>}
+                </td>
+                <td>{w.hits}</td>
+                <td>{humanBytes(w.bytes)}</td>
+                <td>{relativeTime(new Date(w.last_ms).toISOString())}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   );
 }
@@ -259,6 +300,7 @@ export function DeviceCard({ agent, onRemove, onRename }) {
             )}
           </dl>
           {!revoked && agent.online && <Programs agent={agent} />}
+          {!revoked && agent.online && <Websites agent={agent} />}
           {!revoked && onRemove && (
             <button type="button" className="btn btn-danger-quiet btn-sm" onClick={() => onRemove(agent)}>
               <Icon name="x" size={16} />

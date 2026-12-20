@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from cybertron_agent.dnsnames import fill_name
+
 REQUIRED_FIELDS = (
     "flow_start_ms",
     "flow_end_ms",
@@ -89,6 +91,7 @@ def flow_to_record(flow: Any) -> dict | None:
 
     if any(k not in rec for k in REQUIRED_FIELDS):
         return None
+    fill_name(rec, getattr(getattr(flow, "udps", None), "dns_name", None))
 
     features: dict[str, float | int] = {}
     for name in FEATURE_NAMES:

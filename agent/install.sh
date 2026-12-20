@@ -11,6 +11,8 @@
 # Bash 3.2 compatible (macOS /bin/bash): no mapfile.
 # Docker mode (--docker): builds the agent image locally and runs it with --network host.
 # Re-running without --token upgrades the agent in place and keeps the existing enrollment.
+# Native/macOS installs also get a root updater (update.sh, run hourly by a systemd timer or a
+# second LaunchDaemon) that re-runs this installer when the console serves a new agent version.
 set -euo pipefail
 
 PREFIX=/opt/cybertron
@@ -25,6 +27,11 @@ SVC_USER=cybertron
 PLIST=/Library/LaunchDaemons/com.cybertron.agent.plist
 LABEL=com.cybertron.agent
 MAC_LOG=/var/log/cybertron-agent.log
+UPDATER="$PREFIX/update.sh"
+UPD_UNIT=cybertron-agent-update
+UPD_LABEL=com.cybertron.agent.update
+UPD_PLIST=/Library/LaunchDaemons/$UPD_LABEL.plist
+UPD_LOG=/var/log/cybertron-agent-update.log
 IMAGE=cybertron-agent:latest
 CONTAINER=cybertron-agent
 
@@ -238,6 +245,23 @@ resolve_mode() {
   fi
 }
 
+copy_updater() {
+  # Copy then rename: this installer may be running *from* the updater, and bash reads its
+  # script lazily, so the running file must never be rewritten in place.
+  cp "$SRC_DIR/agent/update.sh" "$UPDATER.new"
+  chmod 0755 "$UPDATER.new"
+  mv -f "$UPDATER.new" "$UPDATER"
+}
+
+install_updater_systemd() {
+  log "installing hourly auto-update timer $UPD_UNIT.timer"
+  copy_updater
+  install -m 0644 "$SRC_DIR/agent/$UPD_UNIT.service" "/etc/systemd/system/$UPD_UNIT.service"
+  install -m 0644 "$SRC_DIR/agent/$UPD_UNIT.timer" "/etc/systemd/system/$UPD_UNIT.timer"
+  systemctl daemon-reload
+  systemctl enable --now "$UPD_UNIT.timer" >/dev/null 2>&1 || warn "could not enable $UPD_UNIT.timer"
+}
+
 install_native() {
   command -v systemctl >/dev/null 2>&1 || die "systemd is required for the native install (or use --docker)"
   install_packages
@@ -256,6 +280,7 @@ install_native() {
   systemctl daemon-reload
   systemctl enable "$SERVICE" >/dev/null 2>&1
   systemctl restart "$SERVICE"
+  install_updater_systemd
   sleep 3
   if systemctl is-active --quiet "$SERVICE"; then
     log "service $SERVICE is running"
@@ -293,6 +318,31 @@ PLIST_EOF
   chmod 0644 "$PLIST"
 }
 
+install_updater_macos() {
+  log "installing hourly auto-update daemon $UPD_LABEL"
+  copy_updater
+  cat >"$UPD_PLIST" <<PLIST_EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$UPD_LABEL</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>$UPDATER</string></array>
+  <key>StartInterval</key><integer>3600</integer>
+  <key>StandardOutPath</key><string>$UPD_LOG</string>
+  <key>StandardErrorPath</key><string>$UPD_LOG</string>
+</dict>
+</plist>
+PLIST_EOF
+  chown root:wheel "$UPD_PLIST"
+  chmod 0644 "$UPD_PLIST"
+  # Leave a loaded job alone: booting it out would kill this installer when the updater runs it.
+  if ! launchctl print "system/$UPD_LABEL" >/dev/null 2>&1; then
+    launchctl bootstrap system "$UPD_PLIST" || warn "could not load $UPD_LABEL"
+  fi
+}
+
 install_macos() {
   command -v launchctl >/dev/null 2>&1 || die "launchctl not found"
   fetch_source
@@ -321,6 +371,7 @@ install_macos() {
   done
   ((ok)) || launchctl bootstrap system "$PLIST" || die "launchctl bootstrap failed"
   launchctl enable "system/$LABEL" || true
+  install_updater_macos
   sleep 3
   if [[ "$(launchctl print "system/$LABEL" 2>/dev/null)" == *"state = running"* ]]; then
     log "daemon $LABEL is running"
@@ -361,8 +412,9 @@ install_docker() {
 uninstall() {
   log "uninstalling CyberTron agent"
   if [[ $OS_NAME == Darwin ]]; then
+    launchctl bootout "system/$UPD_LABEL" >/dev/null 2>&1 || true
     launchctl bootout "system/$LABEL" >/dev/null 2>&1 || true
-    rm -f "$PLIST" "$MAC_LOG"*
+    rm -f "$PLIST" "$MAC_LOG"* "$UPD_PLIST" "$UPD_LOG"
     pfctl -a com.apple/cybertron -F all >/dev/null 2>&1 || true
     if [[ -f "$STATE_DIR/pf.token" ]]; then
       pfctl -X "$(cat "$STATE_DIR/pf.token")" >/dev/null 2>&1 || true
@@ -373,8 +425,9 @@ uninstall() {
   fi
   if command -v nft >/dev/null 2>&1; then nft delete table inet cybertron >/dev/null 2>&1 || true; fi
   if command -v systemctl >/dev/null 2>&1; then
+    systemctl disable --now "$UPD_UNIT.timer" >/dev/null 2>&1 || true
     systemctl disable --now "$SERVICE" >/dev/null 2>&1 || true
-    rm -f "$UNIT_PATH"
+    rm -f "$UNIT_PATH" "/etc/systemd/system/$UPD_UNIT.service" "/etc/systemd/system/$UPD_UNIT.timer"
     systemctl daemon-reload || true
   fi
   if command -v docker >/dev/null 2>&1; then

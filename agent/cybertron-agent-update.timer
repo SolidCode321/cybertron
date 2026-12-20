@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly CyberTron agent update check
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,7 +1,10 @@
 """FastAPI application entry point (``uvicorn app.main:app``)."""
 
+import functools
 import logging
 import math
+import re
+import tarfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -10,7 +13,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from sqlalchemy.exc import DataError
 
 from app import __version__
@@ -26,6 +29,21 @@ def _dist_file(name: str) -> Path:
     if not path.is_file():
         raise HTTPException(status_code=404, detail=f"{name} is not available on this console")
     return path
+
+
+_VERSION_RE = re.compile(rb'^__version__ = "([0-9]+(?:\.[0-9]+){1,3})"$', re.M)
+
+
+@functools.lru_cache(maxsize=4)
+def _tarball_version(path: str, mtime_ns: int) -> str | None:
+    """Agent version inside the served tarball (keyed on mtime so a replaced file is re-read)."""
+    try:
+        with tarfile.open(path, "r:gz") as tf:
+            f = tf.extractfile("agent/cybertron_agent/__init__.py")
+            m = _VERSION_RE.search(f.read(65536)) if f else None
+    except (OSError, tarfile.TarError, KeyError):
+        return None
+    return m.group(1).decode() if m else None
 
 
 def _json_safe(value: Any) -> Any:
@@ -91,6 +109,15 @@ def create_app() -> FastAPI:
             media_type="application/gzip",
             filename="cybertron-agent.tar.gz",
         )
+
+    @app.get("/downloads/agent-version.txt", include_in_schema=False)
+    def agent_version() -> PlainTextResponse:
+        # Polled hourly by every agent's updater; it reinstalls when this differs from its own.
+        path = _dist_file("cybertron-agent.tar.gz")
+        version = _tarball_version(str(path), path.stat().st_mtime_ns)
+        if version is None:
+            raise HTTPException(status_code=404, detail="agent version is not available")
+        return PlainTextResponse(version + "\n")
 
     return app
 

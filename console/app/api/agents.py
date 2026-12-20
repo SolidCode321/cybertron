@@ -29,7 +29,7 @@ from app.schemas import (
 
 router = APIRouter(prefix="/agents", tags=["agents"])
 
-ONLINE_WINDOW = timedelta(seconds=120)
+ONLINE_WINDOW = timedelta(seconds=180)  # 3 agent heartbeats (60 s each)
 KEY_PREFIX_LEN = 12  # "ctk_" + 8 chars, safe to display
 
 

@@ -12,6 +12,7 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
+from cybertron_agent.dnsnames import DnsCachePoller, NameMap, make_plugin
 from cybertron_agent.heartbeat import CAPTURE
 from cybertron_agent.schema import flow_to_record
 
@@ -102,14 +103,16 @@ def capture_flows(
     from cybertron_agent.connflows import conntable_flows
 
     CAPTURE["flows"] = "conntable"
-    wfp = None
+    wfp = names = None
     if sys.platform == "win32":
+        names = NameMap()
+        DnsCachePoller(names).start()
         from cybertron_agent.winevents import ConnAuditWatch
 
         wfp = ConnAuditWatch(on_working=lambda: CAPTURE.update(flows="conntable+firewall_log"))
         if not wfp.start():
             wfp = None
-    yield from conntable_flows(active_timeout, wfp=wfp)
+    yield from conntable_flows(active_timeout, wfp=wfp, names=names)
 
 
 def _nfstream_flows(interface: str | None, idle_timeout: int, active_timeout: int):
@@ -131,6 +134,10 @@ def _nfstream_flows(interface: str | None, idle_timeout: int, active_timeout: in
         # Payload-only sizes (3 = transport payload) to match CICFlowMeter, which the models
         # are trained on. See ml/cybertron_ml/features.py.
         accounting_mode=3,
+        udps=make_plugin(NameMap()),
+        # One meter process: plugin state lives per meter, and a DNS reply and the connection
+        # that follows it must hit the same NameMap (flows are hashed across meters).
+        n_meters=1,
     )
     for flow in streamer:
         rec = flow_to_record(flow)

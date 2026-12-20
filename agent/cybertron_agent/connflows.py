@@ -24,6 +24,8 @@ from collections.abc import Iterator
 
 import psutil
 
+from cybertron_agent.dnsnames import fill_name
+
 log = logging.getLogger(__name__)
 
 SAMPLE_S = 1.0
@@ -181,6 +183,10 @@ def wfp_record(ev: dict, key: tuple) -> dict:
     return rec
 
 
+def _named(rec: dict, names) -> dict:
+    return fill_name(rec, names.get(rec["dst_ip"])) if names is not None else rec
+
+
 WFP_DELAY_MS = 1500  # an event waits this long, so the table has had a sample to show it
 RECENT_MS = 10_000
 
@@ -205,10 +211,12 @@ def conntable_flows(
     sleep=None,
     wfp=None,
     local=local_ips,
+    names=None,
 ) -> Iterator[dict]:
     """Yield FlowRecords forever: a flow ends when its connection leaves the table, or is
     exported (and restarted) every ``active_timeout`` seconds like nfstream does. ``wfp``
-    (anything with ``drain() -> [event]``) adds the connections the table did not show."""
+    (anything with ``drain() -> [event]``) adds the connections the table did not show;
+    ``names`` (a dnsnames.NameMap) names each flow's remote address."""
     stats = _stats() if stats is None else stats or None
     sleep = sleep or time.sleep
     flows: dict[tuple, dict] = {}
@@ -235,12 +243,12 @@ def conntable_flows(
         for key in list(flows):
             f = flows[key]
             if key not in seen:
-                yield to_record(key, flows.pop(key))
+                yield _named(to_record(key, flows.pop(key)), names)
                 recent[_norm(key)] = now
                 if stats:
                     stats.forget(key[1:])
             elif now - f["start"] >= active_timeout * 1000:
-                yield to_record(key, f)
+                yield _named(to_record(key, f), names)
                 flows[key] = {**f, "start": now, "base": f.get("c")}
         if wfp is not None:
             if now - addrs_at > 60_000:
@@ -258,7 +266,7 @@ def conntable_flows(
                 if key in recent or (not ev["blocked"] and key in live):
                     continue  # already reported by the table, or a retry of the same probe
                 recent[key] = now
-                yield wfp_record(ev, key)
+                yield _named(wfp_record(ev, key), names)
             pending = keep
         for k in [k for k, t in recent.items() if now - t > RECENT_MS]:
             del recent[k]

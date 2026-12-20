@@ -26,7 +26,13 @@ export function usePoll(loader, intervalMs = 0) {
     const id = setInterval(() => {
       if (document.visibilityState === 'visible') reload();
     }, intervalMs);
-    return () => clearInterval(id);
+    // coming back to the tab: refresh now instead of showing up-to-interval-old status
+    const onVisible = () => document.visibilityState === 'visible' && reload();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [reload, intervalMs]);
 
   return { data, error, loading, reload };

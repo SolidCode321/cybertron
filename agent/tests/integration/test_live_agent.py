@@ -120,9 +120,13 @@ def live(tmp_path_factory):
     data.update(buffer_path=str(tmp / "buffer.db"), idle_timeout_s=5, flush_interval_s=2)
     cfg.write_text(json.dumps(data))
     log = open(tmp / "agent.log", "w")  # noqa: SIM115
+    # macOS: eslogger mutes events from the session that started it (here: pytest and every
+    # process it runs), so this test drives the 100 ms poller; installer_check covers eslogger
+    # with the agent as a real launchd daemon.
+    env = {**os.environ, "CYBERTRON_EXEC_FEED": "poll"} if sys.platform == "darwin" else None
     agent = subprocess.Popen(
         [py, "-m", "cybertron_agent", "-v", "run", "--config", str(cfg)],
-        stdout=log, stderr=subprocess.STDOUT,
+        stdout=log, stderr=subprocess.STDOUT, env=env,
     )  # fmt: skip
 
     def get(path="/_test/state"):

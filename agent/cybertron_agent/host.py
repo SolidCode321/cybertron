@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import threading
 from pathlib import Path
@@ -85,6 +86,8 @@ class HostPipeline:
             # the feed proves itself, and for good if the feed is unavailable.
             poll = self._poller()
             self._watches.append(poll)
+            # Test knob: eslogger mutes the session that started it, which is pytest's in CI.
+            only_poll = os.environ.get("CYBERTRON_EXEC_FEED") == "poll"
             if sys.platform == "win32":
                 from cybertron_agent.regwatch import RegWatch
                 from cybertron_agent.winevents import ProcessAuditWatch
@@ -96,7 +99,7 @@ class HostPipeline:
                     self.procmon.observe_record, on_working=poll.stop,
                     on_lost=lambda: self._watches.append(self._poller()),
                 )  # fmt: skip
-            if feed.start():
+            if not only_poll and feed.start():
                 self._watches.append(feed)
         self._every(PROC_POLL_S, self.procmon.poll)
         self._every(FILE_POLL_S, fw.scan)

@@ -97,6 +97,26 @@ def proc_audit() -> tuple[int, int | None]:
     return val, cmd
 
 
+def mac_exec_feed(state) -> None:
+    """The launchd agent uses eslogger when it may (Full Disk Access): then a 5 ms `whoami`
+    must arrive; else the 100 ms poller is in charge and only the outcome is printed."""
+    time.sleep(10)
+    with open("/var/log/cybertron-agent.log", errors="replace") as f:
+        es = "exec capture: eslogger" in f.read()
+    pids = []
+    for _ in range(10):
+        pids.append(subprocess.Popen(["/usr/bin/whoami"], stdout=subprocess.DEVNULL).pid)
+        time.sleep(0.5)
+    deadline = time.time() + (60 if es else 15)
+    got: set[int] = set()
+    while time.time() < deadline and len(got) < len(pids):
+        got = {e.get("pid") for e in list(state.host) if e.get("source") == "exec"} & set(pids)
+        time.sleep(2)
+    print(f"macOS exec feed: {'eslogger' if es else 'pid poller'}, whoami captured "
+          f"{len(got)}/{len(pids)}")  # fmt: skip
+    assert not es or len(got) == len(pids), "eslogger is running but missed short processes"
+
+
 def main() -> int:
     before = proc_audit() if os.name == "nt" else None
     dist = tempfile.mkdtemp(prefix="ct-dist-")
@@ -131,6 +151,8 @@ def main() -> int:
                 e.get("name", "").lower() == "whoami.exe" for e in list(state.host)
             ), "installed service did not report a 20 ms whoami (4688 feed)"
             print("OK: process auditing on, whoami seen by the installed service")
+        if sys.platform == "darwin":
+            mac_exec_feed(state)
         r = sh(installer(url, flag("uninstall")))
         assert r.returncode == 0, "uninstall failed"
         time.sleep(3)

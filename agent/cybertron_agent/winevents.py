@@ -144,6 +144,7 @@ class SecurityLogWatch:
     NAME = "security-log"
     LIMIT = 500  # records per query; poll() repeats up to MAX_QUERIES while the log has more
     MAX_QUERIES = 8
+    WORKING_MSG = "Security log events arriving"
 
     def __init__(self, on_record, on_working=None, interval: float = 0.5, api=None) -> None:
         self.on_record, self.on_working = on_record, on_working
@@ -198,7 +199,7 @@ class SecurityLogWatch:
             self._quiet_since = now
             if not self.working:
                 self.working = True
-                log.info("%s: Security log events %s arriving", self.NAME, self.EVENT_IDS)
+                log.info(self.WORKING_MSG)
                 if self.on_working:
                     self.on_working()
         elif now - self._quiet_since > 30:
@@ -223,6 +224,7 @@ class ProcessAuditWatch(SecurityLogWatch):
 
     EVENT_IDS = (4688,)
     NAME = "exec-4688"
+    WORKING_MSG = "exec capture: Security log event 4688"  # the live test waits for this line
     parse = staticmethod(parse_4688)
 
 
@@ -279,6 +281,7 @@ class ConnAuditWatch(SecurityLogWatch):
 
     EVENT_IDS = (5156, 5157)
     NAME = "conn-wfp"
+    WORKING_MSG = "flow capture: firewall connection log (events 5156/5157)"
     LIMIT = 2000
     parse = staticmethod(parse_wfp)
 

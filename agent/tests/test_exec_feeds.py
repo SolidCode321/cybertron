@@ -163,3 +163,52 @@ def test_regwatch_new_user_hive_is_baseline():
     for k in [k for k in reg.values if k.startswith(other)]:
         del reg.values[k]
     assert w.scan() == []  # logoff unloads the hive: not a deletion
+
+
+# ---------------------------------------------------------------- firewall connection log
+WFP = """<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System>
+<EventID>{eid}</EventID><TimeCreated SystemTime="2026-12-19T23:12:01.5000000Z"/>
+<EventRecordID>{rec}</EventRecordID></System><EventData>
+<Data Name="ProcessID">{pid}</Data>
+<Data Name="Application">\\device\\harddiskvolume2\\windows\\system32\\svchost.exe</Data>
+<Data Name="Direction">{d}</Data><Data Name="SourceAddress">10.0.0.5</Data>
+<Data Name="SourcePort">{sport}</Data><Data Name="DestAddress">203.0.113.9</Data>
+<Data Name="DestPort">{dport}</Data><Data Name="Protocol">{proto}</Data></EventData></Event>"""
+
+
+def wfp(eid=5156, rec=1, pid=0, d="%%14593", sport=50000, dport=443, proto=6):
+    return WFP.format(eid=eid, rec=rec, pid=pid, d=d, sport=sport, dport=dport, proto=proto)
+
+
+def test_parse_wfp():
+    r = winevents.parse_wfp(wfp(pid=4321))
+    assert r["blocked"] is False and r["inbound"] is False and r["proto"] == 6
+    assert (r["src"], r["sport"], r["dst"], r["dport"]) == ("10.0.0.5", 50000, "203.0.113.9", 443)
+    assert r["pid"] == 4321 and r["app"].endswith("svchost.exe") and r["record"] == 1
+    assert r["ts_ms"] == 1797721921500
+    b = winevents.parse_wfp(wfp(eid=5157, d="%%14592", sport=3389, dport=51000))
+    assert b["blocked"] and b["inbound"]
+    assert winevents.parse_wfp(wfp(proto=1)) is None  # ICMP: no ports
+    assert winevents.parse_wfp(wfp(eid=4688)) is None
+    assert winevents.parse_wfp("<nope") is None
+
+
+def test_conn_watch_queues_and_drains():
+    class Api:
+        def __init__(self):
+            self.records = [wfp(rec=1)]
+
+        def query(self, xpath, reverse=False, limit=500):
+            if reverse:
+                return self.records[-1:]
+            n = int(xpath.split("EventRecordID>")[1].split(")")[0])
+            return [x for x in self.records if winevents.parse_wfp(x)["record"] > n][:limit]
+
+    api, ok = Api(), []
+    w = winevents.ConnAuditWatch(on_working=lambda: ok.append(1), api=api)
+    assert w.start() and w.last == 1
+    w.stop()
+    api.records += [wfp(rec=2), wfp(eid=5157, rec=3, d="%%14592")]
+    assert w.poll() == 2 and ok == [1]
+    got = w.drain()
+    assert [g["record"] for g in got] == [2, 3] and w.drain() == []

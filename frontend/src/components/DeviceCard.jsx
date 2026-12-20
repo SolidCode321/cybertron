@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api } from '../api.js';
 import { usePoll } from '../usePoll.js';
 import Icon from '../icons.jsx';
+import CopyButton from './CopyButton.jsx';
 import { copy } from '../copy.js';
 import { deviceIcon } from '../people.js';
 import { formatTime, relativeTime } from '../format.js';
@@ -148,6 +149,46 @@ export function AddDeviceTile({ onClick, label = D.add }) {
 }
 
 /** Full card for the Devices page, with details and "Stop protecting". */
+/** What the agent cannot see yet, and the one step that fixes it (heartbeat "capture"). */
+export function visibilityTips(agent) {
+  const c = agent.capture || {};
+  const os = (agent.os || '').toLowerCase();
+  const tips = [];
+  if (c.flows === 'conntable' || c.flows === 'conntable+firewall_log') {
+    if (os.startsWith('windows')) tips.push('npcap');
+  }
+  if (c.exec === 'polling') tips.push(os.startsWith('macos') || os.startsWith('darwin') ? 'fullDisk' : 'polling');
+  return tips;
+}
+
+function Visibility({ agent }) {
+  const tips = visibilityTips(agent);
+  if (!tips.length) return null;
+  const V = D.visibility;
+  return (
+    <div className="callout callout-warn" role="note">
+      <Icon name="info" />
+      <div>
+        <p className="strong">{V.title}</p>
+        {tips.map((t) => (
+          <p key={t} className="small">{V[t]}</p>
+        ))}
+        {tips.includes('fullDisk') && agent.capture.fix_path && (
+          <p className="small">
+            <code id={`fdapath-${agent.id}`} className="mono untrusted">{agent.capture.fix_path}</code>{' '}
+            <CopyButton
+              text={agent.capture.fix_path}
+              targetId={`fdapath-${agent.id}`}
+              label={V.copyPath}
+              className="btn btn-sm"
+            />
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function DeviceCard({ agent, onRemove, onRename }) {
   const [open, setOpen] = useState(false);
   const revoked = Boolean(agent.revoked_at);
@@ -175,6 +216,7 @@ export function DeviceCard({ agent, onRemove, onRename }) {
           </button>
         )}
       </div>
+      {!revoked && agent.online && <Visibility agent={agent} />}
       <button
         type="button"
         className="disclosure"

@@ -21,6 +21,8 @@ class Agent(Base):
     agent_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # Host interface IPs reported by the agent heartbeat (list of strings).
     ips: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    # What the agent can see (heartbeat "capture": flows / exec source, macOS fix path).
+    capture: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     key_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     key_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
     created_at: Mapped[datetime] = created_at_col()

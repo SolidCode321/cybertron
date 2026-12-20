@@ -77,8 +77,12 @@ def leftovers() -> list[str]:
     return [p for p in paths if os.path.exists(p)] + extra
 
 
-def proc_audit() -> tuple[int, int | None]:
-    """Windows: (auditpol "Setting Value" of Process Creation, cmdline registry value)."""
+WFP_GUID = "{0CCE9226-69AE-11D9-BED3-505054503030}"  # Filtering Platform Connection
+
+
+def proc_audit() -> tuple[int, int | None, int]:
+    """Windows: (auditpol "Setting Value" of Process Creation, cmdline registry value,
+    "Setting Value" of Filtering Platform Connection)."""
     import csv
     import winreg
 
@@ -87,14 +91,18 @@ def proc_audit() -> tuple[int, int | None]:
     f = os.path.join(tempfile.mkdtemp(), "a.csv")
     subprocess.run(["auditpol", "/backup", f"/file:{f}"], check=True, capture_output=True)
     with open(f, newline="", encoding="utf-8-sig") as fh:
-        val = next((int(r["Setting Value"]) for r in csv.DictReader(fh)
-                    if r.get("Subcategory GUID") == PROC_GUID), 0)  # fmt: skip
+        rows = list(csv.DictReader(fh))
+
+    def setting(guid: str) -> int:
+        return next((int(r["Setting Value"]) for r in rows if r.get("Subcategory GUID") == guid), 0)
+
+    val, wfp = setting(PROC_GUID), setting(WFP_GUID)
     try:
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, CMDLINE_KEY) as k:
             cmd = winreg.QueryValueEx(k, "ProcessCreationIncludeCmdLine_Enabled")[0]
     except OSError:
         cmd = None
-    return val, cmd
+    return val, cmd, wfp
 
 
 def mac_exec_feed(state) -> None:
@@ -115,6 +123,32 @@ def mac_exec_feed(state) -> None:
     print(f"macOS exec feed: {'eslogger' if es else 'pid poller'}, whoami captured "
           f"{len(got)}/{len(pids)}")  # fmt: skip
     assert not es or len(got) == len(pids), "eslogger is running but missed short processes"
+
+
+def win_conn_feed(state, url: str) -> None:
+    """Without Npcap the service must report a one-datagram UDP exchange (which the connection
+    table never shows) from the firewall log, and say so in its heartbeat."""
+    import socket
+
+    deadline = time.time() + 120
+    while time.time() < deadline and not any(
+        f.get("capture") == "wfp" and f.get("dst_port") == 9 for f in list(state.flows)
+    ):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.sendto(b"ct", ("192.0.2.1", 9))  # TEST-NET-1 discard port
+        time.sleep(3)
+    assert any(
+        f.get("capture") == "wfp" and f.get("dst_port") == 9 for f in list(state.flows)
+    ), "installed service did not report a UDP flow from the firewall log"
+    deadline = time.time() + 90
+    cap = {}
+    while time.time() < deadline and cap.get("flows") != "conntable+firewall_log":
+        with urllib.request.urlopen(url + "/_test/state") as resp:
+            cap = (json.loads(resp.read())["heartbeats"] or [{}])[-1].get("capture") or {}
+        time.sleep(3)
+    assert cap.get("flows") == "conntable+firewall_log", f"heartbeat capture: {cap}"
+    assert cap.get("exec") == "audit_log", f"heartbeat capture: {cap}"
+    print(f"OK: firewall-log flows seen, heartbeat capture {cap}")
 
 
 def main() -> int:
@@ -138,8 +172,9 @@ def main() -> int:
             hb = json.loads(resp.read())["heartbeats"][-1]
         print(f"OK: service running, {len(state.host)} host events, agent {hb['agent_version']}")
         if os.name == "nt":
-            val, cmd = proc_audit()
+            val, cmd, wfp = proc_audit()
             assert val & 1 and cmd == 1, f"install.ps1 did not enable 4688 auditing: {val} {cmd}"
+            assert wfp == 3, f"install.ps1 did not enable the firewall connection log: {wfp}"
             deadline = time.time() + 90
             while time.time() < deadline and not any(
                 e.get("source") == "exec" and e.get("name", "").lower() == "whoami.exe"
@@ -151,6 +186,7 @@ def main() -> int:
                 e.get("name", "").lower() == "whoami.exe" for e in list(state.host)
             ), "installed service did not report a 20 ms whoami (4688 feed)"
             print("OK: process auditing on, whoami seen by the installed service")
+            win_conn_feed(state, url)
         if sys.platform == "darwin":
             mac_exec_feed(state)
         r = sh(installer(url, flag("uninstall")))

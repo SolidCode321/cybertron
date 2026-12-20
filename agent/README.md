@@ -182,7 +182,7 @@ files back, which also needs `CAP_CHOWN` if the owner differs from the agent). `
 allowed quarantine roots are listed in `ReadWritePaths` (rename/unlink needs write on the source
 directory). `/etc/crontab` itself is not covered (its directory `/etc` stays read-only).
 
-## macOS and Windows (v0.6.0, exec feeds and registry watch v0.7.0)
+## macOS and Windows (v0.6.0, exec feeds and registry watch v0.7.0, firewall log v0.8.0)
 
 Same package, same features, same record schema and the same safety rules. OS specifics live in
 `cybertron_agent/platforms/{linux,darwin,windows}.py` (paths, allowed/denied roots, watch lists,
@@ -220,9 +220,22 @@ service, remove the firewall entries, the code, the config/buffer/quarantine and
   counts per direction are real for TCP (Windows TCP extended statistics, counted from the first
   sample, so about one second of a connection can be missed); there are no per-packet statistics,
   so no `features`, and the ML tiers see only the basic fields. Connections shorter than a second,
-  UDP without a connected peer, and loopback are not seen. Records carry `"capture": "conntable"`
-  and an exact `process` owner. Install Npcap yourself to get full nfstream flows.
+  UDP without a connected peer, and loopback are not seen by the table. Records carry
+  `"capture": "conntable"` and an exact `process` owner. Since 0.8.0 the Windows firewall's
+  connection log (events 5156 permitted / 5157 blocked, audit subcategory "Filtering Platform
+  Connection", turned on by install.ps1 with a 256 MB Security log, both restored by `-Uninstall`)
+  fills that gap: a connection the table never showed (sub-second TCP, UDP) or an inbound probe
+  the firewall dropped becomes a zero-length record with `"capture": "wfp"` (sizes unknown; a
+  blocked probe counts as one unanswered packet), so port scans against a firewalled Windows
+  machine are seen. Install Npcap yourself to get full nfstream flows: the dashboard says so on
+  the device card while it is missing.
 * *macOS*: if libpcap cannot open the interface the same fallback is used, with 0 byte counts.
+  Without Full Disk Access the exec feed falls back to the 100 ms pid watcher; the agent retries
+  `eslogger` every 5 minutes, and the device card shows the exact program to add under
+  System Settings → Privacy & Security → Full Disk Access.
+* *What each agent can see* is reported in the heartbeat (`capture`: `flows` packets | conntable |
+  conntable+firewall_log, `exec` kernel | audit_log | eslogger | polling, and on macOS while
+  polling `fix_path`); the dashboard turns a reduced value into a one-step fix.
 * *Exec events on Windows* come from the Security log (event 4688, read with `wevtapi.dll` through
   ctypes every 0.5 s with a record-id bookmark: no extra dependency, no child processes). The event
   outlives the process, so a 20 ms `whoami` is seen with its full command line and user (checked on

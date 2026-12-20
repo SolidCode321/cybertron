@@ -12,6 +12,7 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
+from cybertron_agent.heartbeat import CAPTURE
 from cybertron_agent.schema import flow_to_record
 
 log = logging.getLogger(__name__)
@@ -100,7 +101,15 @@ def capture_flows(
         )
     from cybertron_agent.connflows import conntable_flows
 
-    yield from conntable_flows(active_timeout)
+    CAPTURE["flows"] = "conntable"
+    wfp = None
+    if sys.platform == "win32":
+        from cybertron_agent.winevents import ConnAuditWatch
+
+        wfp = ConnAuditWatch(on_working=lambda: CAPTURE.update(flows="conntable+firewall_log"))
+        if not wfp.start():
+            wfp = None
+    yield from conntable_flows(active_timeout, wfp=wfp)
 
 
 def _nfstream_flows(interface: str | None, idle_timeout: int, active_timeout: int):
@@ -112,6 +121,7 @@ def _nfstream_flows(interface: str | None, idle_timeout: int, active_timeout: in
         )
     NFStreamer = _import_streamer()
     log.info("starting nfstream capture on %s", iface)
+    CAPTURE["flows"] = "packets"
     streamer = NFStreamer(
         source=iface,
         statistical_analysis=True,

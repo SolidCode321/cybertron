@@ -7,7 +7,10 @@ FlowRecord with the same schema as nfstream's. What is approximate (README "Flow
 * packet/byte counts are exact per direction on Windows (TCP extended statistics, counted from
   the first sample on) and 0 elsewhere; no per-packet statistics, so no ``features``;
 * connections without a remote end (most UDP) and loopback traffic are not reported.
-Every record carries ``"capture": "conntable"`` (ignored by today's console) and the owning
+On Windows the firewall's connection log (events 5156/5157, see winevents.ConnAuditWatch) fills
+the first and last gap: a connection the table never showed (sub-second TCP, UDP) or an inbound
+probe the firewall blocked becomes a zero-length record with ``"capture": "wfp"``.
+Every table record carries ``"capture": "conntable"`` (ignored by today's console) and the owning
 process, which is known here directly.
 """
 
@@ -112,6 +115,76 @@ def to_record(key: tuple, f: dict) -> dict:
     return rec
 
 
+def _norm(key: tuple) -> tuple:
+    proto, laddr, lport, raddr, rport = key
+    return (proto, _addr(laddr), lport, _addr(raddr), rport)
+
+
+def _skip_ip(a: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(_addr(a))
+    except ValueError:
+        return True
+    return ip.is_loopback or ip.is_unspecified or ip.is_multicast or a == "255.255.255.255"
+
+
+def local_ips() -> set[str]:
+    try:
+        return {
+            _addr(a.address) for addrs in psutil.net_if_addrs().values() for a in addrs
+            if a.family in (2, 23, 30)  # AF_INET, AF_INET6 (Windows 23, macOS 30)
+        }  # fmt: skip
+    except Exception:
+        return set()
+
+
+def wfp_key(ev: dict, local: set[str]) -> tuple:
+    """(proto, local ip, local port, remote ip, remote port) of a 5156/5157 event. The event's
+    Source is the local end; the address list only overrides it when it clearly says otherwise."""
+    src, dst = _addr(ev["src"]), _addr(ev["dst"])
+    if dst in local and src not in local:
+        return (ev["proto"], dst, ev["dport"], src, ev["sport"])
+    return (ev["proto"], src, ev["sport"], dst, ev["dport"])
+
+
+def wfp_record(ev: dict, key: tuple) -> dict:
+    proto, laddr, lport, raddr, rport = key
+    if ev["inbound"]:
+        src, sport, dst, dport = raddr, rport, laddr, lport
+    else:
+        src, sport, dst, dport = laddr, lport, raddr, rport
+    ts = int(ev["ts_ms"])
+    rec = {
+        "flow_start_ms": ts,
+        "flow_end_ms": ts,
+        "src_ip": src,
+        "src_port": sport,
+        "dst_ip": dst,
+        "dst_port": dport,
+        "protocol": proto,
+        "ip_version": 6 if ":" in dst else 4,
+        # Sizes are unknown; a blocked probe is one unanswered packet.
+        "bidirectional_packets": 1 if ev["blocked"] else 0,
+        "bidirectional_bytes": 0,
+        "duration_ms": 0,
+        "capture": "wfp",
+    }
+    if ev["blocked"]:
+        rec.update(src2dst_packets=1, src2dst_bytes=0, dst2src_packets=0, dst2src_bytes=0)
+        rec["blocked"] = True
+    proc = _proc(ev["pid"]) if ev.get("pid") else None
+    if proc is not None and not proc["exe"] and ev.get("app"):
+        proc = {**proc, "name": ev["app"].replace("/", "\\").rsplit("\\", 1)[-1][:64],
+                "exe": ev["app"][:512]}  # fmt: skip
+    if proc:
+        rec["process"] = proc
+    return rec
+
+
+WFP_DELAY_MS = 1500  # an event waits this long, so the table has had a sample to show it
+RECENT_MS = 10_000
+
+
 def _stats():
     if sys.platform != "win32":
         return None
@@ -125,13 +198,24 @@ def _stats():
 
 
 def conntable_flows(
-    active_timeout: int = 120, sample_s: float = SAMPLE_S, snap=snapshot, stats=None, sleep=None
+    active_timeout: int = 120,
+    sample_s: float = SAMPLE_S,
+    snap=snapshot,
+    stats=None,
+    sleep=None,
+    wfp=None,
+    local=local_ips,
 ) -> Iterator[dict]:
     """Yield FlowRecords forever: a flow ends when its connection leaves the table, or is
-    exported (and restarted) every ``active_timeout`` seconds like nfstream does."""
+    exported (and restarted) every ``active_timeout`` seconds like nfstream does. ``wfp``
+    (anything with ``drain() -> [event]``) adds the connections the table did not show."""
     stats = _stats() if stats is None else stats or None
     sleep = sleep or time.sleep
     flows: dict[tuple, dict] = {}
+    pending: list[dict] = []
+    recent: dict[tuple, int] = {}  # normalized key -> when it was last reported or seen
+    addrs: set[str] = set()
+    addrs_at = 0
     log.info("connection-table flow collector running (sample every %.1fs)", sample_s)
     while True:
         now = int(time.time() * 1000)
@@ -152,9 +236,30 @@ def conntable_flows(
             f = flows[key]
             if key not in seen:
                 yield to_record(key, flows.pop(key))
+                recent[_norm(key)] = now
                 if stats:
                     stats.forget(key[1:])
             elif now - f["start"] >= active_timeout * 1000:
                 yield to_record(key, f)
                 flows[key] = {**f, "start": now, "base": f.get("c")}
+        if wfp is not None:
+            if now - addrs_at > 60_000:
+                addrs, addrs_at = local(), now
+            pending += wfp.drain()
+            live = {_norm(k) for k in flows}
+            keep = []
+            for ev in pending:
+                if ev["ts_ms"] > now - WFP_DELAY_MS:
+                    keep.append(ev)
+                    continue
+                if _skip_ip(ev["src"]) or _skip_ip(ev["dst"]):
+                    continue
+                key = wfp_key(ev, addrs)
+                if key in recent or (not ev["blocked"] and key in live):
+                    continue  # already reported by the table, or a retry of the same probe
+                recent[key] = now
+                yield wfp_record(ev, key)
+            pending = keep
+        for k in [k for k, t in recent.items() if now - t > RECENT_MS]:
+            del recent[k]
         sleep(sample_s)

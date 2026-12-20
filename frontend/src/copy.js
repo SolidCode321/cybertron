@@ -389,7 +389,6 @@ export const copy = {
       lead: 'Websites this device has visited recently.',
       empty: 'No websites seen yet.',
       loadError: 'Could not load websites right now.',
-      flagged: 'Flagged',
       resolvedTag: '(by address)',
       resolvedHint: 'Name found from the address; may be the hosting company, not the site.',
       cols: { site: 'Website', visits: 'Visits', data: 'Data', last: 'Last seen' },

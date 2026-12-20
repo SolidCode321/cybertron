@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 import redis
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import case, func, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.api.deps import Tenant, get_current_agent, get_tenant, require_writer
@@ -328,10 +328,8 @@ def list_websites(
     _own_agent(db, tenant, agent_id)
     since = datetime.now(UTC) - timedelta(hours=hours)
     scope = (Flow.user_id == tenant.owner_id, Flow.agent_id == agent_id, Flow.flow_start >= since)
-    # max(0/1) instead of bool_or so the query runs on SQLite (tests) and Postgres alike.
-    flagged = func.max(case((Flow.verdict.in_(("malicious", "suspicious")), 1), else_=0))
 
-    cols = (func.count(), func.max(Flow.flow_end), func.sum(Flow.bytes), flagged)
+    cols = (func.count(), func.max(Flow.flow_end), func.sum(Flow.bytes))
     named = db.execute(
         select(Flow.server_name, *cols)
         .where(*scope, Flow.server_name.is_not(None))
@@ -348,22 +346,18 @@ def list_websites(
 
     agg: dict[str, dict] = {}
 
-    def add(host: str, hits: int, last, nbytes, flag, resolved: bool) -> None:
-        e = agg.setdefault(
-            host,
-            dict(host=host, hits=0, last_ms=0, bytes=0, flagged=False, resolved=resolved),
-        )
+    def add(host: str, hits: int, last, nbytes, resolved: bool) -> None:
+        e = agg.setdefault(host, dict(host=host, hits=0, last_ms=0, bytes=0, resolved=resolved))
         e["hits"] += int(hits)
         e["bytes"] += int(nbytes or 0)
-        e["flagged"] = e["flagged"] or bool(flag)
         if last is not None:
             e["last_ms"] = max(e["last_ms"], int(as_utc(last).timestamp() * 1000))
 
-    for sn, hits, last, nbytes, flag in named:
-        add(sn, hits, last, nbytes, flag, False)
-    for ip, hits, last, nbytes, flag in ip_rows:
+    for sn, hits, last, nbytes in named:
+        add(sn, hits, last, nbytes, False)
+    for ip, hits, last, nbytes in ip_rows:
         host = names.get(ip, ip)
-        add(host, hits, last, nbytes, flag, host != ip)
+        add(host, hits, last, nbytes, host != ip)
 
     items = sorted(agg.values(), key=lambda e: e["hits"], reverse=True)[:limit]
     return [WebsiteOut(**e) for e in items]

@@ -110,7 +110,6 @@ function Websites({ agent }) {
               <tr key={w.host}>
                 <td>
                   <span className="mono untrusted">{w.host}</span>
-                  {w.flagged && <span className="chip chip-warn small">{W.flagged}</span>}
                   {w.resolved && <span className="muted small" title={W.resolvedHint}> {W.resolvedTag}</span>}
                 </td>
                 <td>{w.hits}</td>

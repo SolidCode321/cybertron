@@ -84,7 +84,6 @@ class WebsiteOut(BaseModel):
     hits: int
     last_ms: int
     bytes: int
-    flagged: bool = False
     resolved: bool = False  # name came from reverse DNS, not the actual request
 
 

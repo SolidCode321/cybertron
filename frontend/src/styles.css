@@ -792,11 +792,6 @@ button:disabled {
   background: var(--warn-soft);
   color: var(--warn);
 }
-.chip-warn {
-  background: var(--warn-soft);
-  color: var(--warn);
-  margin-left: 6px;
-}
 
 .tag {
   display: inline-flex;

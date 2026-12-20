@@ -583,6 +583,7 @@ class FlowOut(BaseModel):
     duration_ms: int | None
     application: str | None
     server_name: str | None
+    resolved_host: str | None = None  # reverse-DNS name when no SNI (set by the flows endpoint)
     verdict: str
     confidence: float
     reason: str | None

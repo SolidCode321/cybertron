@@ -25,8 +25,9 @@ _W = _plat.FILE_WATCH  # per-OS watch lists, see cybertron_agent/platforms
 _PERSIST, _CRED, _TMP, _BIN = _W["persistence"], _W["credentials"], _W["tmp_exec"], _W["system_bin"]
 
 
-def _files(root: str, depth: int):
-    """Regular files under root (a file or dir), no symlink following."""
+def _files(root: str, depth: int, blind: set | None = None):
+    """Regular files under root (a file or dir), no symlink following. Directories that cannot
+    be listed (macOS privacy protection before Full Disk Access) are added to ``blind``."""
     try:
         st = os.lstat(root)
     except OSError:
@@ -37,8 +38,10 @@ def _files(root: str, depth: int):
         try:
             with os.scandir(root) as it:
                 for e in it:
-                    yield from _files(e.path, depth - 1)
+                    yield from _files(e.path, depth - 1, blind)
         except OSError:
+            if blind is not None:
+                blind.add(root)
             return
 
 
@@ -74,9 +77,17 @@ class FileWatch:
         }
         self.state: dict[str, tuple] = {}  # path -> (cat, mtime_ns, size, mode, sha)
         self.baselined = False
+        # Directories that could not be listed last scan: when one becomes readable (Full Disk
+        # Access granted) its files are a baseline, not "created"; when one stops being
+        # readable (access removed) its files are not "deleted".
+        self.blind: set[str] = set()
+
+    def _under(self, path: str, dirs: set[str]) -> bool:
+        return any(path.startswith(d.rstrip(os.sep) + os.sep) for d in dirs)
 
     def _scan(self) -> dict[str, tuple]:
         cur: dict[str, tuple] = {}
+        self._blind_now: set[str] = set()
         hashes = 0
         real_seen: set[str] = set()
         for cat, roots in self.cats.items():
@@ -86,7 +97,7 @@ class FileWatch:
                     if real in real_seen:  # /bin -> /usr/bin
                         continue
                     real_seen.add(real)
-                    for path, st in _files(root, 3 if cat == "tmp_exec" else 2):
+                    for path, st in _files(root, 3 if cat == "tmp_exec" else 2, self._blind_now):
                         if len(cur) >= MAX_FILES:
                             return cur
                         if cat == "tmp_exec" and not (st.st_mode & 0o111 or _is_elf(path)):
@@ -103,6 +114,8 @@ class FileWatch:
 
     def scan(self) -> list[dict]:
         cur = self._scan()
+        opened, closed = self.blind - self._blind_now, self._blind_now - self.blind
+        self.blind = self._blind_now
         if not self.baselined:
             self.state, self.baselined = cur, True
             return []
@@ -110,6 +123,8 @@ class FileWatch:
         for path, new in cur.items():
             old = self.state.get(path)
             if old is None:
+                if opened and self._under(path, opened):
+                    continue  # first look inside a folder we could not read before
                 change = "created"
             elif old[1:3] != new[1:3] or (old[4] and new[4] and old[4] != new[4]):
                 change = "modified"
@@ -119,7 +134,7 @@ class FileWatch:
                 continue
             evs.append(self._event(path, change, new))
         for path, old in self.state.items():
-            if path not in cur:
+            if path not in cur and not (closed and self._under(path, closed)):
                 evs.append(self._event(path, "deleted", old))
         # system_bin hashes are computed only for changed files, so reported events carry one
         for ev in evs:

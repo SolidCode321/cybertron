@@ -192,3 +192,23 @@ event 4688 capture, registry watch). `benchmark/host_scenarios.ps1`, scored with
   `C:\ProgramData\CyberTron\` refused by the console.
 - Caveat: the scenarios were written together with the rules (not a blind test); real-world recall
   will be lower. No cleanup leftovers (users, tasks, services, Run values, WMI, firewall rules).
+
+## macOS agent, live test (2026-12-20)
+
+A real Mac (macOS 27.0.1, Apple silicon) running agent 0.8.0, enrolled on the live console.
+Flows: nfstream (`packets`). Exec feed: `eslogger` once Full Disk Access was granted (switched
+from the 100 ms poller on its own within 5 minutes, no restart). `benchmark/host_scenarios_macos.sh`
+(14 steps, harmless: dangerous commands are renamed no-op copies of bash):
+
+| | 45 s horizon | 18 s horizon |
+|---|---|---|
+| attacks detected | 12/12 (11 with the expected kind) | 12/12 (11) |
+| benign runs flagged | 2/2 | 1/2 (`b_security_reads` -> `host_discovery`) |
+
+Not a blind test (the scenarios were written with the rules). Two agent bugs found and fixed in
+0.8.1: (1) granting Full Disk Access made the file watch see the login-items folder for the first
+time and report 6 old files as "new login item"; a folder that becomes readable is now a baseline.
+(2) `bash -c "curl ... | sh; sleep 1"` was reported as `sleep` because the process had already
+exec'd again when it was looked up, so `download_exec` was missed; the event now keeps the exec
+record's command line. Also seen on this everyday Mac during the hour: `unusual_activity` (new
+ports, low) and one `botnet` "regular check-ins" alert on an HTTPS service every 60 s.

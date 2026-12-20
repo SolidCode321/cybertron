@@ -294,7 +294,12 @@ class ProcMon:
                 return None
         try:
             p = psutil.Process(pid)
-            if abs(p.create_time() * 1000 - rec["ts_ms"]) < 2000:  # not a reused pid
+            # Live and still the same program: describe it in full. A process that has already
+            # exec'd something else (bash -c "curl ... | sh; sleep 1" becomes `sleep`) keeps the
+            # record's exact command line instead.
+            if abs(p.create_time() * 1000 - rec["ts_ms"]) < 2000 and (
+                p.name().lower() == (rec.get("name") or "").lower()
+            ):  # fmt: skip
                 return self.observe_exec(pid)
         except (*_ERR, KeyError):
             pass

@@ -165,7 +165,8 @@ try {
     $sc = $S[$n]  # not $s: PowerShell names are case-insensitive
     Write-Host "[ctlab] $n"
     $start = Ms
-    try { & $sc.body } finally { try { & $sc.undo } catch { Write-Warning "cleanup of ${n}: $_" } }
+    # A step blocked by Windows itself (e.g. Defender stops certutil) must not end the whole run.
+    try { & $sc.body } catch { Write-Warning "${n} was blocked: $_" } finally { try { & $sc.undo } catch { Write-Warning "cleanup of ${n}: $_" } }
     "$n,$($sc.label),$($sc.expected),$start,$(Ms),1,$($sc.family),default" | Add-Content -Encoding ASCII $Log
   }
 } finally {

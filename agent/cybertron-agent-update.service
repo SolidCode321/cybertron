@@ -1,0 +1,11 @@
+# CyberTron agent auto-update (oneshot, root): started hourly by cybertron-agent-update.timer.
+# Turn automatic updates off with: sudo systemctl disable --now cybertron-agent-update.timer
+[Unit]
+Description=CyberTron agent auto-update
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/cybertron/update.sh
+TimeoutStartSec=1h

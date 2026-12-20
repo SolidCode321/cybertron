@@ -65,6 +65,25 @@ curl -fsSL https://CONSOLE/install.sh | sudo bash -s -- --uninstall
 This removes the service, the container and image, `/opt/cybertron`, `/etc/cybertron`,
 `/var/lib/cybertron` and the `cybertron` user. Also revoke the agent in the console.
 
+## Automatic updates
+
+Native installs (Linux, macOS, Windows) update themselves. Every hour (with a random delay of
+up to 30 minutes) a root/SYSTEM job runs `update.sh` (`update.ps1` on Windows), which reads the
+console URL from the agent config, fetches `CONSOLE/downloads/agent-version.txt` and compares it
+with the installed agent. Only when the two differ does it download the console's `install.sh`
+(`install.ps1`) and run it in upgrade mode, which keeps the enrollment. It does nothing when the
+console is unreachable or does not answer with a version, and a lock stops two runs overlapping.
+
+| OS | Job | Log | Turn it off |
+|---|---|---|---|
+| Linux | `cybertron-agent-update.timer` | `journalctl -u cybertron-agent-update` | `sudo systemctl disable --now cybertron-agent-update.timer` |
+| macOS | LaunchDaemon `com.cybertron.agent.update` | `/var/log/cybertron-agent-update.log` | `sudo launchctl disable system/com.cybertron.agent.update; sudo launchctl bootout system/com.cybertron.agent.update` |
+| Windows | scheduled task `CyberTronUpdate` | `%ProgramData%\CyberTron\update.log` | `Disable-ScheduledTask -TaskName CyberTronUpdate` (admin) |
+
+On Linux, re-running the installer by hand turns the timer back on; on macOS and Windows a
+disabled job stays disabled. Uninstall removes the job and the script. Docker
+mode has no updater: rebuild the image by re-running the installer with `--docker`.
+
 ## Docker
 
 ```bash

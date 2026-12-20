@@ -35,6 +35,9 @@ def build_dist(dest: str) -> None:
         tf.add(AGENT_DIR, arcname="agent", filter=keep)
     for f in ("install.sh", "install.ps1"):
         shutil.copy(os.path.join(AGENT_DIR, f), dest)
+    # Not the installed version, so running the updater must reinstall (same tarball).
+    with open(os.path.join(dest, "agent-version.txt"), "w") as f:
+        f.write("0.0.1\n")
 
 
 def sh(cmd: list[str], timeout: int = 900) -> subprocess.CompletedProcess:
@@ -60,19 +63,45 @@ def service_running() -> bool:
     return sh(["systemctl", "is-active", "cybertron-agent"]).stdout.strip() == "active"
 
 
+def updater_installed() -> bool:
+    if os.name == "nt":
+        ps = "Get-ScheduledTask CyberTronUpdate"
+        return sh(["powershell", "-NoProfile", "-Command", ps]).returncode == 0
+    if sys.platform == "darwin":
+        return sh(["launchctl", "print", "system/com.cybertron.agent.update"]).returncode == 0
+    r = sh(["systemctl", "is-enabled", "cybertron-agent-update.timer"])
+    return r.stdout.strip() == "enabled"
+
+
+def run_updater() -> tuple[int, str]:
+    """Run the installed updater directly (as root/admin) and return (exit code, its log)."""
+    if os.name == "nt":
+        script = os.path.join(os.environ["PROGRAMFILES"], "CyberTron", "update.ps1")
+        r = sh(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script])
+        log = os.path.join(os.environ["PROGRAMDATA"], "CyberTron", "update.log")
+        with open(log, errors="replace") as f:
+            return r.returncode, f.read()
+    r = sh(["bash", "/opt/cybertron/update.sh"])
+    return r.returncode, r.stdout + r.stderr
+
+
 def leftovers() -> list[str]:
     if os.name == "nt":
         paths = [os.path.join(os.environ["PROGRAMFILES"], "CyberTron"),
                  os.path.join(os.environ["PROGRAMDATA"], "CyberTron")]  # fmt: skip
         ps = (
             "Get-ScheduledTask CyberTronAgent -EA SilentlyContinue; "
+            "Get-ScheduledTask CyberTronUpdate -EA SilentlyContinue; "
             "Get-NetFirewallRule -DisplayName CyberTron-block-* -EA SilentlyContinue"
         )
         r = sh(["powershell", "-NoProfile", "-Command", ps])
         extra = [r.stdout.strip()] if r.stdout.strip() else []
     else:
         paths = ["/opt/cybertron", "/etc/cybertron", "/var/lib/cybertron",
-                 "/Library/LaunchDaemons/com.cybertron.agent.plist"]  # fmt: skip
+                 "/Library/LaunchDaemons/com.cybertron.agent.plist",
+                 "/Library/LaunchDaemons/com.cybertron.agent.update.plist",
+                 "/etc/systemd/system/cybertron-agent-update.service",
+                 "/etc/systemd/system/cybertron-agent-update.timer"]  # fmt: skip
         extra = []
     return [p for p in paths if os.path.exists(p)] + extra
 
@@ -197,6 +226,15 @@ def main() -> int:
             time.sleep(2)
         assert service_running(), "service is not running after the upgrade"
         print("OK: upgrade in place, service running")
+        assert updater_installed(), "auto-update job is not installed"
+        # The console serves another version: the updater must re-run the installer.
+        code, out = run_updater()
+        assert code == 0 and "updated to 0.0.1" in out, f"updater did not update: {code} {out}"
+        deadline = time.time() + 30
+        while time.time() < deadline and not service_running():
+            time.sleep(2)
+        assert service_running(), "service is not running after the auto-update"
+        print("OK: auto-update job installed, updater reinstalled, service running")
         r = sh(installer(url, flag("uninstall")))
         assert r.returncode == 0, "uninstall failed"
         time.sleep(3)

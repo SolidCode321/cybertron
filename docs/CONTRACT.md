@@ -54,6 +54,7 @@ Optional console: `MODEL_DIR` (default `/srv/models`, Tier 2/3 artifacts), `LOG_
 | `GET /install.sh` (no `/api/v1` prefix) | none | agent installer (Linux + macOS), `text/x-shellscript` |
 | `GET /install.ps1` (no `/api/v1` prefix) | none | Windows agent installer, `text/plain` |
 | `GET /downloads/cybertron-agent.tar.gz` | none | agent source tarball; top-level dir `agent/` |
+| `GET /downloads/agent-version.txt` | none | `text/plain` `X.Y.Z\n`: `__version__` read from the served tarball's `agent/cybertron_agent/__init__.py`; 404 if absent/unreadable. Polled hourly by each agent's updater, which re-runs the installer when it differs from the installed version |
 
 Tenant isolation: every user-auth endpoint filters by the caller's `user_id`; other tenants' ids → 404.
 

@@ -172,9 +172,9 @@ def live(tmp_path_factory):
 
 def test_enroll_and_heartbeat(live):
     st = live.state()
-    assert st["enrolls"][0]["name"] == "it-agent" and st["enrolls"][0]["agent_version"] == "0.9.2"
+    assert st["enrolls"][0]["name"] == "it-agent" and st["enrolls"][0]["agent_version"] == "0.9.3"
     hb = st["heartbeats"][-1]
-    assert hb["hostname"] and hb["os"] and hb["agent_version"] == "0.9.2"
+    assert hb["hostname"] and hb["os"] and hb["agent_version"] == "0.9.3"
     assert isinstance(hb["ips"], list) and hb["ips"], "heartbeat should report local IPs"
 
 

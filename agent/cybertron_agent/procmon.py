@@ -6,6 +6,7 @@ import hashlib
 import logging
 import os
 import re
+import sys
 import threading
 import time
 from collections import Counter
@@ -23,9 +24,7 @@ _RULES = [
     (re.compile(r"(?i)(bearer\s+)\S+"), r"\1***"),
     (re.compile(r"(?i)(://[^/\s:@]+:)[^@\s/]+@"), r"\1***@"),
     (  # key=value / key: value
-        re.compile(
-            r"(?i)([\w.-]*(?:password|passwd|pwd|token|secret|key|auth)[\w.-]*\s*[=:]\s*)\S+"
-        ),
+        re.compile(r"(?i)((?:password|passwd|pwd|token|secret|key|auth)[\w.-]*\s*[=:]\s*)\S+"),
         r"\1***",
     ),
     (  # --password value
@@ -38,6 +37,9 @@ _RULES = [
 
 
 def mask_cmdline(s: str) -> str:
+    # Cut first: matching time grows with the square of the length, and one long encoded
+    # command (30,000 characters) froze the whole agent for minutes.
+    s = s[:4096]
     for rx, rep in _RULES:
         s = rx.sub(rep, s)
     return s[:1024]
@@ -184,7 +186,7 @@ def build_event(
             "rss_mb": round(_g(lambda: proc.memory_info().rss, 0) / 1048576, 1),
             # Windows has handles, not fds
             "num_fds": _g(getattr(proc, "num_fds", None) or proc.num_handles, 0),
-            "open_files": [f.path for f in _g(proc.open_files, [])[:20]],
+            "open_files": _g(lambda: open_files(proc), [])[:20],
             "connections": conns[:20],
             "children": children,
         }
@@ -197,6 +199,14 @@ def build_event(
         if host_ns is not None:
             ev["mnt_ns_host"] = host_ns
         return ev
+
+
+def open_files(proc: psutil.Process) -> list[str]:
+    """Paths the process has open; always [] on Windows, where psutil can block the whole agent
+    (it holds the interpreter lock) for minutes: no check-ins, no flows."""
+    if sys.platform == "win32":
+        return []
+    return [f.path for f in proc.open_files()]
 
 
 class ProcMon:

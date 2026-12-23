@@ -1,10 +1,12 @@
 import os
 import struct
 import sys
+import time
 
+import psutil
 import pytest
 
-from cybertron_agent import execwatch, filewatch
+from cybertron_agent import execwatch, filewatch, procmon
 from cybertron_agent.buffer import FlowBuffer
 from cybertron_agent.platforms import current
 from cybertron_agent.procmon import ProcMon, SockTable, build_event, mask_cmdline
@@ -167,3 +169,23 @@ def test_file_watch_folder_becoming_readable_is_baseline(tmp_path):
         assert fw.scan() == []  # access lost: no "deleted"
     finally:
         locked.chmod(0o755)
+
+
+def test_windows_never_asks_for_open_files(monkeypatch):
+    """That call froze the whole Windows agent for minutes ("Not checking in")."""
+
+    def boom(self):
+        raise AssertionError("open_files called on Windows")
+
+    monkeypatch.setattr(psutil.Process, "open_files", boom)
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert procmon.open_files(psutil.Process()) == []
+    assert filewatch.FileWatch._owner("C:/x") == {}
+
+
+@pytest.mark.parametrize("arg", ["a" * 32000, "-" * 32000, "--" + "key" * 10000])
+def test_masking_a_very_long_command_is_fast(arg):
+    """An encoded PowerShell command this long froze the agent for minutes."""
+    t = time.perf_counter()
+    out = mask_cmdline(f"powershell --token hunter2 {arg}")
+    assert time.perf_counter() - t < 2 and "hunter2" not in out and len(out) == 1024

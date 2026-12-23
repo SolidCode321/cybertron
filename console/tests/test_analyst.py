@@ -375,8 +375,7 @@ def test_intel_parsing_and_lookup():
     feeds = {
         "https://feodotracker.abuse.ch/downloads/ipblocklist.txt": "203.0.113.9\n",
         "https://www.spamhaus.org/drop/drop.txt": "192.0.2.0/24 ; SBL1\n",
-        "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-hosts-online.txt":
-            "# Title: Online Malicious Hosts Blocklist\n0.0.0.0 evil.example.com\n",
+        "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-hosts-online.txt": "# Title: Online Malicious Hosts Blocklist\n0.0.0.0 evil.example.com\n",
     }
 
     def fetch(url):

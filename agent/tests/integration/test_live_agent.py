@@ -259,7 +259,7 @@ def test_https_flow_is_named_without_npcap(live):
     flow = _wait(
         lambda: next((f for f in live.state()["flows"]
                       if f["dst_port"] == 443 and f["src_port"] == sport), None),
-        60, "our flow to port 443", every=2,
+        180, "our flow to port 443", every=3,  # Windows lists a closed connection up to 2 min
     )  # fmt: skip
     assert flow["requested_server_name"] == "example.com", flow
 

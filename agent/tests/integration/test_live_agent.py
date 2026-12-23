@@ -345,9 +345,10 @@ def test_short_lived_processes_are_captured(live):
                   [(e["pid"], e["ppid"], e["name"]) for e in ex if "who" in e["name"]][:20],
                   "last:", [(e["pid"], e["name"]) for e in ex[-15:]])  # fmt: skip
             raise
-        ev = next(e for e in _execs(live) if e["pid"] == pids[-1])
+        me = os.getpid()  # Windows reuses process ids quickly: the parent tells ours apart
+        ev = next(e for e in _execs(live) if (e["pid"], e["ppid"]) == (pids[-1], me))
         assert ev["cmdline"].lower().startswith(("net user", "id")) or "net" in ev["name"], ev
-        assert ev["ppid"] == os.getpid() and ev["user"], ev
+        assert ev["user"], ev
     else:  # pid poll fallback: only processes that live a while are guaranteed
         slow = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.6)"])
         _wait(lambda: slow.pid in {e["pid"] for e in _execs(live)}, 30, "a 0.6 s process")

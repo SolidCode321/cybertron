@@ -960,7 +960,7 @@ true_positive → escalated (notify as today); otherwise open/uncertain.
 
 ## Enrichment (`app/analyst/intel.py`)
 Free feeds, no keys, refreshed every 6 h into Redis/DB: abuse.ch Feodo Tracker IP blocklist,
-FireHOL level1, Spamhaus DROP (CIDRs), URLhaus hostfile (domains). Lookups for incident IPs/domains.
+FireHOL level1, Spamhaus DROP (CIDRs), URLhaus hosts (domains, via the keyless malware-filter copy). Lookups for incident IPs/domains.
 Agent adds `exe_sha256` to process events for executables ≤ 50 MB (cached by path+mtime).
 
 ## L2 investigation report (`app/analyst/investigate.py`), stored in `incidents.report`

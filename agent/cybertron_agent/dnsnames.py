@@ -2,8 +2,8 @@
 
 Two feeds fill one bounded ip -> name map:
 * packet capture: DNS responses seen by nfstream (``DnsNamePlugin``);
-* Windows connection-table mode: the OS resolver cache (``DnsCachePoller``).
-Limit: browsers using DNS-over-HTTPS bypass both, so their names come only from SNI.
+* Windows connection-table mode: the OS resolver cache (``DnsCachePoller``). Browsers bypass it;
+  winsni reads their site names from the connections themselves.
 """
 
 from __future__ import annotations
@@ -197,7 +197,8 @@ class DnsCachePoller:
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )  # fmt: skip
             for ip, name in parse_dns_cache_json(r.stdout):
-                self.names.put(ip, name)
+                if self.names.get(ip) is None:  # never over a name seen on the wire
+                    self.names.put(ip, name)
         except Exception as exc:  # never take the collector down
             log.debug("DNS cache read failed: %s", exc)
 

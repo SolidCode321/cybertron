@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -171,9 +172,9 @@ def live(tmp_path_factory):
 
 def test_enroll_and_heartbeat(live):
     st = live.state()
-    assert st["enrolls"][0]["name"] == "it-agent" and st["enrolls"][0]["agent_version"] == "0.9.0"
+    assert st["enrolls"][0]["name"] == "it-agent" and st["enrolls"][0]["agent_version"] == "0.9.1"
     hb = st["heartbeats"][-1]
-    assert hb["hostname"] and hb["os"] and hb["agent_version"] == "0.9.0"
+    assert hb["hostname"] and hb["os"] and hb["agent_version"] == "0.9.1"
     assert isinstance(hb["ips"], list) and hb["ips"], "heartbeat should report local IPs"
 
 
@@ -245,6 +246,22 @@ def test_flows_arrive_with_contract_schema(live):
             assert flow["dst2src_bytes"] > 0 and flow["bidirectional_packets"] > 0, flow
     else:
         assert flow["bidirectional_packets"] > 0 and flow.get("features")
+
+
+@pytest.mark.skipif(sys.platform != "win32" or not ADMIN, reason="Windows, admin")
+def test_https_flow_is_named_without_npcap(live):
+    s = ssl.create_default_context().wrap_socket(
+        socket.create_connection(("example.com", 443), 10), server_hostname="example.com"
+    )
+    sport = s.getsockname()[1]
+    time.sleep(3)
+    s.close()
+    flow = _wait(
+        lambda: next((f for f in live.state()["flows"]
+                      if f["dst_port"] == 443 and f["src_port"] == sport), None),
+        180, "our flow to port 443", every=3,  # Windows lists a closed connection up to 2 min
+    )  # fmt: skip
+    assert flow["requested_server_name"] == "example.com", flow
 
 
 def test_kill_process(live):

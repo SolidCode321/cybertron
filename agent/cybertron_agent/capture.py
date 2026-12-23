@@ -105,9 +105,12 @@ def capture_flows(
     CAPTURE["flows"] = "conntable"
     wfp = names = None
     if sys.platform == "win32":
-        names = NameMap()
+        names = NameMap(size=16384)  # holds connections as well as addresses
         DnsCachePoller(names).start()
         from cybertron_agent.winevents import ConnAuditWatch
+        from cybertron_agent.winsni import SniWatch
+
+        SniWatch(names).start()
 
         wfp = ConnAuditWatch(on_working=lambda: CAPTURE.update(flows="conntable+firewall_log"))
         if not wfp.start():

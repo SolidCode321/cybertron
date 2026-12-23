@@ -25,6 +25,7 @@ from collections.abc import Iterator
 import psutil
 
 from cybertron_agent.dnsnames import fill_name
+from cybertron_agent.winsni import conn_key
 
 log = logging.getLogger(__name__)
 
@@ -184,7 +185,13 @@ def wfp_record(ev: dict, key: tuple) -> dict:
 
 
 def _named(rec: dict, names) -> dict:
-    return fill_name(rec, names.get(rec["dst_ip"])) if names is not None else rec
+    if names is None:
+        return rec
+    conn = conn_key(rec["src_port"], rec["dst_ip"])
+    name = names.get(conn) or names.get(rec["dst_ip"])
+    if name:
+        names.put(conn, name)  # a long connection keeps one name across its exports
+    return fill_name(rec, name)
 
 
 WFP_DELAY_MS = 1500  # an event waits this long, so the table has had a sample to show it
@@ -216,7 +223,7 @@ def conntable_flows(
     """Yield FlowRecords forever: a flow ends when its connection leaves the table, or is
     exported (and restarted) every ``active_timeout`` seconds like nfstream does. ``wfp``
     (anything with ``drain() -> [event]``) adds the connections the table did not show;
-    ``names`` (a dnsnames.NameMap) names each flow's remote address."""
+    ``names`` (a dnsnames.NameMap) names each flow: by its connection (winsni), else address."""
     stats = _stats() if stats is None else stats or None
     sleep = sleep or time.sleep
     flows: dict[tuple, dict] = {}

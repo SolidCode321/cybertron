@@ -128,12 +128,14 @@ jobs:
             --python-version 3.12 --python-platform linux -q -o audit/agent.txt
           uv pip compile ml/pyproject.toml --extra train --extra dev \
             --python-version 3.12 --python-platform linux -q -o audit/ml.txt
+      # CVE-2026-137940: pillow ImageMath crash, no fixed release yet. Only ml/ training pulls
+      # pillow in (via matplotlib) and nothing here uses ImageMath. Remove once a fix is out.
       - name: pip-audit (console, agent, ml)
         run: |
           for f in audit/console.txt audit/agent.txt audit/ml.txt; do
             echo "::group::$f"
             uvx "pip-audit==${PIP_AUDIT_VERSION}" -r "$f" --no-deps --disable-pip \
-              --progress-spinner off
+              --progress-spinner off --ignore-vuln CVE-2026-137940
             echo "::endgroup::"
           done
       - uses: actions/setup-node@v4

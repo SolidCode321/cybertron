@@ -535,6 +535,10 @@ class FlowRecord(BaseModel):
     requested_server_name: CleanStr | None = Field(default=None, max_length=255)
     features: dict[FeatureKey, FiniteFloat] | None = Field(default=None, max_length=MAX_FEATURES)
     process: FlowProcess | None = None
+    # How the agent saw it: "conntable" / "wfp" (Windows without a packet driver) = sizes are
+    # missing or partial. ``blocked``: the firewall refused it. Detection only, not stored.
+    capture: CleanStr | None = Field(default=None, max_length=32)
+    blocked: bool | None = None
 
     @field_validator("src_ip", "dst_ip", "src_mac")
     @classmethod

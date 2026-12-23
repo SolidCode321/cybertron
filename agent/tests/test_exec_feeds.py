@@ -236,3 +236,31 @@ def test_conn_watch_queues_and_drains():
     assert w.poll() == 2 and ok == [1]
     got = w.drain()
     assert [g["record"] for g in got] == [2, 3] and w.drain() == []
+
+
+def test_skipped_events_neither_rewind_nor_stall_the_reader():
+    """The site-name reader makes Windows log protocol-0 events. One of them being the newest
+    looked like a cleared log: everything was read, and sent, again every 30 s (0.9.1)."""
+
+    class Api:
+        records = [wfp(rec=i) for i in range(1, 4)]
+
+        def query(self, xpath, reverse=False, limit=500):
+            if reverse:
+                return self.records[-1:]
+            n = int(xpath.split("EventRecordID>")[1].split(")")[0])
+            return [x for x in self.records if winevents.record_id(x) > n][:limit]
+
+    api = Api()
+    w = winevents.ConnAuditWatch(api=api)
+    assert w.start()
+    w.stop()
+    w.LIMIT = 2
+    skipped = [wfp(eid=5157, rec=i, proto=0) for i in range(4, 40)]
+    api.records = [*api.records, *skipped[:-1], wfp(rec=50), wfp(eid=5157, rec=51, proto=0)]
+    for _ in range(4):
+        w.poll()
+    assert [g["record"] for g in w.drain()] == [50]
+    w._quiet_since -= 60
+    w.poll()  # quiet for a while: checks whether the log was cleared
+    assert w.last == 51 and w.poll() == 0 and w.drain() == []

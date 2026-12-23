@@ -206,8 +206,7 @@ def process_message(
             # fall through and raise a fresh alert for this occurrence.
         session.flush()  # assign flow.id
         proc = (_rec.get("process") or {}).get("name")
-        if proc:
-            verdict.reason = f"{verdict.reason} (program: {proc})"
+        reason = f"{verdict.reason} (program: {proc})" if proc else verdict.reason
         alert = Alert(
             user_id=user_id,
             agent_id=agent_id,
@@ -217,7 +216,7 @@ def process_message(
             confidence=verdict.confidence,
             tier=verdict.tier or "rules",
             kind=verdict.kind,
-            reason=verdict.reason[:512],
+            reason=reason[:512],
             src_ip=flow.src_ip,
             dst_ip=flow.dst_ip,
             dst_port=flow.dst_port,

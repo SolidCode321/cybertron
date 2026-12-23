@@ -37,7 +37,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.detection.baselines import ActiveBaseline, BaselineCache
-from app.detection.behaviour import BehaviourDetectors
+from app.detection.behaviour import BehaviourDetectors, is_approximate, is_local
 from app.detection.models import BENIGN, ModelBundle, load_models
 from app.detection.verdict import TierName, Verdict, VerdictLabel
 from app.models import Rule
@@ -261,6 +261,9 @@ class PortScanDetector:
     * horizontal: one src hitting the same dst_port on > ``threshold`` distinct dst IPs
     Only TCP/UDP flows count; horizontal additionally only counts probe-sized flows and skips
     chatty discovery/infra ports (DNS, NTP, mDNS, SSDP...) to keep false positives down.
+    Browsing is not a sweep: browsers open spare connections they never use, so an internet host
+    the device looked up by name is skipped, and so is any web (80/443) one when the agent has no
+    packet capture (its sizes are missing, not small). Hosts on the home network always count.
     Event time is the console's receive time (``now``, or ``clock()`` when not given), never the
     agent-reported ``flow_start_ms`` (DG-3): a forged timestamp cannot spread a scan out of the
     window. Keys and entries are bounded (``max_keys``, oldest key evicted first).
@@ -268,6 +271,7 @@ class PortScanDetector:
 
     SCAN_PROTOCOLS = frozenset({6, 17})
     HORIZONTAL_IGNORED_PORTS = frozenset({53, 67, 68, 123, 137, 138, 1900, 5353, 5355})
+    WEB_PORTS = frozenset({80, 443})
     PROBE_MAX_PACKETS = 4
 
     def __init__(
@@ -368,7 +372,15 @@ class PortScanDetector:
             )
 
         packets = int(flow.get("bidirectional_packets") or 0)
-        if packets <= self.PROBE_MAX_PACKETS and dport not in self.HORIZONTAL_IGNORED_PORTS:
+        browsing = not is_local(dst) and (
+            bool(flow.get("requested_server_name"))
+            or (dport in self.WEB_PORTS and is_approximate(flow))
+        )
+        if (
+            packets <= self.PROBE_MAX_PACKETS
+            and dport not in self.HORIZONTAL_IGNORED_PORTS
+            and not browsing
+        ):
             n_hosts = self._touch(self._horizontal, (agent, src, dport), dst, ts, horizon)
             if n_hosts > self.threshold:
                 return self._verdict(

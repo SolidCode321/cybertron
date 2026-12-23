@@ -312,6 +312,8 @@ class _FlowView:
     down_packets: int | None = None
     total_bytes: int = 0
     duration_s: float | None = None
+    approximate: bool = False
+    blocked: bool = False
 
     @property
     def client_packets(self) -> int:
@@ -342,6 +344,11 @@ class _FlowView:
         return False  # cannot tell: never treated as a completed login exchange
 
 
+def is_approximate(flow: dict[str, Any]) -> bool:
+    """Seen in the OS connection table / firewall log, not on the wire: sizes can be missing."""
+    return flow.get("capture") in ("conntable", "wfp")
+
+
 def _duration_s(flow: dict[str, Any]) -> float | None:
     d = _int(flow.get("duration_ms"))
     if d is None:
@@ -370,6 +377,8 @@ def _view(agent_id: uuid.UUID | str, flow: dict[str, Any]) -> _FlowView | None:
             down_packets=_int(flow.get("dst2src_packets")),
             total_bytes=int(flow.get("bidirectional_bytes") or 0),
             duration_s=_duration_s(flow),
+            approximate=is_approximate(flow),
+            blocked=bool(flow.get("blocked")),
         )
     except (KeyError, TypeError, ValueError):
         return None
@@ -465,6 +474,10 @@ class BruteForceDetector(_Detector):
        ``1 + duration / bruteforce_fail_delay_s`` attempts. A fast successful login (< 1 s) is
        always one attempt, whatever its packet count; when a server does not delay failures
        this degrades to counting connections (the previous behaviour).
+    4. A device **without packet capture** (:func:`is_approximate`) often reports no sizes. Such a
+       connection to a login port on the home network, not refused by the firewall, counts as one
+       attempt; the reason then says "possible". Cloud mail/git/database servers are left out:
+       many connections to those are normal and their size is what tells them apart.
 
     Fires at >= ``bruteforce_min_attempts`` estimated attempts over >= ``bruteforce_min_sessions``
     sessions within ``bruteforce_window_s``; malicious at ``bruteforce_malicious_attempts``.
@@ -481,8 +494,10 @@ class BruteForceDetector(_Detector):
     def session_attempts(self, f: _FlowView) -> int:
         """Estimated login attempts in this flow (0 = not a login exchange)."""
         cfg = self.cfg
-        if f.proto != 6 or f.dport not in cfg.bruteforce_ports or not f.two_way_payload:
+        if f.proto != 6 or f.dport not in cfg.bruteforce_ports:
             return 0
+        if not f.two_way_payload:
+            return int(f.approximate and not f.blocked and is_local(f.dst, cfg.local_networks))
         prof = self.profile(f.dport)
         client = f.client_packets
         if prof is self.generic:
@@ -506,7 +521,7 @@ class BruteForceDetector(_Detector):
         events: deque = self.keys.touch(
             (f.agent, f.src, f.dst, f.dport), now, lambda: deque(maxlen=self.max_events)
         )
-        events.append((now, attempts))
+        events.append((now, attempts, not f.two_way_payload))
         horizon = now - self.window_s
         while events and events[0][0] < horizon:
             events.popleft()
@@ -519,11 +534,13 @@ class BruteForceDetector(_Detector):
         target = f"{f.dst}:{f.dport}" + (f" ({service})" if service else "")
         count = f"{n} login attempts" if sessions == n else f"about {n} login attempts"
         over = f" over {sessions} connections" if sessions != n else ""
+        reason = f"Password guessing: {count} from {f.src} to {target}{over} "
+        if any(e[2] for e in events):
+            reason = f"Possible password guessing: {sessions} connections from {f.src} to {target} "
         return Verdict(
             "malicious" if malicious else "suspicious",
             0.95 if malicious else 0.8,
-            f"Password guessing: {count} from {f.src} to {target}{over} "
-            f"in {fmt_duration(self.window_s)}",
+            reason + f"in {fmt_duration(self.window_s)}",
             "rules",
             key=KIND_BRUTE_FORCE,
             kind=KIND_BRUTE_FORCE,

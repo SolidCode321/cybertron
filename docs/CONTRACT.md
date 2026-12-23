@@ -212,7 +212,8 @@ human wording lives in the dashboard (so copy can change without backend changes
   and returned on `GET /agents` rows as `capture: {}`. `flows`: `packets` (nfstream) |
   `conntable` | `conntable+firewall_log`; `exec`: `kernel` | `audit_log` | `eslogger` | `polling`.
   The agent re-sends within 30 s when it changes. Flow records may carry `"capture": "wfp"`
-  (Windows firewall log, zero-length, `blocked: true` for 5157); the console ignores both fields.
+  (Windows firewall log, zero-length, `blocked: true` for 5157) or `"conntable"`; detection uses
+  both fields (sizes are missing, not small), they are not stored.
 - The agent sends it at start and every 10 minutes (non-fatal on failure; older consoles → 404 is ignored).
   IPs = all non-loopback, non-link-local IPv4/IPv6 addresses of the host's interfaces.
 
@@ -530,6 +531,9 @@ Byte counts are payload bytes (`accounting_mode=3`), so "payload" below means re
   ≥ `BRUTEFORCE_MIN_ATTEMPTS`=10 estimated attempts over ≥ `BRUTEFORCE_MIN_SESSIONS`=3 sessions in
   120 s (malicious ≥ 50). Reason: "Password guessing: about 27 login attempts from A to B:22 (SSH)
   over 9 connections in 2 min" (plain "N login attempts" when every session counted one).
+  Flows with `capture` `conntable`/`wfp` (no packet capture, sizes missing) count one attempt per
+  connection that was not `blocked`, only to a home-network address; reason "Possible password
+  guessing: 84 connections from A to B:3389 (Remote Desktop) in 2 min".
 - **Flood / DoS** (`kind=dos`, group src,dst,port, cooldown `FLOOD_COOLDOWN_S`=600): per
   (src, dst, dst_port, protocol) in `FLOOD_WINDOW_S`=30 s, ≥ `FLOOD_MIN_CONNECTIONS`=200 flows
   ("Connection flood: …", malicious ≥ `FLOOD_MALICIOUS_CONNECTIONS`=1000) or
@@ -1030,7 +1034,7 @@ Audit actions: `incident_status`, `response_action`, `response_undo`.
 Same FlowRecord / HostEvent / action contract on every OS; see agent/README.md "macOS and
 Windows". Differences visible to the console: `source="exec"` off Linux comes from a 250 ms pid
 watcher; Windows agents without Npcap send connection-table flows (no `features`, extra field
-`"capture": "conntable"`, ignored by the console); macOS blocks use pf anchor
+`"capture": "conntable"`); macOS blocks use pf anchor
 `com.apple/cybertron` table `cybertron_block`, Windows uses firewall rules `CyberTron-block-<ip>`;
 on both the agent removes expired blocks itself. Quarantine lives in the OS state dir
 (`/var/lib/cybertron/quarantine`, `%ProgramData%\CyberTron\quarantine`).

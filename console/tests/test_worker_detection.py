@@ -68,6 +68,41 @@ def test_vertical_port_scan_creates_exactly_one_alert(db, tenant):
     assert suspicious == 5  # ports 21..25 are all labelled, but only one alert is raised
 
 
+def test_alert_names_the_program_and_keeps_every_flow(db, tenant):
+    # Naming the program crashed the worker, which then set aside the whole batch (flows too).
+    user, agent = tenant
+    proc = {"pid": 7, "name": "sshd.exe", "exe": "C:/sshd.exe"}
+    scan = [
+        make_flow(src_ip="10.0.0.66", dst_ip="192.168.1.10", dst_port=1000 + i, process=proc)
+        for i in range(25)
+    ]
+    assert process_message(db, DetectionEngine(), _msg(user, agent, scan))["flows"] == 25
+    assert db.scalars(select(Alert)).one().reason.endswith("(program: sshd.exe)")
+
+
+@pytest.mark.parametrize(
+    ("kw", "is_scan"),
+    [
+        ({"requested_server_name": "a.example"}, False),  # spare browser connections (macOS)
+        ({"capture": "conntable"}, False),  # browsing, seen without packet capture (Windows)
+        ({}, True),  # raw addresses on the wire: a sweep
+        ({"capture": "conntable", "dst_port": 445}, True),  # a worm on Windows
+        ({"capture": "conntable", "net": "192.168.1"}, True),  # looking round the home network
+        ({"requested_server_name": "nas.lan", "net": "192.168.1"}, True),
+    ],
+)
+def test_browsing_is_not_a_horizontal_scan(kw, is_scan):
+    det, agent = PortScanDetector(), uuid.uuid4()
+    kw = dict(kw)
+    net = kw.pop("net", "93.184.216")
+    base = {"requested_server_name": None, "dst_port": 443, "bidirectional_packets": 2}
+    hits = [
+        det.observe(agent, make_flow(**(base | kw | {"dst_ip": f"{net}.{i}"})), now=1_000.0 + i)
+        for i in range(1, 41)
+    ]
+    assert any(hits) is is_scan
+
+
 def test_horizontal_scan_and_window_expiry():
     det = PortScanDetector()
     agent = uuid.uuid4()

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import ntpath
+import re
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -132,6 +133,11 @@ class _Wevt:
         return buf.value
 
 
+def record_id(xml: str) -> int:
+    m = re.search(r"<EventRecordID>(\d+)<", xml)
+    return int(m[1]) if m else 0
+
+
 class SecurityLogWatch:
     """Polls Security-log records of ``EVENT_IDS`` newer than the bookmark and hands each
     parsed one to ``on_record``.
@@ -164,8 +170,7 @@ class SecurityLogWatch:
 
     def _latest(self) -> int:
         got = self.api.query(f"*[System[({self._ids()})]]", reverse=True, limit=1)
-        rec = self.parse(got[0]) if got else None
-        return rec["record"] if rec else 0
+        return record_id(got[0]) if got else 0
 
     def start(self) -> bool:
         try:
@@ -183,10 +188,11 @@ class SecurityLogWatch:
             xp = f"*[System[({self._ids()}) and (EventRecordID>{int(self.last)})]]"
             got = self.api.query(xp, limit=self.LIMIT)
             for xml in got:
+                # Also for events we skip: a run of them must not stall or rewind the reader.
+                self.last = max(self.last, record_id(xml))
                 rec = self.parse(xml)
                 if rec is None:
                     continue
-                self.last = max(self.last, rec["record"])
                 n += 1
                 try:
                     self.on_record(rec)

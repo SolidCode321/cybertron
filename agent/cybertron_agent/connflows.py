@@ -10,7 +10,7 @@ FlowRecord with the same schema as nfstream's. What is approximate (README "Flow
 On Windows the firewall's connection log (events 5156/5157, see winevents.ConnAuditWatch) fills
 the first and last gap: a connection the table never showed (sub-second TCP, UDP) or an inbound
 probe the firewall blocked becomes a zero-length record with ``"capture": "wfp"``.
-Every table record carries ``"capture": "conntable"`` (ignored by today's console) and the owning
+Every table record carries ``"capture": "conntable"`` (the console's rules use it) and the owning
 process, which is known here directly.
 """
 

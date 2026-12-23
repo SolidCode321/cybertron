@@ -26,6 +26,7 @@ from app.detection.behaviour import (
 )
 from app.detection.engine import AlertAggregator, DetectionEngine, PortScanDetector, Verdict
 from app.models import Alert, Flow, Rule
+from app.schemas import FlowRecord
 from app.worker import process_message
 from tests.conftest import make_flow
 from tests.test_ml_engine import FakeClock, _msg, fake_bundle, tenant  # noqa: F401 - fixture
@@ -110,6 +111,44 @@ def test_brute_force_fires_with_plain_reason():
         f"Password guessing: 34 login attempts from {ATTACKER} to {VICTIM}:22 (SSH) in 2 min"
     )
     assert v.group == (ATTACKER, VICTIM, 22) and v.cooldown_s == 600
+
+
+def _rdp_no_sizes(i, **kw):
+    """What a Windows agent without packet capture reported for a real attack (2026-12-22)."""
+    base = dict(
+        src_ip="203.0.113.50", src_port=28000 + i, dst_ip=VICTIM, dst_port=3389,
+        requested_server_name=None, capture="conntable", duration_ms=20_053,
+        bidirectional_packets=5, bidirectional_bytes=0,
+        src2dst_packets=1, src2dst_bytes=0, dst2src_packets=4, dst2src_bytes=0,
+    )  # fmt: skip
+    # Through the schema: it used to drop ``capture``, so the rule never saw it.
+    return FlowRecord.model_validate(make_flow(**(base | kw))).model_dump(exclude_none=True)
+
+
+def test_brute_force_seen_without_packet_capture():
+    det = _det()
+    hits = [det.observe(AGENT, _rdp_no_sizes(i), now=T0 + i) for i in range(50)]
+    assert all(v is None for v in hits[:9])
+    assert (hits[9].verdict, hits[9].kind) == ("suspicious", "brute_force")
+    assert hits[49].verdict == "malicious"
+    assert hits[49].reason == (
+        f"Possible password guessing: 50 connections from 203.0.113.50 to {VICTIM}:3389 "
+        "(Remote Desktop) in 2 min"
+    )
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"capture": None},  # real packet capture: no data means no login exchange
+        {"capture": "wfp", "blocked": True},  # the firewall refused it
+        {"dst_ip": "93.184.216.34", "dst_port": 993},  # a mail app and its cloud server
+    ],
+)
+def test_no_size_connections_that_are_not_login_attempts(kw):
+    det = _det()
+    hits = [det.observe(AGENT, _rdp_no_sizes(i, **kw), now=T0 + i) for i in range(60)]
+    assert not [v for v in hits if v is not None and v.kind == "brute_force"]
 
 
 def test_brute_force_malicious_above_high_threshold():

@@ -27,7 +27,11 @@ FEEDS = {
         "ips",
     ),
     "spamhaus_drop": ("https://www.spamhaus.org/drop/drop.txt", "drop"),
-    "urlhaus": ("https://urlhaus.abuse.ch/downloads/hostfile/", "hosts"),
+    # abuse.ch's own export needs an account key since 2026-10-21; this CC0 copy does not
+    "urlhaus": (
+        "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-hosts-online.txt",
+        "hosts",
+    ),
 }
 _cache: dict[str, tuple[str, list]] = {}  # feed -> (stamp, parsed networks)
 

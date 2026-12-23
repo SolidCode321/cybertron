@@ -246,7 +246,9 @@ service, remove the firewall entries, the code, the config/buffer/quarantine and
   fills that gap: a connection the table never showed (sub-second TCP, UDP) or an inbound probe
   the firewall dropped becomes a zero-length record with `"capture": "wfp"` (sizes unknown; a
   blocked probe counts as one unanswered packet), so port scans against a firewalled Windows
-  machine are seen. Install Npcap yourself to get full nfstream flows: the dashboard says so on
+  machine are seen. Site names (since 0.9.1) are read from the start of each outgoing IPv4 HTTPS
+  connection through a raw socket, as Administrator and without a driver; IPv6 and QUIC
+  connections only get the name last seen for their address. Install Npcap yourself to get full nfstream flows: the dashboard says so on
   the device card while it is missing.
 * *macOS*: if libpcap cannot open the interface the same fallback is used, with 0 byte counts.
   Without Full Disk Access the exec feed falls back to the 100 ms pid watcher; the agent retries

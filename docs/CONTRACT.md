@@ -839,7 +839,7 @@ port, threads ×2, CPU ≥ 80 % for ≥ 30 s, exe deleted). Fields (optional unl
 | `cpu_pct` | float | over the last poll interval |
 | `rss_mb` | float | |
 | `num_fds` | int | |
-| `open_files` | list[str] | ≤ 20 paths (regular files only) |
+| `open_files` | list[str] | ≤ 20 paths (regular files only; empty on Windows since 0.9.3) |
 | `connections` | list[{`proto`,`laddr`,`lport`,`raddr`,`rport`,`status`}] | ≤ 20 |
 | `children` | int | live child count |
 

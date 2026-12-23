@@ -10,11 +10,13 @@ import hashlib
 import logging
 import os
 import stat
+import sys
 import time
 
 import psutil
 
 from cybertron_agent.platforms import current as _plat
+from cybertron_agent.procmon import open_files
 
 log = logging.getLogger(__name__)
 
@@ -166,11 +168,13 @@ class FileWatch:
 
     @staticmethod
     def _owner(path: str) -> dict:
-        """Best effort: a process that has the file open right now."""
+        """Best effort: a process that has the file open right now (not on Windows)."""
+        if sys.platform == "win32":
+            return {}
         try:
             for p in psutil.process_iter(["pid", "name"]):
                 try:
-                    if any(f.path == path for f in p.open_files()):
+                    if path in open_files(p):
                         return {"by_pid": p.info["pid"], "by_name": p.info["name"]}
                 except (psutil.Error, OSError):
                     continue

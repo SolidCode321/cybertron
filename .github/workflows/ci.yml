@@ -51,16 +51,39 @@ jobs:
       - run: ruff check .
       - run: pytest -q
 
+  agent-oses:
+    # GitHub often has no free Mac and cancels the job after 15 minutes, which fails the run.
+    # So test on a Mac only when the agent or this file changed; when unsure, test.
+    name: Choose agent systems
+    runs-on: ubuntu-24.04
+    outputs:
+      os: ${{ steps.pick.outputs.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: pick
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          os='["ubuntu-24.04","macos-latest","windows-latest"]'
+          if [ -n "$BASE" ] && files=$(git diff --name-only "$BASE"...HEAD) &&
+            ! grep -qE '^(agent/|\.github/workflows/ci\.yml$)' <<<"$files"; then
+            os='["ubuntu-24.04","windows-latest"]'
+          fi
+          echo "os=$os" | tee -a "$GITHUB_OUTPUT"
+
   agent-os:
     # Same agent on every OS: unit tests, then the real agent against a fake console with the
     # real firewall (nftables / pf / Windows Firewall), real kills and quarantines, then the
     # one-line installer -> running service -> uninstall (macOS launchd, Windows task).
     name: Agent on ${{ matrix.os }} (tests + live integration + installer)
+    needs: agent-oses
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        os: ${{ fromJSON(needs.agent-oses.outputs.os) }}
     defaults:
       run:
         working-directory: agent

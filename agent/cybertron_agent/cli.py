@@ -1,4 +1,4 @@
-"""cybertron-agent command line: enroll | run | status."""
+"""cybertron-agent command line: enroll | unenroll | run | status."""
 
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ from cybertron_agent.shipper import USER_AGENT, Shipper, make_session
 log = logging.getLogger("cybertron_agent")
 
 ENROLL_PATH = "/api/v1/agents/enroll"
+UNENROLL_PATH = "/api/v1/agents/unenroll"
 HEALTH_PATH = "/api/v1/health"
 
 
@@ -139,6 +140,27 @@ def cmd_enroll(args: argparse.Namespace) -> int:
     print(f"Config written to {path}")
     # Report IPs right away so the dashboard shows them before the service starts.
     send_heartbeat(session, console, api_key, verify_tls=verify)
+    return 0
+
+
+def cmd_unenroll(args: argparse.Namespace) -> int:
+    """Tell the console this device is gone (run by the uninstallers, which ignore failures)."""
+    try:
+        cfg = load_config(resolve_config_path(args.config))
+        _maybe_disable_tls_warnings(cfg.verify_tls)
+        resp = make_session().post(
+            cfg.console_url + UNENROLL_PATH,
+            headers={"Authorization": f"Bearer {cfg.api_key}", "User-Agent": USER_AGENT},
+            timeout=10,
+            verify=cfg.verify_tls,
+        )
+    except (ValueError, OSError) as exc:  # requests' errors are OSErrors
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if resp.status_code not in (204, 401):  # 401: already removed in the dashboard
+        print(f"error: HTTP {resp.status_code}", file=sys.stderr)
+        return 1
+    print("Device removed from the console")
     return 0
 
 
@@ -392,6 +414,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--insecure", action="store_true", help="skip TLS certificate verification (testing only)"
     )
     e.set_defaults(func=cmd_enroll)
+
+    u = sub.add_parser("unenroll", help="remove this device from the console (used on uninstall)")
+    u.add_argument("--config", help="config path")
+    u.set_defaults(func=cmd_unenroll)
 
     r = sub.add_parser("run", help="capture flows and ship them to the console")
     r.add_argument("--config", help="config path")

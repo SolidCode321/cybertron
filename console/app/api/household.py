@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 import redis
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi import status as http
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -23,7 +24,21 @@ from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.security import hash_secret
 from app.ingest.stream import get_redis
-from app.models import Agent, Alert, AuditEvent, Flow, HouseholdMember, Invite, Rule, User
+from app.models import (
+    Agent,
+    Alert,
+    AuditEvent,
+    EntityFeedback,
+    Flow,
+    HostEvent,
+    HouseholdMember,
+    Incident,
+    Invite,
+    ResponseAction,
+    Rule,
+    User,
+    Webhook,
+)
 from app.schemas import (
     AlertOut,
     AuditOut,
@@ -322,6 +337,13 @@ def list_audit(
 
 
 # ---------------------------------------------------------------- GDPR export
+def _dump(row, *skip: str) -> dict:
+    """Every column of a row as JSON types."""
+    return jsonable_encoder(
+        {c.key: getattr(row, c.key) for c in row.__table__.columns if c.key not in skip}
+    )
+
+
 @router.get("/account/export")
 def export_account(
     request: Request,
@@ -340,11 +362,15 @@ def export_account(
             "created_at": user.created_at.isoformat(),
             "email_verified": user.email_verified_at is not None,
             "totp_enabled": user.totp_enabled,
+            "google_account_id": user.google_sub,
             "plan": user.plan,
         },
         "membership": None if role == "owner" else {"owner_id": str(owner_id), "role": role},
         "notification_prefs": prefs_of(db, user.id).model_dump(),
     }
+    if role != "owner":
+        mine = select(AuditEvent).where(AuditEvent.actor_id == user.id)
+        data["my_activity"] = [_dump(e, "owner_id") for e in db.scalars(mine)]
     if role == "owner":
         cutoff = plans.history_cutoff(user.plan)
         agents = db.scalars(select(Agent).where(Agent.user_id == user.id)).all()
@@ -364,7 +390,36 @@ def export_account(
             "audit": [
                 a.model_dump(mode="json") for a in _audit_rows(db, user.id, EXPORT_MAX_FLOWS)
             ],
-            "flows": [FlowOut.model_validate(f).model_dump(mode="json") for f in flows],
+            "flows": [
+                FlowOut.model_validate(f).model_dump(mode="json")
+                | {"src_mac": f.src_mac, "process": f.process}
+                for f in flows
+            ],
+            "programs_and_files": [
+                _dump(e)
+                for e in db.scalars(
+                    select(HostEvent)
+                    .where(HostEvent.user_id == user.id, HostEvent.received_at >= cutoff)
+                    .order_by(HostEvent.received_at.desc(), HostEvent.id.desc())
+                    .limit(EXPORT_MAX_FLOWS)
+                )
+            ],
+            "incidents": [
+                _dump(i)
+                for i in db.scalars(
+                    select(Incident).where(
+                        Incident.user_id == user.id, Incident.last_seen >= cutoff
+                    )
+                )
+            ],
+            "actions": [
+                _dump(a)
+                for a in db.scalars(select(ResponseAction).where(ResponseAction.user_id == user.id))
+            ],
+            "marked_as_fine": list(
+                db.scalars(select(EntityFeedback.entity).where(EntityFeedback.user_id == user.id))
+            ),
+            "webhook_url": db.scalar(select(Webhook.url).where(Webhook.owner_id == user.id)),
         }
     audit.record(db, owner_id, user.id, "data_exported", None, request)
     db.commit()

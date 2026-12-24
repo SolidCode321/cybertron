@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 import redis
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -42,17 +42,19 @@ from app.core.security import (
 from app.ingest.stream import get_redis
 from app.models import (
     Agent,
-    Alert,
     AuditEvent,
-    DeviceBaseline,
     EnrollmentToken,
-    Flow,
+    EntityFeedback,
     HouseholdMember,
+    Incident,
     Invite,
+    NotificationPrefs,
     Rule,
     User,
     UserToken,
+    Webhook,
 )
+from app.retention import erase_agent
 from app.schemas import (
     DeleteAccountRequest,
     EmailChange,
@@ -454,14 +456,22 @@ def delete_me(
     db.execute(delete(AuditEvent).where(AuditEvent.owner_id == uid))
     db.execute(update(AuditEvent).where(AuditEvent.actor_id == uid).values(actor_id=None))
     db.execute(delete(UserToken).where(UserToken.user_id == uid))
-    db.execute(delete(Alert).where(Alert.user_id == uid))
-    db.execute(delete(Flow).where(Flow.user_id == uid))
+    # Other households' logs keep the event (who invited, when) but not this person's address.
+    db.execute(
+        update(AuditEvent)
+        .where(func.lower(AuditEvent.target) == user.email.lower())
+        .values(target=None)
+    )
+    for agent_id in db.scalars(select(Agent.id).where(Agent.user_id == uid)).all():
+        erase_agent(db, agent_id)
+    db.execute(delete(Incident).where(Incident.user_id == uid))
+    db.execute(delete(EntityFeedback).where(EntityFeedback.user_id == uid))
     db.execute(delete(Rule).where(Rule.user_id == uid))
-    db.execute(delete(DeviceBaseline).where(DeviceBaseline.user_id == uid))
+    db.execute(delete(NotificationPrefs).where(NotificationPrefs.user_id == uid))
+    db.execute(delete(Webhook).where(Webhook.owner_id == uid))
     db.execute(delete(EnrollmentToken).where(EnrollmentToken.user_id == uid))
     db.execute(delete(Invite).where(Invite.user_id == uid))
     db.execute(update(Invite).where(Invite.used_by_user_id == uid).values(used_by_user_id=None))
-    db.execute(delete(Agent).where(Agent.user_id == uid))
     db.execute(delete(User).where(User.id == uid))
     db.commit()
     response = Response(status_code=status.HTTP_204_NO_CONTENT)

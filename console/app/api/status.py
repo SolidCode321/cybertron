@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.db import get_db
 from app.detection.models import ModelBundle, get_model_bundle
 from app.ingest.stream import get_redis
@@ -23,6 +24,19 @@ def _check(fn) -> bool:
         return bool(fn())
     except Exception:  # noqa: BLE001 - any failure means "down"
         return False
+
+
+@router.get("/privacy-info")
+def privacy_info() -> dict:
+    """Operator details for the public privacy notice (set in deploy/.env)."""
+    s = get_settings()
+    return {
+        "controller": s.controller_name,
+        "email": s.privacy_email,
+        "region": s.hosting_region,
+        "email_provider": s.email_provider,
+        "google": bool(s.google_client_id),
+    }
 
 
 @router.get("/status")

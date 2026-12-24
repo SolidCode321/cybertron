@@ -58,7 +58,7 @@ from app.ingest.stream import get_redis
 from app.models import Agent, Alert, Flow, HostEvent
 from app.models.base import as_utc
 from app.notifier import enqueue_alerts, heartbeat, is_serious, notifier_loop
-from app.retention import run_cleanup
+from app.retention import run_cleanup, trim_dead_letters
 from app.schemas import FlowRecord
 
 log = logging.getLogger("cybertron.worker")
@@ -603,6 +603,7 @@ def cleanup_loop(stop: threading.Event, interval_s: float) -> None:
         try:
             with sessions() as session:
                 counts = run_cleanup(session)
+            trim_dead_letters(get_redis(), get_settings())
             log.info(
                 "retention cleanup deleted %s in %.1fs",
                 ", ".join(f"{n} {table}" for table, n in counts.items()),

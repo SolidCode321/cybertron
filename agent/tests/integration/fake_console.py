@@ -118,6 +118,7 @@ class State:
         self.errors: list[str] = []
         self.pending: list[dict] = []
         self.results: dict[str, dict] = {}
+        self.unenrolled = False
         self.ids = itertools.count(1)
 
     def dump(self) -> dict:
@@ -205,6 +206,11 @@ def make_handler(state: State, dist: str | None):
                 with state.lock:
                     state.heartbeats.append({**(body or {}), "_ts": time.time()})
                 return self._json(200, {"ok": True})
+            if self.path == "/api/v1/agents/unenroll":
+                state.unenrolled = True
+                self.send_response(204)
+                self.end_headers()
+                return None
             for path, key, check, store in (
                 ("/api/v1/ingest/batch", "flows", flow_errors, state.flows),
                 ("/api/v1/ingest/host", "events", host_errors, state.host),

@@ -146,3 +146,14 @@ def test_console_traffic_filter():
     assert _is_console_traffic(up, eps)
     assert not _is_console_traffic(other, eps)
     assert _console_endpoints("https://203.0.113.9") == {("203.0.113.9", 443)}
+
+
+def test_unenroll_uses_own_key_and_tolerates_already_removed(tmp_path, session, capsys):
+    path = tmp_path / "agent.json"
+    save_config(AgentConfig(console_url="https://c.example", api_key="ctk_k", agent_id="a1"), path)
+    session.responses = [FakeResponse(204), FakeResponse(401), FakeResponse(500)]
+    session.responses.append(cli.requests.ConnectionError("offline"))
+    # Offline and refused are reported, never a traceback: the uninstaller carries on.
+    assert [cli.main(["unenroll", "--config", str(path)]) for _ in range(4)] == [0, 0, 1, 1]
+    assert session.calls[0]["url"] == "https://c.example/api/v1/agents/unenroll"
+    assert session.calls[0]["headers"]["Authorization"] == "Bearer ctk_k"

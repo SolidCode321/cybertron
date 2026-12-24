@@ -15,6 +15,7 @@ export default function Devices() {
   const { agents, canWrite } = useData();
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState(null);
+  const [erasing, setErasing] = useState(null);
   const [renaming, setRenaming] = useState(null);
   const [showRevoked, setShowRevoked] = useState(false);
 
@@ -75,7 +76,7 @@ export default function Devices() {
           {showRevoked && (
             <div id="revoked-devices" className="device-grid">
               {revoked.map((a) => (
-                <DeviceCard key={a.id} agent={a} />
+                <DeviceCard key={a.id} agent={a} onErase={canWrite ? setErasing : undefined} />
               ))}
             </div>
           )}
@@ -95,6 +96,19 @@ export default function Devices() {
           agent={renaming}
           onSaved={() => agents.reload()}
           onClose={() => setRenaming(null)}
+        />
+      )}
+      {erasing && (
+        <ConfirmDialog
+          title={D.eraseTitle(erasing.name)}
+          body={D.eraseBody}
+          confirmLabel={D.eraseConfirm}
+          danger
+          onConfirm={async () => {
+            await api.eraseAgent(erasing.id);
+            await agents.reload();
+          }}
+          onClose={() => setErasing(null)}
         />
       )}
       {removing && (

@@ -16,6 +16,7 @@ from app.host_schemas import ProcessOut, WebsiteOut
 from app.ingest.stream import get_redis
 from app.models import Agent, DeviceBaseline, EnrollmentToken, Flow, HostEvent, User
 from app.models.base import as_utc
+from app.retention import erase_agent
 from app.schemas import (
     AgentOut,
     AgentPatch,
@@ -49,6 +50,13 @@ def install_commands(public_base: str, token: str) -> dict[str, str]:
         f"-Console {public_base} -Token {token}"
     )
     return {"linux": unix, "macos": unix, "windows": windows}
+
+
+def app_downloads(folder: str) -> dict[str, str]:
+    if not folder:
+        return {}
+    base = folder.rstrip("/")
+    return {"macos": f"{base}/CyberTron.dmg", "windows": f"{base}/CyberTron-Setup.exe"}
 
 
 def agent_out(
@@ -110,6 +118,7 @@ def create_enrollment_token(
         expires_at=expires_at,
         install_command=install_command(settings.public_base, token),
         install_commands=install_commands(settings.public_base, token),
+        app_downloads=app_downloads(settings.desktop_app_url),
     )
 
 
@@ -195,6 +204,17 @@ def heartbeat(
     return HeartbeatOut(ok=True)
 
 
+@router.post("/unenroll", status_code=status.HTTP_204_NO_CONTENT)
+def unenroll(
+    request: Request, agent: Agent = Depends(get_current_agent), db: Session = Depends(get_db)
+) -> Response:
+    """Called by the uninstaller with the agent's own key: this device stops being protected."""
+    agent.revoked_at = datetime.now(UTC)
+    audit.record(db, agent.user_id, None, "device_removed", agent.name, request)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 def _baseline_rows(db: Session, owner_id: uuid.UUID, agent_id: uuid.UUID | None = None):
     stmt = select(
         DeviceBaseline.agent_id,
@@ -255,11 +275,17 @@ def rename_agent(
 def revoke_agent(
     agent_id: uuid.UUID,
     request: Request,
+    erase: bool = False,
     tenant: Tenant = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> Response:
+    """Stop accepting data from this device; ``erase`` also deletes everything it ever sent."""
     agent = _own_agent(db, tenant, agent_id)
-    if agent.revoked_at is None:
+    if erase:
+        audit.record(db, tenant.owner_id, tenant.user.id, "device_erased", agent.name, request)
+        erase_agent(db, agent.id)
+        db.commit()
+    elif agent.revoked_at is None:
         agent.revoked_at = datetime.now(UTC)
         audit.record(db, tenant.owner_id, tenant.user.id, "device_removed", agent.name, request)
         db.commit()

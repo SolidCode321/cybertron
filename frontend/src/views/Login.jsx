@@ -70,11 +70,23 @@ function inviteFromHash() {
   return new URLSearchParams(m[1] || '').get('invite') || '';
 }
 
+// Google refuses to sign people in inside an app window, so the desktop app does it in the normal
+// browser and gets a one-time code back. Only this page's secret (PKCE) can use that code.
+const base64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+async function appSecret() {
+  const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+  return { verifier, challenge: base64url(new Uint8Array(hash)) };
+}
+
 export default function Login({ onLoggedIn, joinCode }) {
   const [initialInvite] = useState(inviteFromHash);
   const [sso] = useState(loginParams);
   const [pending, setPending] = useState(sso.get('sso') === 'totp' ? sso.get('pending') : null);
   const [google, setGoogle] = useState(false);
+  const [secret, setSecret] = useState(null); // desktop app only
+  const [inBrowser, setInBrowser] = useState(false);
   // Invite links (registration or household) usually reach someone new: start on sign-up.
   const [mode, setMode] = useState(initialInvite !== null || joinCode ? 'register' : 'login');
   const [needTotp, setNeedTotp] = useState(Boolean(pending));
@@ -100,6 +112,45 @@ export default function Login({ onLoggedIn, joinCode }) {
       .then((r) => setGoogle(Boolean(r?.google)))
       .catch(() => {});
   }, [sso]);
+
+  useEffect(() => {
+    if (window.cybertronApp) appSecret().then(setSecret, () => {}); // no https: no Google button
+  }, []);
+
+  // The app passes on what the browser handed back: 'code=…' or 'error=…'.
+  useEffect(() => {
+    if (!secret) return undefined;
+    async function onSso(e) {
+      const result = new URLSearchParams(e.detail);
+      setInBrowser(false);
+      if (!result.get('code')) {
+        setError(GOOGLE_ERRORS[result.get('error')] || A.googleFailed);
+        return;
+      }
+      setError('');
+      setBusy(true);
+      try {
+        const r = await api.googleApp(result.get('code'), secret.verifier); // sets the HttpOnly session cookie
+        if (r.pending) {
+          setPending(r.pending);
+          setNeedTotp(true);
+          setBusy(false);
+          return;
+        }
+        window.location.hash = r.next;
+        onLoggedIn();
+      } catch (err) {
+        setError(err.detail === 'invalid_token' ? A.googleExpired : authError(err, false, false));
+        setBusy(false);
+      }
+    }
+    window.addEventListener('cybertron-sso', onSso);
+    return () => window.removeEventListener('cybertron-sso', onSso);
+  }, [secret, onLoggedIn]);
+
+  const startParams = new URLSearchParams();
+  if (joinCode) startParams.set('next', '#/join?code=' + joinCode);
+  if (secret) startParams.set('app', secret.challenge);
 
   useEffect(() => {
     if (!isRegister || regOpen !== null) return;
@@ -292,16 +343,18 @@ export default function Login({ onLoggedIn, joinCode }) {
         >
           {busy ? copy.common.pleaseWait : isRegister ? A.register : A.signIn}
         </button>
-        {google && !needTotp && (
+        {google && !needTotp && (!window.cybertronApp || secret) && (
           <>
             <p className="auth-or">{A.or}</p>
             <a
               className="btn btn-secondary btn-block btn-lg"
-              href={'/api/v1/auth/google/start' + (joinCode ? '?next=' + encodeURIComponent('#/join?code=' + joinCode) : '')}
+              href={'/api/v1/auth/google/start?' + startParams}
+              {...(secret && { target: '_blank', rel: 'noreferrer', onClick: () => setInBrowser(true) })}
             >
               <GoogleMark />
               {A.google}
             </a>
+            {inBrowser && <p className="muted small" role="status">{A.googleInApp}</p>}
           </>
         )}
         {!needTotp && (
@@ -321,6 +374,11 @@ export default function Login({ onLoggedIn, joinCode }) {
             {A2.forgot}
           </a>
         )}
+        <p className="auth-privacy">
+          <span>
+            {A.legalA}<a href="#/terms">{A.legalTerms}</a>{A.legalB}<a href="#/privacy">{A.legalPrivacy}</a>{A.legalC}
+          </span>
+        </p>
         <p className="auth-privacy">
           <Icon name="shield" size={16} />
           {A.privacy}

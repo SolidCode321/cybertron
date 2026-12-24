@@ -53,7 +53,7 @@ function Stop-Agent {
   Stop-ScheduledTask -TaskName $Task -ErrorAction SilentlyContinue
   # The console-script launcher starts python.exe from the venv; stop both.
   Get-Process -ErrorAction SilentlyContinue |
-    Where-Object { $_.Path -and $_.Path.StartsWith($Prefix, [StringComparison]::OrdinalIgnoreCase) } |
+    Where-Object { $_.Path -and $_.Path.StartsWith("$Prefix\", [StringComparison]::OrdinalIgnoreCase) } |
     Stop-Process -Force -ErrorAction SilentlyContinue
 }
 
@@ -142,13 +142,19 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 
 if ($Uninstall) {
   Say "uninstalling CyberTron agent"
+  $gone = "Remove the device in the console to invalidate its key."
+  # Never let a console that is offline stop the uninstall (native stderr is an error under Stop).
+  if (Test-Path $Exe) {
+    try { & $Exe unenroll --config $Config; if ($LASTEXITCODE -eq 0) { $gone = "This device is gone from your dashboard." } }
+    catch { Say "could not reach the console" }
+  }
   Stop-Agent
   Unregister-ScheduledTask -TaskName $UpdTask -Confirm:$false -ErrorAction SilentlyContinue
   Unregister-ScheduledTask -TaskName $Task -Confirm:$false -ErrorAction SilentlyContinue
   Get-NetFirewallRule -DisplayName "CyberTron-block-*" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
   Restore-ProcAudit
   Remove-Item -Recurse -Force $Prefix, $State -ErrorAction SilentlyContinue
-  Say "removed. (Revoke the agent in the console to invalidate its key.)"
+  Say "removed. $gone"
   return
 }
 

@@ -360,6 +360,16 @@ class GoogleTotpRequest(BaseModel):
     totp: NoNulStr = Field(min_length=1, max_length=32)  # code or recovery code
 
 
+class GoogleAppRequest(BaseModel):
+    code: NoNulStr = Field(min_length=1, max_length=128)
+    verifier: NoNulStr = Field(min_length=43, max_length=128)
+
+
+class GoogleAppOut(BaseModel):
+    pending: str | None = None  # set: two-step sign-in is on, finish with /auth/google/totp
+    next: str
+
+
 class GoogleTotpOut(TokenOut):
     next: str  # hash route to open, e.g. "#/home"
 
@@ -370,6 +380,7 @@ class EnrollmentTokenOut(BaseModel):
     expires_at: UTCDateTime
     install_command: str
     install_commands: dict[str, str]  # linux / macos / windows
+    app_downloads: dict[str, str]  # macos / windows; empty if DESKTOP_APP_URL is not set
 
 
 class EnrollRequest(BaseModel):

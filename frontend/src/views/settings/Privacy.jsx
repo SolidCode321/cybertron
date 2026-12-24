@@ -29,9 +29,15 @@ export default function Privacy() {
           </button>
         </div>
       </section>
+      <section className="card settings-card stack" aria-labelledby="notice-h">
+        <h2 id="notice-h">{P.noticeTitle}</h2>
+        <p className="muted">{P.noticeLead}</p>
+        <a href="#/privacy">{P.noticeLink}</a>
+      </section>
       <section className="card settings-card stack" aria-labelledby="del-h">
         <h2 id="del-h">{P.deleteTitle}</h2>
         <p className="muted">{P.deleteLead}</p>
+        <p className="muted small">{P.google}</p>
         <div className="row">
           <button type="button" className="btn btn-danger-quiet" onClick={() => setDeleting(true)}>
             <Icon name="trash" />

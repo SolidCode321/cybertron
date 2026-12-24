@@ -237,6 +237,7 @@ def main() -> int:
         print("OK: auto-update job installed, updater reinstalled, service running")
         r = sh(installer(url, flag("uninstall")))
         assert r.returncode == 0, "uninstall failed"
+        assert state.unenrolled, "uninstall did not remove the device from the console"
         time.sleep(3)
         left = leftovers()
         assert not left, f"left behind after uninstall: {left}"

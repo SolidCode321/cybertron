@@ -1,0 +1,106 @@
+name: Desktop app
+
+on:
+  push:
+    branches: [main]
+    paths: [desktop/**, agent/install.sh, agent/install.ps1, .github/workflows/desktop.yml]
+  pull_request:
+    branches: [main]
+    paths: [desktop/**, agent/install.sh, agent/install.ps1, .github/workflows/desktop.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    name: Mac app
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: desktop/mac/build.sh  # ends with the app's --self-test
+      - name: Install from the dmg like a person would
+        run: |
+          hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" desktop/dist/CyberTron.dmg
+          cp -R "$RUNNER_TEMP/dmg/CyberTron.app" /Applications/
+          hdiutil detach -quiet "$RUNNER_TEMP/dmg"
+          lipo /Applications/CyberTron.app/Contents/MacOS/CyberTron -verify_arch arm64 x86_64
+          codesign --verify --strict /Applications/CyberTron.app
+          open /Applications/CyberTron.app
+          sleep 10
+          pgrep -x CyberTron
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: desktop/dist/CyberTron.dmg
+          if-no-files-found: error
+
+  windows:
+    name: Windows app
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet publish desktop/windows -c Release -o desktop/windows/out
+          if ($LASTEXITCODE) { exit 1 }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc /Qp "/DVersion=$((Get-Content desktop/VERSION).Trim())" desktop\windows\setup.iss
+          exit $LASTEXITCODE
+      - name: Install, start, uninstall
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Check($ok, $what) { if (-not $ok) { throw "FAILED: $what" }; "ok: $what" }
+          $app = "$env:ProgramFiles\CyberTron Desktop"
+          $p = Start-Process desktop\dist\CyberTron-Setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          Check ($p.ExitCode -eq 0) 'setup'
+          $p = Start-Process "$app\CyberTron.exe" '--self-test' -Wait -PassThru
+          Check ($p.ExitCode -eq 0) 'self-test'
+          $cmd = (Get-Item 'HKLM:\Software\Classes\cybertron\shell\open\command').GetValue('')
+          Check ($cmd -eq "`"$app\CyberTron.exe`" `"%1`"") 'sign-in link registered'
+          $run = Start-Process "$app\CyberTron.exe" -PassThru
+          Start-Sleep 15
+          Check (-not $run.HasExited) 'app keeps running'
+          $second = Start-Process "$app\CyberTron.exe" 'cybertron://sso?error=google_failed' -PassThru
+          Check ($second.WaitForExit(10000)) 'second start hands over to the first'
+          Check (-not $run.HasExited) 'app survives a link'
+          Stop-Process -Id $run.Id
+          Start-Sleep 3
+          $p = Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          Check ($p.ExitCode -eq 0) 'uninstall'
+          for ($i = 0; $i -lt 30 -and (Test-Path "$app\CyberTron.exe"); $i++) { Start-Sleep 1 }
+          Check (-not (Test-Path "$app\CyberTron.exe")) 'app files gone'
+          Check (-not (Test-Path 'HKLM:\Software\Classes\cybertron')) 'sign-in link gone'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: desktop/dist/CyberTron-Setup.exe
+          if-no-files-found: error
+
+  publish:
+    # Fixed address for DESKTOP_APP_URL. A pre-release, never "latest": deploy/fetch-model.sh
+    # downloads the model from the latest release.
+    name: Publish downloads
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [mac, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: |
+          gh release view desktop >/dev/null 2>&1 || gh release create desktop --prerelease --latest=false \
+            --target "$GITHUB_SHA" --title "CyberTron app for Mac and Windows" \
+            --notes "Always the newest build. Install help: desktop/README.md"
+          gh release upload desktop CyberTron.dmg CyberTron-Setup.exe --clobber

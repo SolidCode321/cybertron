@@ -229,7 +229,7 @@ function Visibility({ agent }) {
   );
 }
 
-export function DeviceCard({ agent, onRemove, onRename }) {
+export function DeviceCard({ agent, onRemove, onRename, onErase }) {
   const [open, setOpen] = useState(false);
   const revoked = Boolean(agent.revoked_at);
   const ips = agent.ips || [];
@@ -304,6 +304,12 @@ export function DeviceCard({ agent, onRemove, onRename }) {
             <button type="button" className="btn btn-danger-quiet btn-sm" onClick={() => onRemove(agent)}>
               <Icon name="x" size={16} />
               {D.remove}
+            </button>
+          )}
+          {revoked && onErase && (
+            <button type="button" className="btn btn-danger-quiet btn-sm" onClick={() => onErase(agent)}>
+              <Icon name="trash" size={16} />
+              {D.erase}
             </button>
           )}
         </div>

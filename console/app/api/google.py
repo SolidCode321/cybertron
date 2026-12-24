@@ -17,8 +17,8 @@ from datetime import UTC, datetime
 
 import jwt
 import redis
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from fastapi.responses import RedirectResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -31,7 +31,7 @@ from app.core.db import get_db
 from app.core.security import hash_password
 from app.ingest.stream import get_redis
 from app.models import User
-from app.schemas import EmailAddr, GoogleTotpOut, GoogleTotpRequest
+from app.schemas import EmailAddr, GoogleAppOut, GoogleAppRequest, GoogleTotpOut, GoogleTotpRequest
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 log = logging.getLogger("cybertron.google")
@@ -41,8 +41,10 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105 - a URL, not a s
 ISSUERS = {"https://accounts.google.com", "accounts.google.com"}
 STATE_PREFIX = "gsso:state:"
 PENDING_PREFIX = "gsso:pending:"
+APP_PREFIX = "gsso:app:"
 STATE_TTL = 600
 PENDING_TTL = 300
+APP_TTL = 120
 START_PER_MINUTE = 20  # per client IP
 # Same-app hash routes only (no scheme, no host, no spaces or control characters).
 _NEXT_RE = re.compile(r"^#/(?!/)[A-Za-z0-9\-._~/?=&%]{0,500}$")
@@ -69,6 +71,33 @@ def _redirect_uri() -> str:
 
 def _to_login(code: str) -> RedirectResponse:
     return RedirectResponse(f"{get_settings().public_base}/#/login?error={code}", 302)
+
+
+def _s256(verifier: str) -> str:
+    """PKCE S256 challenge (RFC 7636)."""
+    digest = hashlib.sha256(verifier.encode()).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+
+
+def _to_app(query: str) -> HTMLResponse:
+    """Hand the result to the desktop app, which registered the cybertron: scheme."""
+    link = f"cybertron://sso?{query}"  # only our own codes and URL-safe tokens
+    return HTMLResponse(
+        '<!doctype html><html lang="en"><meta charset="utf-8"><title>CyberTron</title>'
+        '<meta name="viewport" content="width=device-width">'
+        f'<meta http-equiv="refresh" content="0;url={link}">'
+        "<h1>Go back to the CyberTron app</h1>"
+        f'<p><a href="{link}">Open CyberTron</a></p>'
+        "<p>You can close this tab afterwards.</p></html>",
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
+def _totp_pending(rds: redis.Redis, user: User, next_route: str) -> str:
+    pending = secrets.token_urlsafe(32)
+    entry = json.dumps({"user": str(user.id), "next": next_route})
+    rds.set(PENDING_PREFIX + pending, entry, ex=PENDING_TTL)
+    return pending
 
 
 def _post_token(fields: dict[str, str]) -> dict:
@@ -112,15 +141,24 @@ def providers() -> dict:
 
 @router.get("/google/start")
 def google_start(
-    request: Request, next: str = "", rds: redis.Redis = Depends(get_redis)
+    request: Request,
+    next: str = "",
+    app: str | None = Query(None, pattern=r"^[A-Za-z0-9_-]{43}$"),
+    rds: redis.Redis = Depends(get_redis),
 ) -> Response:
+    """``app``: the desktop app's S256 challenge. Google refuses embedded windows, so the app runs
+    this in the normal browser and gets a one-time code back that only its verifier can redeem."""
     _enabled()
     ratelimit.hit(rds, "google-start", ratelimit.client_ip(request), START_PER_MINUTE, 60)
     settings = get_settings()
     state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(48)  # 64 chars (RFC 7636: 43-128)
-    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
-    entry = {"nonce": nonce, "verifier": verifier, "next": next if _NEXT_RE.match(next) else ""}
+    entry = {
+        "nonce": nonce,
+        "verifier": verifier,
+        "next": next if _NEXT_RE.match(next) else "",
+        "app": app,
+    }
     try:
         rds.set(STATE_PREFIX + state, json.dumps(entry), ex=STATE_TTL)
     except redis.RedisError as exc:
@@ -134,7 +172,7 @@ def google_start(
             "redirect_uri": _redirect_uri(),
             "state": state,
             "nonce": nonce,
-            "code_challenge": challenge.rstrip(b"=").decode(),
+            "code_challenge": _s256(verifier),
             "code_challenge_method": "S256",
             "prompt": "select_account",
         }
@@ -195,6 +233,7 @@ def google_callback(
     _enabled()
     settings = get_settings()
     response: Response
+    app = None
     try:
         cookie = request.cookies.get(_state_cookie(), "")
         if not (state and code and secrets.compare_digest(cookie.encode(), state.encode())):
@@ -203,6 +242,7 @@ def google_callback(
         if raw is None:
             raise _Fail()
         entry = json.loads(raw)
+        app = entry.get("app")
         tokens = _post_token(
             {
                 "code": code,
@@ -222,14 +262,15 @@ def google_callback(
         if user.disabled_at is not None:
             raise _Fail("account_disabled")
         next_route = entry["next"] or "#/home"
-        if user.totp_enabled:
+        if app:  # sign the app in, not this browser
+            db.commit()
+            app_code = secrets.token_urlsafe(32)
+            grant = {"user": str(user.id), "next": next_route, "challenge": app}
+            rds.set(APP_PREFIX + app_code, json.dumps(grant), ex=APP_TTL)
+            response = _to_app(f"code={app_code}")
+        elif user.totp_enabled:
             db.commit()  # keep the link; the second factor completes the sign-in
-            pending = secrets.token_urlsafe(32)
-            rds.set(
-                PENDING_PREFIX + pending,
-                json.dumps({"user": str(user.id), "next": next_route}),
-                ex=PENDING_TTL,
-            )
+            pending = _totp_pending(rds, user, next_route)
             response = RedirectResponse(
                 f"{settings.public_base}/#/login?sso=totp&pending={pending}", 302
             )
@@ -238,15 +279,44 @@ def google_callback(
             complete_login(db, user, request, response, method="google")
     except _Fail as fail:
         db.rollback()
-        response = _to_login(fail.code)
+        response = _to_app(f"error={fail.code}") if app else _to_login(fail.code)
     except Exception:  # network, TLS, provider error, malformed token, Redis, database
         db.rollback()
         log.warning("google sign-in failed", exc_info=True)
-        response = _to_login("google_failed")
+        response = _to_app("error=google_failed") if app else _to_login("google_failed")
     response.delete_cookie(
         _state_cookie(), path="/", secure=settings.cookie_secure, httponly=True, samesite="lax"
     )
     return response
+
+
+@router.post("/google/app", response_model=GoogleAppOut)
+def google_app(
+    body: GoogleAppRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+    rds: redis.Redis = Depends(get_redis),
+) -> GoogleAppOut:
+    """The desktop app trades its one-time code for a session (or the two-step sign-in step)."""
+    _enabled()
+    ratelimit.hit(rds, "google-app", ratelimit.client_ip(request), START_PER_MINUTE, 60)
+    try:
+        raw = rds.getdel(APP_PREFIX + body.code)  # single use, also after a wrong verifier
+    except redis.RedisError:
+        raw = None
+    grant = json.loads(raw) if raw else None
+    if grant is None or not secrets.compare_digest(_s256(body.verifier), grant["challenge"]):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_token")
+    user = db.get(User, uuid.UUID(grant["user"]))
+    if user is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_token")
+    if user.disabled_at is not None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "account_disabled")
+    if user.totp_enabled:
+        return GoogleAppOut(pending=_totp_pending(rds, user, grant["next"]), next=grant["next"])
+    complete_login(db, user, request, response, method="google")
+    return GoogleAppOut(next=grant["next"])
 
 
 @router.post("/google/totp", response_model=GoogleTotpOut)

@@ -1,5 +1,6 @@
 """Sign in with Google (docs/CONTRACT.md "Google sign-in"); Google's token endpoint is mocked."""
 
+import re
 import time
 from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlparse
@@ -234,3 +235,61 @@ def test_feature_off(client):
 
 def test_providers_on(client, g):
     assert client.get("/api/v1/auth/providers").json() == {"google": True}
+
+
+# ---------------------------------------------------------------- desktop app
+VERIFIER = "v" * 43
+
+
+def app_browser_half(client, g, **claims):
+    """What the normal browser does; returns the page that hands over to the app."""
+    params = {"app": google._s256(VERIFIER), "next": "#/devices"}
+    r = client.get("/api/v1/auth/google/start", params=params, follow_redirects=False)
+    q = parse_qs(urlparse(r.headers["location"]).query)
+    r = callback(client, g, q["state"][0], q["nonce"][0], **claims)
+    assert r.status_code == 200 and not signed_in(r)  # the browser itself is not signed in
+    return re.search(r'href="cybertron://sso\?(code|error)=([\w-]+)"', r.text).groups()
+
+
+def redeem(client, code, verifier=VERIFIER):
+    return client.post("/api/v1/auth/google/app", json={"code": code, "verifier": verifier})
+
+
+def test_app_sign_in(client, g):
+    kind, code = app_browser_half(client, g)
+    r = redeem(client, code)
+    assert kind == "code" and r.status_code == 200 and signed_in(r)
+    assert r.json() == {"next": "#/devices", "pending": None}
+    client.cookies.clear()
+    assert redeem(client, code).status_code == 400  # single use
+
+
+def test_app_code_needs_its_own_verifier(client, g):
+    _, code = app_browser_half(client, g)
+    r = redeem(client, code, "w" * 43)
+    assert r.status_code == 400 and not signed_in(r)
+    assert redeem(client, code).status_code == 400  # a wrong guess burns the code
+
+
+def test_app_failure_goes_back_to_the_app(client, g):
+    assert app_browser_half(client, g, nonce="wrong") == ("error", "google_failed")
+    r = client.get("/api/v1/auth/google/start", params={"app": '"><script>'})
+    assert r.status_code == 422
+
+
+def test_app_two_step_sign_in(client, db, g):
+    _, recovery = enable_totp(client, db, "gina@example.com")
+    client.cookies.clear()
+    _, code = app_browser_half(client, g)
+    r = redeem(client, code)
+    assert r.status_code == 200 and not signed_in(r)
+    body = {"pending": r.json()["pending"], "totp": recovery[0]}
+    r = client.post("/api/v1/auth/google/totp", json=body)
+    assert r.status_code == 200 and signed_in(r) and r.json()["next"] == "#/devices"
+
+
+def test_app_disabled_account(client, db, g):
+    _, code = app_browser_half(client, g)
+    db.execute(update(User).values(disabled_at=datetime.now(UTC)))
+    db.commit()
+    assert redeem(client, code).status_code == 403

@@ -77,6 +77,12 @@ docs/  .github/workflows/  Makefile  README.md
 - Defaults locked: React dashboard · no MLflow in Phase 1 · Postgres+Redis · nfstream (not Zeek).
 
 ## Current status
+**Desktop app + GDPR (2026-12-24):** `desktop/` = thin Mac (Swift/WKWebView) and Windows (C#/WebView2) window on
+the dashboard that runs the bundled agent installer; Google sign-in goes through the browser and a
+`cybertron://sso` link; built by `.github/workflows/desktop.yml` into the `desktop` pre-release. Agent 0.10.0
+adds `unenroll`. Erase device, full export, `docs/GDPR.md` (operator checklist still open: controller
+details, Sydney hosting).
+
 **Phase 3 host detection (2026-12-19):** agent 0.4.0 adds psutil process polling (5 s) + Linux
 proc-connector exec feed + file-integrity watch + flow→process attribution (`--no-host` to disable;
 unit has CAP_SYS_PTRACE/CAP_DAC_READ_SEARCH). Console: `POST /ingest/host` → `ct:host` → host tiers

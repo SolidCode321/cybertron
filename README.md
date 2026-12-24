@@ -17,7 +17,10 @@ Academic project — ECE Paris MSc Cybersecurity Management, proposal P2027-4, g
   no payment provider; an operator changes plans in the admin view).
 - **Alerts where you are**: instant email for serious warnings, daily or weekly summary, signed
   webhooks (HMAC-SHA256, SSRF-safe).
-- **Trust**: activity (audit) log, download all your data (GDPR), account deletion, rate limits.
+- **Mac and Windows app**: a normal app that shows your warnings and protects the computer with one
+  button; uninstalls like any other app (`desktop/README.md`).
+- **Trust**: activity (audit) log, download all your data, delete one device's data or the whole account,
+  rate limits. GDPR records and operator checklist: `docs/GDPR.md`.
 - **Operator admin**: households, plans, usage, disable accounts (`python -m app.admin promote <email>`).
 
 - **Program and file watch (agent 0.4+)**: besides network flows, each device reports the programs

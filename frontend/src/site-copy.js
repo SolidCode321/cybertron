@@ -58,12 +58,12 @@ export const site = {
         {
           icon: 'laptop',
           title: 'A small program runs on your computers',
-          text: 'You add it with one line in the Terminal. It runs quietly in the background.',
+          text: 'On Mac and Windows it is an app you open to see your warnings. Protection keeps running in the background.',
         },
         {
           icon: 'list',
           title: 'It sends summaries, never content',
-          text: 'Who talked to whom, when, and how much. Not your pages, messages, passwords or files.',
+          text: 'Which sites and addresses, which programs, when, and how much. Not your pages, messages, passwords or the contents of files.',
         },
         {
           icon: 'shield',
@@ -99,9 +99,9 @@ export const site = {
     },
     privacy: {
       h2: 'Your privacy comes first',
-      lead: 'CyberTron reads connection summaries, called flow metadata. It does not read what is inside your traffic, so it works even when everything is encrypted.',
+      lead: 'CyberTron reads connection summaries, called flow metadata, and the list of programs that run. It does not read what is inside your traffic, so it works even when everything is encrypted.',
       points: [
-        'No page contents, messages, passwords or files',
+        'No page contents, messages, passwords or file contents',
         'You only ever see your own household',
         'Export or delete your data at any time',
       ],
@@ -118,7 +118,7 @@ export const site = {
     },
     devices: {
       h2: 'Works on',
-      text: 'Linux computers: Ubuntu and Debian. Other systems are not supported yet.',
+      text: 'Mac (macOS 12 or newer), Windows 10 and 11, and Linux (Ubuntu and Debian).',
     },
     final: {
       h2: 'Start with one computer',
@@ -192,12 +192,13 @@ export const site = {
         id: 'start',
         title: 'Getting started',
         body: [
-          'You need an account and a Linux computer (Ubuntu or Debian) that you want to watch. It takes about a minute.',
+          'You need an account and a Mac, a Windows 10 or 11 PC, or a Linux computer (Ubuntu or Debian). It takes a few minutes.',
           { h: '1. Create your account' },
           'Choose Get started, enter your email and a password of at least 10 characters. Check your inbox and confirm your email address.',
           { h: '2. Add a device' },
-          'Open Devices in the dashboard and choose Add a device. Open the Terminal app on that computer (on Ubuntu press Ctrl + Alt + T), paste your personal command and press Enter. It may ask for the computer’s password. That is normal.',
-          { code: 'curl -sSL https://<your-console>/install.sh | bash -s -- --console https://<your-console> --token <your-one-time-token>' },
+          'Mac and Windows: open Devices, choose Add a device and download the app. Install it, sign in, and choose Protect this computer. Your computer asks for permission once.',
+          'Linux: open Devices, choose Add a device, paste your personal command into the Terminal (on Ubuntu press Ctrl + Alt + T) and press Enter. It may ask for the computer’s password. That is normal.',
+          { code: 'curl -fsSL https://<your-console>/install.sh | sudo bash -s -- --console https://<your-console> --token <your-one-time-token>' },
           'The command above is an example. The dashboard shows yours, already filled in. It works once and expires after a short time.',
           'The device appears on your Devices page by itself within a minute or two.',
           { h: 'What the first day of learning means' },
@@ -250,8 +251,9 @@ export const site = {
         id: 'privacy',
         title: 'Privacy and your data',
         body: [
-          'CyberTron sees connection summaries (who connected to whom, when, how much), not the content. See Privacy for details.',
+          'CyberTron sees connection summaries (which site or address, when, how much) and which programs run, not the content. See Privacy for details.',
           'Under Settings, Privacy you can download everything we hold about you as a JSON file, and delete your account. Deleting an owner account deletes the whole household’s data. Other members go back to their own empty household.',
+          'To delete the data of one computer only, remove it under Devices, then open Removed devices and choose Delete its data.',
         ],
       },
       {
@@ -259,15 +261,17 @@ export const site = {
         title: 'Troubleshooting',
         body: [
           { h: 'My device says it is not checking in' },
-          { ul: ['Check that the computer is on and connected to the internet.', 'Agents check in about once a minute. Wait a few minutes after turning it on.', 'Check the service on the Status page.', 'On the device, run: sudo systemctl status cybertron-agent'] },
+          { ul: ['Check that the computer is on and connected to the internet.', 'Agents check in about once a minute. Wait a few minutes after turning it on.', 'Check the service on the Status page.', 'On Linux, run: sudo systemctl status cybertron-agent'] },
           { h: 'The device is not in my list after installing' },
           'The command works once and expires. Generate a new one from Add a device and run it again.',
           { h: 'I hit my device limit' },
           'Remove a device you no longer use, or see the plans on the Pricing page.',
           { h: 'Uninstall' },
-          'Remove the device from the Devices page first, then on the computer run the command below. Removing a device in the dashboard stops it sending anything, even before you uninstall.',
-          { code: 'sudo systemctl disable --now cybertron-agent' },
-          'Then delete the /opt/cybertron folder. If you are stuck, open an issue on GitHub.',
+          'Mac: open the app and choose Uninstall CyberTron in the CyberTron menu. Dragging the app to the Trash removes the window but not the protection.',
+          'Windows: open Settings, Apps, Installed apps, and uninstall CyberTron.',
+          'Linux, or if you used a command: run the command below. On Windows, run the install command again with -Uninstall at the end.',
+          { code: 'curl -fsSL https://<your-console>/install.sh | sudo bash -s -- --uninstall' },
+          'Uninstalling also takes the device off your dashboard. If you are stuck, open an issue on GitHub.',
         ],
       },
     ],
@@ -297,12 +301,13 @@ export const site = {
         title: 'Your data',
         body: [
           { ul: [
-            'Only flow metadata is collected, never content, so encrypted traffic stays private.',
+            'Only connection summaries, program names and changes to system files are collected, never the content of your traffic or files.',
+            'Passwords and keys typed into program commands are blanked out on your computer, before anything is sent. This catches the usual forms, not every possible one.',
             'Every record belongs to one household. You cannot see another household’s data, and the server checks this on every request.',
             'Each device has its own key, which you can revoke by removing the device.',
             'Everything travels over HTTPS.',
             'Connection records are kept for up to 30 days and warnings for up to a year, or less on shorter plans.',
-            'Data is hosted in Sydney (AWS), with daily backups.',
+            'There are daily backups. The Privacy notice says where the data is hosted.',
           ] },
         ],
       },
@@ -322,66 +327,6 @@ export const site = {
       },
     ],
   },
-
-  terms: {
-    title: 'Terms of service — CyberTron',
-    h1: 'Terms of service',
-    draft: 'Draft. These terms have not been reviewed by a lawyer. CyberTron is an academic project (ECE Paris, MSc Cybersecurity Management).',
-    updated: 'Last updated: 18 December 2026',
-    sections: [
-      { id: 'who', title: '1. Who we are', body: ['CyberTron is run as an academic project by a student group at ECE Paris. Provider and data controller: [to be completed].'] },
-      { id: 'service', title: '2. What the service does', body: ['CyberTron checks connection summaries from devices you add and warns you about activity that looks wrong. It detects and warns. It does not interfere with your traffic and it cannot promise to find every attack. Do not rely on it as your only protection.'] },
-      { id: 'account', title: '3. Your account', body: ['You must give a real email address, keep your password private and tell us if you think someone else used your account. You are responsible for what happens under your account and for the people you invite.'] },
-      { id: 'use', title: '4. Using it properly', body: ['Only add devices and networks you own or are allowed to monitor. Do not attack the service, test it without permission, or use it to spy on others.'] },
-      { id: 'plans', title: '5. Plans and payment', body: ['At this stage the service is offered as a preview. No payment is taken, and plan limits are shown on the Pricing page. If paid plans start, we will tell you first and you will not be charged without your agreement.'] },
-      { id: 'avail', title: '6. Availability and changes', body: ['The service is provided as is, with no guaranteed uptime. We may change or stop it, and we will try to warn you in advance. You can export your data at any time.'] },
-      { id: 'liability', title: '7. Liability', body: ['As far as the law allows, we are not liable for losses from missed or wrong warnings, or from downtime. Nothing here limits rights you have by law that cannot be limited.'] },
-      { id: 'end', title: '8. Ending', body: ['You can delete your account at any time. We may suspend accounts that break these terms.'] },
-      { id: 'law', title: '9. Law and contact', body: ['Governing law and courts: [to be completed]. Contact: [to be completed].'] },
-    ],
-  },
-
-  privacy: {
-    title: 'Privacy — CyberTron',
-    h1: 'Privacy notice',
-    draft: 'Draft. This notice has not been reviewed by a lawyer. CyberTron is an academic project (ECE Paris, MSc Cybersecurity Management).',
-    updated: 'Last updated: 18 December 2026',
-    sections: [
-      { id: 'controller', title: 'Who is responsible', body: ['Data controller: [to be completed]. Contact for privacy questions: [to be completed].'] },
-      { id: 'collect', title: 'What we collect', body: [
-        { ul: [
-          'Account: email address, a hashed password, optional display name, plan and sign-in security settings.',
-          'Devices: the name you give each device and when it last checked in.',
-          'Connection summaries (flow metadata): addresses, ports, protocol, times, byte and packet counts and similar numbers. Not the content of your traffic.',
-          'Warnings, your rules and choices, household membership, and an activity log of changes to your account.',
-          'Technical logs such as IP address, for security and rate limiting.',
-        ] },
-        'We do not use advertising or tracking cookies. The only cookie is the sign-in cookie, and the theme choice is stored in your browser.',
-      ] },
-      { id: 'why', title: 'Why and on what basis', body: ['To run the service you asked for (contract), to keep it secure (legitimate interest), and to send the emails you chose (consent, which you can withdraw in Settings). We do not sell your data or use it for advertising.'] },
-      { id: 'keep', title: 'How long we keep it', body: [
-        { ul: [
-          'Connection summaries: 30 days at most, or fewer days on plans with shorter history.',
-          'Warnings: up to 365 days, or fewer on shorter plans.',
-          'Activity log: 365 days.',
-          'Unused enrolment tokens and invitations: deleted after 7 days.',
-          'Account data: until you delete your account.',
-          'Backups: the newest 14 daily backups, so deleted data can remain in backups for up to about two weeks.',
-        ] },
-      ] },
-      { id: 'processors', title: 'Who else handles it', body: [
-        'We use two service providers (sub-processors):',
-        { ul: ['Amazon Web Services, which hosts the service in Sydney, Australia.', 'An email provider that delivers our emails: [to be completed].'] },
-        'Your data is stored outside the EU. The legal safeguards for this transfer are [to be completed].',
-      ] },
-      { id: 'rights', title: 'Your rights', body: [
-        'Under the GDPR you can access your data, correct it, have it deleted, restrict or object to its use, take it with you, and complain to your data protection authority.',
-        { ul: ['Access and export: Settings, Privacy, Download my data (a JSON file).', 'Deletion: Settings, Privacy, Delete my account. This removes your data, and for an owner the whole household.', 'Anything else: contact us at [to be completed].'] },
-      ] },
-      { id: 'security', title: 'Security', body: ['See the Security page for how we protect your data.'] },
-      { id: 'changes', title: 'Changes', body: ['If we change this notice in a meaningful way, we will say so in the dashboard.'] },
-    ],
-  },
 };
 
 export const FALLBACK_PLANS = [
@@ -389,3 +334,102 @@ export const FALLBACK_PLANS = [
   { key: 'home', name: 'Home', price: 4, devices: 5, history_days: 90, members: 2, webhooks: false },
   { key: 'family', name: 'Family', price: 9, devices: 15, history_days: 365, members: 5, webhooks: true },
 ];
+
+// The two legal pages need facts only the operator knows (GET /privacy-info, set in deploy/.env).
+const MISSING = '[not filled in yet by whoever runs this service]';
+const who = (i) => i.controller || MISSING;
+const mail = (i) => i.email || MISSING;
+
+export const termsPage = (info) => ({
+    title: 'Terms of service — CyberTron',
+    h1: 'Terms of service',
+    draft: 'Draft. These terms have not been reviewed by a lawyer. CyberTron is an academic project (ECE Paris, MSc Cybersecurity Management).',
+    updated: 'Last updated: 24 December 2026',
+    sections: [
+      { id: 'who', title: '1. Who we are', body: ['CyberTron is run as an academic project by a student group at ECE Paris. Provider and data controller: ' + who(info) + '.'] },
+      { id: 'service', title: '2. What the service does', body: ['CyberTron checks connection summaries from devices you add and warns you about activity that looks wrong. It detects and warns. It does not interfere with your traffic and it cannot promise to find every attack. Do not rely on it as your only protection.'] },
+      { id: 'account', title: '3. Your account', body: ['You must give a real email address, keep your password private and tell us if you think someone else used your account. You are responsible for what happens under your account and for the people you invite.'] },
+      { id: 'use', title: '4. Using it properly', body: ['Only add devices and networks you own or are allowed to monitor. Do not attack the service, test it without permission, or use it to spy on others.'] },
+      { id: 'plans', title: '5. Plans and payment', body: ['At this stage the service is offered as a preview. No payment is taken, and plan limits are shown on the Pricing page. If paid plans start, we will tell you first and you will not be charged without your agreement.'] },
+      { id: 'avail', title: '6. Availability and changes', body: ['The service is provided as is, with no guaranteed uptime. We may change or stop it, and we will try to warn you in advance. You can export your data at any time.'] },
+      { id: 'liability', title: '7. Liability', body: ['As far as the law allows, we are not liable for losses from missed or wrong warnings, or from downtime. Nothing here limits rights you have by law that cannot be limited.'] },
+      { id: 'end', title: '8. Ending', body: ['You can delete your account at any time. We may suspend accounts that break these terms.'] },
+      { id: 'law', title: '9. Law and contact', body: ['The law of the country where the provider is established applies. If you are a consumer in the EU, you keep the protection of your own country’s law and courts. Contact: ' + mail(info) + '.'] },
+    ],
+  });
+
+export const privacyPage = (info) => ({
+  title: 'Privacy — CyberTron',
+  h1: 'Privacy notice',
+  draft: 'Draft. This notice has not been reviewed by a lawyer. CyberTron is an academic project (ECE Paris, MSc Cybersecurity Management).',
+  updated: 'Last updated: 24 December 2026',
+  sections: [
+    { id: 'controller', title: 'Who is responsible', body: [`Data controller: ${who(info)}. Contact for privacy questions: ${mail(info)}.`] },
+    { id: 'collect', title: 'What we collect', body: [
+      { h: 'About you' },
+      { ul: [
+        'Account: email address, a hashed password, optional display name, plan and sign-in security settings.' + (info.google ? ' If you use Sign in with Google: your Google account number and email address.' : ''),
+        'Your household: who is in it and their roles, your rules and choices.',
+        'Activity log: sign-ins and changes to the account, with the time and IP address.',
+      ] },
+      { h: 'From each computer you protect' },
+      { ul: [
+        'The computer: its name, system version, network addresses and when it last checked in.',
+        'Connections: the addresses and names of the websites and services it contacts, ports, times, amounts of data, and the program that made the connection. This can show which websites were visited. It never includes pages, messages or searches.',
+        'Programs: the name, location, command line and user name of programs that run, the files and connections they have open, and when they started. Passwords and keys in command lines are blanked out on the computer in the usual forms.',
+        'Files: when startup items, system programs, password stores or programs in temporary folders change, the file’s location, size and time, and a fingerprint of system programs. Never what is inside a file.',
+        'What we work out from this: warnings, incidents and a picture of what is normal for that computer.',
+      ] },
+      'You need to give us an email address and this device data for the service to work. Your display name is optional.',
+      'We use no advertising or tracking. The only cookies are for signing in. Your theme and a few display choices stay in your browser.',
+    ] },
+    { id: 'others', title: 'If someone else added your computer', body: [
+      'Whoever adds a computer can see the information above for everyone who uses it, and so can the people they invite to their household. They must be allowed to monitor it and must tell you. You have the same rights as they do: contact us, or ask them to remove the computer.',
+    ] },
+    { id: 'why', title: 'Why, and on what legal basis', body: [
+      { ul: [
+        'To protect your computers, show you warnings and email you about serious ones: because you asked for this service (contract, Article 6(1)(b)).',
+        'To keep the service itself secure, with sign-in logs and rate limits, and to protect other people who use a computer you added: our legitimate interest in security (Article 6(1)(f)).',
+        'To send the daily or weekly summary: our legitimate interest in keeping you informed. You can turn it off at any time under Settings, Notifications.',
+      ] },
+      'We do not sell your data, use it for advertising, or use it to train models for others. The model of what is normal for a computer is used only for that computer.',
+      'Software decides which activity looks suspicious. It can be wrong, it has no legal effect on you, and nothing on your computer is blocked or stopped unless a person in your household chooses it.',
+    ] },
+    { id: 'keep', title: 'How long we keep it', body: [
+      { ul: [
+        'Connections and programs: 30 days at most, or fewer on plans with shorter history.',
+        'Warnings and incidents: up to 365 days, or fewer on shorter plans.',
+        'Activity log: 365 days.',
+        'A removed computer: up to 365 days, or until you choose Delete its data.',
+        'Used or expired codes and invitations, and data that could not be processed: 7 days.',
+        'Account: until you delete it.',
+        'Backups: the newest 14 daily backups, so deleted data can remain in backups for about two weeks.',
+      ] },
+    ] },
+    { id: 'processors', title: 'Who else handles it', body: [
+      { ul: [
+        `Hosting: ${info.region || MISSING}.`,
+        `Email delivery: ${info.email_provider || MISSING}.`,
+        ...(info.google ? ['Google, only if you choose Sign in with Google.'] : []),
+        'Domain name servers: to show a name instead of a number, the service looks up addresses your computers contacted. The question contains that address, not who you are.',
+        'A webhook address, only if you set one.',
+      ] },
+      'If your data is stored outside the European Economic Area in a country the European Commission has not recognised as adequate, we rely on the Commission’s standard contractual clauses with the provider. Contact us for a copy.',
+      'We download lists of known dangerous addresses and compare them on our own server. Your data is not sent to the list makers.',
+    ] },
+    { id: 'rights', title: 'Your rights', body: [
+      'You can access your data, correct it, delete it, take it with you, and ask us to restrict its use. You can object to anything we do on the basis of legitimate interest. We answer within one month.',
+      { ul: [
+        'Access and take with you: Settings, Your data, Download my data.',
+        'Correct: change your name and email under Settings, and a computer’s name under Devices.',
+        'Delete everything: Settings, Your data, Delete my account. If you own the household, this deletes the whole household’s data.',
+        'Delete one computer’s data: remove it under Devices, then Removed devices, Delete its data.',
+        'Stop collection: remove the computer under Devices or uninstall the app. It takes effect straight away.',
+        `Anything else: ${mail(info)}.`,
+      ] },
+      'You can also complain to your data protection authority. In France this is the CNIL (cnil.fr).',
+    ] },
+    { id: 'security', title: 'Security', body: ['See the Security page for how we protect your data. If a breach is likely to put you at high risk, we will tell you without undue delay.'] },
+    { id: 'changes', title: 'Changes', body: ['If we change this notice in a meaningful way, we will email you or say so in the dashboard before the change applies.'] },
+  ],
+});

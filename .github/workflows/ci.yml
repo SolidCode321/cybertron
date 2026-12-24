@@ -151,7 +151,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: shellcheck --version
-      - run: shellcheck deploy/*.sh deploy/aws/*.sh agent/install.sh agent/update.sh scripts/*.sh
+      - run: shellcheck deploy/*.sh deploy/aws/*.sh agent/install.sh agent/update.sh scripts/*.sh desktop/mac/build.sh
 
   e2e:
     name: End-to-end (docker compose + synthetic agent)

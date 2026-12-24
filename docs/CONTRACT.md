@@ -41,10 +41,11 @@ Optional console: `MODEL_DIR` (default `/srv/models`, Tier 2/3 artifacts), `LOG_
 | `GET /auth/me` | user | → `{id,email,created_at}` |
 | `POST /auth/logout` | optional | → 204; revokes the presented token, clears the cookie (see "Session revocation") |
 | `POST /auth/logout-all` | user | → 204; invalidates every token of the user, clears the cookie |
-| `POST /agents/enrollment-tokens` | user | `{}` → 201 `{token,expires_at,install_command,install_commands}` where install_command = `curl -fsSL {PUBLIC_URL}/install.sh \| sudo bash -s -- --console {PUBLIC_URL} --token {token}` and install_commands = `{linux, macos, windows}` (macOS = install_command; windows = `[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; & ([scriptblock]::Create((irm {PUBLIC_URL}/install.ps1))) -Console {PUBLIC_URL} -Token {token}`) |
+| `POST /agents/enrollment-tokens` | user | `{}` → 201 `{token,expires_at,install_command,install_commands,app_downloads}` where install_command = `curl -fsSL {PUBLIC_URL}/install.sh \| sudo bash -s -- --console {PUBLIC_URL} --token {token}` and install_commands = `{linux, macos, windows}` (macOS = install_command; windows = `[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; & ([scriptblock]::Create((irm {PUBLIC_URL}/install.ps1))) -Console {PUBLIC_URL} -Token {token}`) |
 | `POST /agents/enroll` | none (token in body) | `{token,name,hostname?,os?,agent_version?}` → 201 `{agent_id,api_key,ingest_url}`; 401 invalid/used/expired token |
 | `GET /agents` | user | → `[{id,name,hostname,os,agent_version,key_prefix,created_at,last_seen_at,revoked_at,online}]` (`online` = last_seen within 180 s; agents heartbeat every 60 s) |
-| `DELETE /agents/{id}` | user | → 204, sets revoked_at (key stops working). 404 if not owner |
+| `DELETE /agents/{id}` | user | → 204, sets revoked_at (key stops working). 404 if not owner. `?erase=true` deletes the device and everything it recorded (audit `device_erased`) |
+| `POST /agents/unenroll` | agent | → 204, the device removes itself (uninstall); audit `device_removed` |
 | `POST /ingest` | agent | one FlowRecord → 202 `{"accepted":1}` |
 | `POST /ingest/batch` | agent | `{"flows":[FlowRecord, ...]}` (1..2000) → 202 `{"accepted":n}`; 401 bad/revoked key; 422 invalid; 503 + `Retry-After: 30` if Redis is down **or full** (`maxmemory` reached, CT3-03) — the agent keeps the batch and retries |
 | `GET /flows?limit=100&agent_id=` | user | → `[{id,agent_id,flow_start,flow_end,src_ip,src_port,dst_ip,dst_port,protocol,packets,bytes,duration_ms,application,server_name,resolved_host,verdict,confidence,reason,tier,allowed_by_rule}]` newest first, limit ≤ 500 (`resolved_host` = reverse-DNS name of `dst_ip` when a web flow (port 80/443/8080/8443) carried no `server_name`, resolved on the console best-effort (cached, bounded, short deadline), null otherwise; `tier` = `rules\|ml\|anomaly` that decided the verdict, null if none; `allowed_by_rule` = an allow rule matched, see round 3) |
@@ -352,7 +353,8 @@ font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; fo
 ## Data retention
 Worker runs a cleanup every hour (batched deletes, ≤ 10k rows per statement):
 `FLOW_RETENTION_DAYS` (default 30) for flows; `ALERT_RETENTION_DAYS` (default 365) for alerts;
-expired/used enrollment tokens and invites older than 7 days. Alerts keep working when their flow
+expired/used enrollment tokens, invites and dead-letter stream entries older than 7 days; devices removed
+more than `ALERT_RETENTION_DAYS` ago, with everything they recorded. Alerts keep working when their flow
 is deleted (`flow_id` → NULL). `GET /stats` unchanged.
 
 ## Backups
@@ -680,7 +682,7 @@ but no new ones can be added.
 - Actions: `login`, `login_failed`, `logout_all`, `password_changed`, `password_reset`, `email_changed`,
   `2fa_enabled`, `2fa_disabled`, `device_added`, `device_removed`, `device_renamed`, `rule_created`,
   `rule_updated`, `rule_deleted`, `alert_updated`, `member_invited`, `member_joined`, `member_role_changed`,
-  `member_removed`, `webhook_set`, `webhook_removed`, `data_exported`, `plan_changed` (admin).
+  `member_removed`, `webhook_set`, `webhook_removed`, `device_erased`, `data_exported`, `plan_changed` (admin).
 - `GET /audit?limit=100&before=` (writer) → newest first. Kept 365 days.
 
 ## Devices
@@ -689,7 +691,11 @@ but no new ones can be added.
 ## Data & privacy (GDPR)
 - `GET /account/export` (user) → `application/json` attachment `cybertron-export.json`: profile,
   memberships, notification prefs, and when owner: devices, rules, alerts, audit, flows within plan
-  history (cap 100 000 rows, newest). 2/hour per user.
+  history (cap 100 000 rows, newest), programs and files, incidents, actions, marked-as-fine choices and
+  the webhook address; other members get `my_activity`. 2/hour per user.
+- `GET /privacy-info` (no auth) → `{controller, email, region, email_provider, google}` for the privacy
+  notice, from `CONTROLLER_NAME`, `PRIVACY_EMAIL`, `HOSTING_REGION`, `EMAIL_PROVIDER`. See docs/GDPR.md.
+- `app_downloads` (enrollment token) = `{macos, windows}` links under `DESKTOP_APP_URL`, `{}` when unset.
 - `DELETE /auth/me` (exists) also removes memberships; an owner's deletion deletes the household
   (members are returned to their own empty household).
 
@@ -780,6 +786,13 @@ OpenID Connect, authorization code + PKCE (S256). Off unless `GOOGLE_CLIENT_ID` 
   token_type, next}` + session cookie; same limits as `POST /auth/login` (10/min per IP, failed codes
   counted per (email, IP) and per email, audited `login_failed`); code or recovery code; wrong →
   401 `totp_invalid`; unknown/expired/used pending → 400 `invalid_token`; disabled → 403.
+- Desktop app (`desktop/`; Google refuses embedded windows): the app's page opens
+  `GET /auth/google/start?app=<S256 challenge>&next=` in the normal browser. The callback signs nobody in
+  there; it returns a page that opens `cybertron://sso?code=<one-time code>` or `?error=<code>` (same
+  codes as above). The app passes it to its page as a `cybertron-sso` event, and the page calls
+  `POST /auth/google/app {code, verifier}` → `{next, pending}` + session cookie. `pending` set = 2FA is on:
+  finish with `/auth/google/totp`. Redis `gsso:app:<code>` lives 2 min, single use, also after a wrong
+  verifier (400 `invalid_token`); disabled → 403. 20/min per client IP.
 - Additions/deviations from the brief:
   - Linking to an account whose email was **not yet verified** also replaces its password with a
     random one and bumps `token_version`: whoever signed up with that address never proved the inbox

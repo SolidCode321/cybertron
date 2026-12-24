@@ -411,6 +411,11 @@ install_docker() {
 
 uninstall() {
   log "uninstalling CyberTron agent"
+  local gone="Remove the device in the console to invalidate its key."
+  if [[ -x "$VENV/bin/cybertron-agent" ]] &&
+    "$VENV/bin/cybertron-agent" unenroll --config "$CONFIG" >&2; then
+    gone="This device is gone from your dashboard."
+  fi
   if [[ $OS_NAME == Darwin ]]; then
     launchctl bootout "system/$UPD_LABEL" >/dev/null 2>&1 || true
     launchctl bootout "system/$LABEL" >/dev/null 2>&1 || true
@@ -420,7 +425,7 @@ uninstall() {
       pfctl -X "$(cat "$STATE_DIR/pf.token")" >/dev/null 2>&1 || true
     fi
     rm -rf "$PREFIX" "$ETC_DIR" "$STATE_DIR"
-    log "removed. (Revoke the agent in the console to invalidate its key.)"
+    log "removed. $gone"
     return
   fi
   if command -v nft >/dev/null 2>&1; then nft delete table inet cybertron >/dev/null 2>&1 || true; fi
@@ -438,7 +443,7 @@ uninstall() {
   if id -u "$SVC_USER" >/dev/null 2>&1; then
     userdel "$SVC_USER" >/dev/null 2>&1 || warn "could not remove user $SVC_USER"
   fi
-  log "removed. (Revoke the agent in the console to invalidate its key.)"
+  log "removed. $gone"
 }
 
 main() {

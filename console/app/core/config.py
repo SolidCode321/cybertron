@@ -34,6 +34,16 @@ class Settings(BaseSettings):
     # Operator accounts: comma list of emails made admin at login (docs/CONTRACT.md "Admin").
     admin_emails: str = ""
 
+    # Folder URL with CyberTron.dmg and CyberTron-Setup.exe built for this console (desktop/).
+    # Empty = the dashboard only offers the install commands.
+    desktop_app_url: str = ""
+
+    # Who runs this console (GDPR Art. 13): shown in the public privacy notice and terms.
+    controller_name: str = ""
+    privacy_email: str = ""
+    hosting_region: str = ""  # e.g. "Paris, France (AWS)"
+    email_provider: str = ""  # who delivers SMTP mail; "" = not named in the notice
+
     # Sign in with Google (OpenID Connect). Empty client id = feature off.
     google_client_id: str = ""
     google_client_secret: str = ""

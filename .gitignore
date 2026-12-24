@@ -49,3 +49,7 @@ benchmark/results/*
 .idea/
 .vscode/
 *.swp
+desktop/dist/
+desktop/windows/out/
+desktop/windows/bin/
+desktop/windows/obj/

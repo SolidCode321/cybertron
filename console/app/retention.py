@@ -8,7 +8,10 @@
 - used or expired enrollment tokens, invites and emailed account tokens older than
   ``TOKEN_RETENTION_DAYS`` (7);
 - incidents and response actions with the alerts' limits;
-- audit events older than ``AUDIT_RETENTION_DAYS`` (365).
+- audit events older than ``AUDIT_RETENTION_DAYS`` (365);
+- removed devices (name, addresses, learned normal) once their last alerts have expired.
+
+``erase_agent`` and ``trim_dead_letters`` are the other two places personal data is erased.
 
 Deletes are batched (at most ``batch_size`` rows per statement, one commit per batch) so a
 large backlog never holds long locks. Pure w.r.t. the session: unit-tested on SQLite.
@@ -17,6 +20,7 @@ large backlog never holds long locks. Pure w.r.t. the session: unit-tested on SQ
 from __future__ import annotations
 
 import logging
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -26,10 +30,13 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings, get_settings
 from app.core.plans import PLANS
 from app.models import (
+    Agent,
     Alert,
     AuditEvent,
+    DeviceBaseline,
     EnrollmentToken,
     Flow,
+    HostBaseline,
     HostEvent,
     Incident,
     Invite,
@@ -73,6 +80,38 @@ def _delete_batched(
         total += n or 0
         if not n or n < batch_size:
             return total
+
+
+def erase_agent(session: Session, agent_id: uuid.UUID) -> None:
+    """Delete one device and everything recorded about it. The caller commits.
+
+    Explicit deletes: Postgres would cascade, SQLite (tests) does not enforce FKs."""
+    of_agent = select(Alert.incident_id).where(
+        Alert.agent_id == agent_id, Alert.incident_id.is_not(None)
+    )
+    incident_ids = set(session.scalars(of_agent))
+    for model in (Alert, Flow, HostEvent, HostBaseline, DeviceBaseline, ResponseAction):
+        session.execute(delete(model).where(model.agent_id == agent_id))
+    # An incident may span devices: keep it only while another device still has alerts in it,
+    # and have the analyst rewrite its report without this one.
+    shared = set(
+        session.scalars(select(Alert.incident_id).where(Alert.incident_id.in_(incident_ids)))
+    )
+    session.execute(delete(Incident).where(Incident.id.in_(incident_ids - shared)))
+    for inc in session.scalars(select(Incident).where(Incident.id.in_(shared))):
+        inc.agent_ids = [a for a in inc.agent_ids if a != str(agent_id)]
+        inc.dirty = True
+    session.execute(
+        update(EnrollmentToken).where(EnrollmentToken.agent_id == agent_id).values(agent_id=None)
+    )
+    session.execute(delete(Agent).where(Agent.id == agent_id))
+
+
+def trim_dead_letters(client: Any, settings: Settings, now: datetime | None = None) -> None:
+    """Undeliverable batches still hold connection data: drop them after TOKEN_RETENTION_DAYS."""
+    cutoff = (now or datetime.now(UTC)) - timedelta(days=settings.token_retention_days)
+    for stream in (settings.flow_dead_letter_stream, settings.host_dead_letter_stream):
+        client.xtrim(stream, minid=int(cutoff.timestamp() * 1000), approximate=False)
 
 
 def run_cleanup(
@@ -185,4 +224,11 @@ def run_cleanup(
                 ),
                 batch_size,
             )
+    gone = session.scalars(
+        select(Agent.id).where(Agent.revoked_at < now - timedelta(days=s.alert_retention_days))
+    ).all()
+    for agent_id in gone:
+        erase_agent(session, agent_id)
+        session.commit()
+    counts["agents"] = len(gone)
     return counts

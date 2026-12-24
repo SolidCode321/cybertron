@@ -38,7 +38,7 @@ export async function logoutAll() {
 }
 
 // A 401 from these means "wrong password" / "no account", not "session expired".
-const NO_AUTO_LOGOUT = new Set(['/auth/login', '/auth/register', '/auth/me', '/auth/google/totp']);
+const NO_AUTO_LOGOUT = new Set(['/auth/login', '/auth/register', '/auth/me', '/auth/google/totp', '/auth/google/app']);
 
 function plainMessage(status) {
   const E = copy.errors;
@@ -105,6 +105,8 @@ export const api = {
   me: () => request('GET', '/auth/me'),
   registration: () => request('GET', '/auth/registration'),
   providers: () => request('GET', '/auth/providers'),
+  // Desktop app: trade the one-time code from the browser for a session; returns {next, pending}.
+  googleApp: (code, verifier) => request('POST', '/auth/google/app', { code, verifier }),
   // Second step of a Google sign-in when two-step sign-in is on; returns {next} (a hash route).
   googleTotp: (pending, totp) => request('POST', '/auth/google/totp', { pending, totp }),
   deleteAccount: (password) => request('DELETE', '/auth/me', { password }),
@@ -112,6 +114,8 @@ export const api = {
   // Device-supplied strings are cleaned before any view sees them (CT2-02).
   agents: () => request('GET', '/agents').then((list) => (list || []).map(cleanAgent)),
   revokeAgent: (id) => request('DELETE', `/agents/${encodeURIComponent(id)}`),
+  eraseAgent: (id) => request('DELETE', `/agents/${encodeURIComponent(id)}?erase=true`),
+  privacyInfo: () => request('GET', '/privacy-info'),
   createEnrollmentToken: () => request('POST', '/agents/enrollment-tokens', {}),
   flows: (limit = 100) => request('GET', `/flows?limit=${limit}`).then((list) => (list || []).map(cleanFlow)),
   alerts: (limit = 100) => request('GET', `/alerts?limit=${limit}`),

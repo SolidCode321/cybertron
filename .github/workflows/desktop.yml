@@ -72,10 +72,15 @@ jobs:
           Check (-not $run.HasExited) 'app survives a link'
           Stop-Process -Id $run.Id
           Start-Sleep 3
+          $other = "$env:PUBLIC\..\ct other\AppData\Local\CyberTron"  # someone else on this PC
+          New-Item -ItemType File -Force "$other\EBWebView\Cookies", "$app\setup.log" | Out-Null
+          Check (Test-Path "$env:LOCALAPPDATA\CyberTron") 'app saved its data'
           $p = Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
           Check ($p.ExitCode -eq 0) 'uninstall'
-          for ($i = 0; $i -lt 30 -and (Test-Path "$app\CyberTron.exe"); $i++) { Start-Sleep 1 }
-          Check (-not (Test-Path "$app\CyberTron.exe")) 'app files gone'
+          for ($i = 0; $i -lt 30 -and (Test-Path $app); $i++) { Start-Sleep 1 }
+          Check (-not (Test-Path $app)) 'app files gone'
+          Check (-not (Test-Path $other)) 'saved sign-in of another person gone'
+          Check (-not (Test-Path "$env:LOCALAPPDATA\CyberTron")) 'own saved sign-in gone'
           Check (-not (Test-Path 'HKLM:\Software\Classes\cybertron')) 'sign-in link gone'
       - uses: actions/upload-artifact@v4
         with:

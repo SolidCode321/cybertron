@@ -157,8 +157,8 @@ sealed class MainForm : Form
         }
     }
 
-    static bool IsProtected() => Directory.Exists(Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "CyberTron", "venv"));
+    // The running agent, not its files: a setup that failed halfway leaves files behind.
+    static bool IsProtected() => Process.GetProcessesByName("cybertron-agent").Length > 0;
 
     void ShowOffline() => web.CoreWebView2.NavigateToString(
         "<meta charset=utf-8><meta name=color-scheme content='light dark'>"
@@ -173,7 +173,8 @@ sealed class MainForm : Form
         try { token = e.TryGetWebMessageAsString(); } catch (ArgumentException) { /* not a string */ }
         if (busy || !Program.IsConsole(e.Source) || !Program.ValidToken(token)) return;
         busy = true;
-        var outcome = await Task.Run(() => Install(token!));
+        // The page can miss an earlier "ok"; installing again would add this computer twice.
+        var outcome = await Task.Run(() => IsProtected() ? "ok" : Install(token!));
         busy = false;
         await web.CoreWebView2.ExecuteScriptAsync(
             "window.dispatchEvent(new CustomEvent('cybertron-install', { detail: '" + outcome + "' }))");
@@ -181,8 +182,10 @@ sealed class MainForm : Form
 
     static string Install(string token)
     {
-        var psi = new ProcessStartInfo("powershell.exe",
-            $"-NoProfile -ExecutionPolicy Bypass -File \"{Program.Installer}\" -Console {Program.Base} -Token {token}")
+        // cmd only for the log: an elevated process cannot be redirected from here.
+        var psi = new ProcessStartInfo("cmd.exe",
+            $"/d /s /c \"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{Program.Installer}\""
+            + $" -Console {Program.Base} -Token {token} > \"{Path.Combine(AppContext.BaseDirectory, "setup.log")}\" 2>&1\"")
         { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden };
         try
         {

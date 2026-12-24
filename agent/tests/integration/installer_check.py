@@ -201,6 +201,9 @@ def main() -> int:
             hb = json.loads(resp.read())["heartbeats"][-1]
         print(f"OK: service running, {len(state.host)} host events, agent {hb['agent_version']}")
         if os.name == "nt":
+            # desktop/windows/Program.cs decides "protected" by this process name.
+            ps = "Get-Process cybertron-agent"
+            assert sh(["powershell", "-NoProfile", "-Command", ps]).returncode == 0, "process name"
             val, cmd, wfp = proc_audit()
             assert val & 1 and cmd == 1, f"install.ps1 did not enable 4688 auditing: {val} {cmd}"
             assert wfp == 3, f"install.ps1 did not enable the firewall connection log: {wfp}"

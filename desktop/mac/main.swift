@@ -114,13 +114,16 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     func userContentController(_: WKUserContentController, didReceive m: WKScriptMessage) {
         guard m.frameInfo.isMainFrame, let page = m.frameInfo.request.url, isConsole(page),
               let token = m.body as? String, validToken(token), !busy else { return }
-        busy = true
-        runAsAdmin(installCommand(token: token),
-                   prompt: "CyberTron needs your password to start protecting this Mac.") { outcome in
+        let report = { (outcome: Outcome) in
             self.busy = false
             self.web.evaluateJavaScript(
                 "window.dispatchEvent(new CustomEvent('cybertron-install', { detail: '\(outcome.rawValue)' }))")
         }
+        // The page can miss an earlier "ok"; installing again would add this Mac twice.
+        if isProtected() { return report(.ok) }
+        busy = true
+        runAsAdmin(installCommand(token: token),
+                   prompt: "CyberTron needs your password to start protecting this Mac.", done: report)
     }
 
     @objc func uninstall() {

@@ -40,6 +40,9 @@ Filename: "{app}\CyberTron.exe"; Description: "Open CyberTron"; Flags: postinsta
 
 [UninstallRun]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install.ps1"" -Uninstall"; Flags: runhidden; RunOnceId: "RemoveService"
+; Saved sign-ins of everyone on this PC: {localappdata} is only the approving administrator's.
+; rd, because it removes a link inside such a folder instead of following it.
+Filename: "{cmd}"; Parameters: "/d /c for /d %u in (""%PUBLIC%\..\*"") do rd /s /q ""%u\AppData\Local\CyberTron"""; Flags: runhidden; RunOnceId: "RemoveSignIns"
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{localappdata}\CyberTron"
+Type: files; Name: "{app}\setup.log"

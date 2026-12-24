@@ -14,6 +14,9 @@ All screens come from the console, so new dashboard features need no new app.
 Uninstalling stops the service, deletes its files and marks the computer as removed on the console. On
 a Mac, dragging the app to the Trash removes only the window: use the menu.
 
+If "Protect this computer" fails, the reason is in `/var/log/cybertron-agent.log.setup` (Mac) or
+`C:\Program Files\CyberTron Desktop\setup.log` (Windows).
+
 **Google sign-in** happens in the normal browser (Google refuses embedded windows). The browser returns
 through a `cybertron://sso` link with a one-time code. See `docs/CONTRACT.md`, "Google sign-in".
 
